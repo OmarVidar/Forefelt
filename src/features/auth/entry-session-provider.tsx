@@ -1,0 +1,260 @@
+import type { Session, User } from '@supabase/supabase-js';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import * as Linking from 'expo-linking';
+import {
+  createContext,
+  type PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import { AppState, Platform } from 'react-native';
+
+import { capabilities } from '@/config/env';
+import {
+  completeAuthFromUrl,
+  sendEmailLink,
+  signInWithApple,
+  signInWithGoogle,
+  type AuthActionResult,
+} from '@/features/auth/auth-service';
+import {
+  associateGuestExperience,
+  getOrCreateGuestId,
+  type LocalOwnerKey,
+} from '@/features/auth/local-experience-repository';
+import { supabase } from '@/features/auth/supabase';
+import {
+  clearCompletedEntryMode,
+  getCompletedEntryMode,
+  saveCompletedEntryMode,
+  type CompletedEntryMode,
+} from '@/lib/preferences';
+
+export type EntrySessionStatus = 'loading' | 'entry' | 'guest' | 'authenticated';
+
+type ProviderAvailability = {
+  apple: boolean;
+  google: boolean;
+  email: boolean;
+};
+
+type EntrySessionContextValue = {
+  status: EntrySessionStatus;
+  ownerKey: LocalOwnerKey | null;
+  user: User | null;
+  providers: ProviderAvailability;
+  migrationNotice: string | null;
+  enterAsGuest: () => Promise<void>;
+  authenticateWithApple: () => Promise<AuthActionResult>;
+  authenticateWithGoogle: () => Promise<AuthActionResult>;
+  requestEmailLink: (email: string) => Promise<void>;
+  signOut: () => Promise<void>;
+};
+
+const EntrySessionContext = createContext<EntrySessionContextValue | null>(null);
+
+export function EntrySessionProvider({ children }: PropsWithChildren) {
+  const [ready, setReady] = useState(false);
+  const [entryMode, setEntryMode] = useState<CompletedEntryMode | null>(null);
+  const [guestId, setGuestId] = useState<string | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [associatedUserId, setAssociatedUserId] = useState<string | null>(null);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      getCompletedEntryMode(),
+      getOrCreateGuestId(),
+      supabase?.auth.getSession() ?? Promise.resolve({ data: { session: null }, error: null }),
+    ])
+      .then(([storedEntryMode, storedGuestId, sessionResult]) => {
+        if (!active) return;
+        setEntryMode(storedEntryMode);
+        setGuestId(storedGuestId);
+        setSession(sessionResult.data.session);
+      })
+      .finally(() => {
+        if (active) setReady(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!capabilities.appleAuthentication || Platform.OS !== 'ios') return;
+    let active = true;
+    void AppleAuthentication.isAvailableAsync().then((available) => {
+      if (active) setAppleAvailable(available);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') client.auth.startAutoRefresh();
+      else client.auth.stopAutoRefresh();
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const handleUrl = ({ url }: { url: string }) => {
+      if (url.startsWith('forefelt://auth/')) {
+        void completeAuthFromUrl(url).catch(() => undefined);
+      }
+    };
+    const subscription = Linking.addEventListener('url', handleUrl);
+    void Linking.getInitialURL().then((url) => {
+      if (url?.startsWith('forefelt://auth/')) handleUrl({ url });
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!session || !guestId) return;
+    let active = true;
+    void associateGuestExperience({
+      guestId,
+      userId: session.user.id,
+      accessToken: session.access_token,
+    })
+      .then(async ({ migratedLocal, serverSyncPending }) => {
+        await saveCompletedEntryMode('account');
+        if (active) {
+          setEntryMode('account');
+          setAssociatedUserId(session.user.id);
+          setMigrationNotice(
+            serverSyncPending
+              ? 'Your progress is safe on this device and will sync when Forefelt reconnects.'
+              : migratedLocal
+                ? 'Your guest progress is now part of this account.'
+                : null,
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setMigrationNotice(
+            error instanceof Error
+              ? error.message
+              : 'Your guest history is still safe on this device and will sync later.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [guestId, session]);
+
+  const enterAsGuest = useCallback(async () => {
+    const id = guestId ?? (await getOrCreateGuestId());
+    setGuestId(id);
+    await saveCompletedEntryMode('guest');
+    setEntryMode('guest');
+  }, [guestId]);
+
+  const authenticateWithApple = useCallback(async () => {
+    const result = await signInWithApple();
+    if (result.status === 'success') {
+      setSession(result.session);
+      await saveCompletedEntryMode('account');
+      setEntryMode('account');
+    }
+    return result;
+  }, []);
+  const authenticateWithGoogle = useCallback(async () => {
+    const result = await signInWithGoogle();
+    if (result.status === 'success') {
+      setSession(result.session);
+      await saveCompletedEntryMode('account');
+      setEntryMode('account');
+    }
+    return result;
+  }, []);
+  const requestEmailLink = useCallback((email: string) => sendEmailLink(email), []);
+
+  const signOut = useCallback(async () => {
+    if (supabase) {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw error;
+    }
+    await clearCompletedEntryMode();
+    setSession(null);
+    setAssociatedUserId(null);
+    setEntryMode(null);
+    setMigrationNotice(null);
+  }, []);
+
+  const status: EntrySessionStatus = !ready
+    ? 'loading'
+    : session
+      ? 'authenticated'
+      : entryMode === 'guest'
+        ? 'guest'
+        : 'entry';
+
+  const ownerKey = useMemo<LocalOwnerKey | null>(() => {
+    if (session && associatedUserId === session.user.id) return `user:${session.user.id}`;
+    if ((status === 'guest' || session) && guestId) return `guest:${guestId}`;
+    return null;
+  }, [associatedUserId, guestId, session, status]);
+
+  const value = useMemo<EntrySessionContextValue>(
+    () => ({
+      status,
+      ownerKey,
+      user: session?.user ?? null,
+      providers: {
+        apple: appleAvailable,
+        google: capabilities.googleAuthentication,
+        email: capabilities.emailAuthentication,
+      },
+      migrationNotice,
+      enterAsGuest,
+      authenticateWithApple,
+      authenticateWithGoogle,
+      requestEmailLink,
+      signOut,
+    }),
+    [
+      appleAvailable,
+      authenticateWithApple,
+      authenticateWithGoogle,
+      enterAsGuest,
+      migrationNotice,
+      ownerKey,
+      requestEmailLink,
+      session?.user,
+      signOut,
+      status,
+    ],
+  );
+
+  return <EntrySessionContext.Provider value={value}>{children}</EntrySessionContext.Provider>;
+}
+
+export function useEntrySession() {
+  const context = useContext(EntrySessionContext);
+  if (!context) throw new Error('useEntrySession must be used inside EntrySessionProvider.');
+  return context;
+}

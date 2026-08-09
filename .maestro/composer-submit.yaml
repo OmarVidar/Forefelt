@@ -1,0 +1,15 @@
+appId: dev.omarvidar.forefelt
+---
+- launchApp
+- waitForAnimationToEnd
+- tapOn: "Home"
+- tapOn:
+    id: "situation-input"
+- eraseText: 240
+- inputText: "Interview tomorrow"
+- assertVisible: "Practice this situation"
+- tapOn: "Practice this situation"
+- assertVisible: "Finding the edge."
+- extendedWaitUntil:
+    visible: "The interview"
+    timeout: 5000

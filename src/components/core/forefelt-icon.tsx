@@ -1,0 +1,43 @@
+import { SymbolView, type SymbolViewProps } from 'expo-symbols';
+import { StyleSheet, type ColorValue } from 'react-native';
+
+type ForefeltIconProps = {
+  name: SymbolViewProps['name'];
+  color: ColorValue;
+  size?: number;
+  weight?: SymbolViewProps['weight'];
+};
+
+export const icons = {
+  appearance: { ios: 'circle.lefthalf.filled', android: 'contrast', web: 'contrast' },
+  arrowRight: { ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' },
+  arrowUp: { ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' },
+  back: { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' },
+  check: { ios: 'checkmark', android: 'check', web: 'check' },
+  chevronRight: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
+  info: { ios: 'info.circle', android: 'info', web: 'info' },
+  lock: { ios: 'lock.fill', android: 'lock', web: 'lock' },
+  microphone: { ios: 'mic.fill', android: 'mic', web: 'mic' },
+  privacy: { ios: 'hand.raised', android: 'privacy_tip', web: 'privacy_tip' },
+  stop: { ios: 'stop.fill', android: 'stop', web: 'stop' },
+  waveform: { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' },
+} as const satisfies Record<string, SymbolViewProps['name']>;
+
+export function ForefeltIcon({ name, color, size = 22, weight = 'medium' }: ForefeltIconProps) {
+  return (
+    <SymbolView
+      name={name}
+      tintColor={color}
+      type="monochrome"
+      weight={weight}
+      style={[styles.icon, { width: size, height: size }]}
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  icon: {
+    flexShrink: 0,
+  },
+});

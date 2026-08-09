@@ -1,0 +1,18 @@
+appId: dev.omarvidar.forefelt
+---
+- assertVisible: "Practice what’s going to happen before it happens."
+- tapOn: "Use Forefelt without an account"
+- assertVisible: "What are you walking into?"
+- tapOn:
+    id: "situation-input"
+- inputText: "Networking event tomorrow"
+- assertVisible: ".*Networking event tomorrow.*"
+- stopApp
+- launchApp
+- waitForAnimationToEnd
+- assertVisible: "What are you walking into?"
+- assertVisible: ".*Networking event tomorrow.*"
+- tapOn: "You"
+- assertVisible: "Using Forefelt as guest."
+- assertVisible: "Appearance"
+- assertNotVisible: "Account sign-in will appear here once a provider is configured."

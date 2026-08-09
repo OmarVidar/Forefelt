@@ -1,0 +1,113 @@
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { useEffect, useMemo } from 'react';
+import { View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+
+import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overlay';
+import { motion, palette } from '@/design/tokens';
+import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
+import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
+import { SituationDraftProvider } from '@/features/situation/situation-draft-provider';
+import { ReducedMotionProvider, useReducedMotion } from '@/hooks/use-reduced-motion';
+
+void SplashScreen.preventAutoHideAsync();
+SplashScreen.setOptions({ duration: 360, fade: true });
+
+function ForefeltNavigator() {
+  const theme = useForefeltTheme();
+  const reducedMotion = useReducedMotion();
+  const navigationTheme = useMemo(
+    () => ({
+      ...(theme.isDark ? DarkTheme : DefaultTheme),
+      colors: {
+        ...(theme.isDark ? DarkTheme.colors : DefaultTheme.colors),
+        primary: theme.colors.text,
+        background: theme.colors.canvas,
+        card: theme.colors.elevated,
+        text: theme.colors.text,
+        border: theme.colors.hairline,
+        notification: theme.colors.text,
+      },
+    }),
+    [theme],
+  );
+
+  if (!theme.ready) {
+    return <View style={{ flex: 1, backgroundColor: palette.ink }} />;
+  }
+
+  return (
+    <NavigationThemeProvider value={navigationTheme}>
+      <Stack
+        screenOptions={{
+          animation: reducedMotion ? 'fade' : 'simple_push',
+          animationDuration: reducedMotion ? motion.duration.fast : motion.duration.standard,
+          animationMatchesGesture: true,
+          contentStyle: { backgroundColor: theme.colors.canvas },
+          fullScreenGestureEnabled: false,
+          gestureEnabled: true,
+          headerShown: false,
+        }}>
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+        <Stack.Screen name="situation/review" />
+        <Stack.Screen
+          name="auth/email"
+          options={{
+            animation: reducedMotion ? 'fade' : 'slide_from_bottom',
+            presentation: 'formSheet',
+            sheetAllowedDetents: [0.62],
+            sheetCornerRadius: 30,
+            sheetGrabberVisible: true,
+          }}
+        />
+        <Stack.Screen name="rehearsal/ready" />
+        <Stack.Screen
+          name="settings/appearance"
+          options={{
+            animation: reducedMotion ? 'fade' : 'slide_from_bottom',
+            presentation: 'formSheet',
+            sheetAllowedDetents: [0.52],
+            sheetCornerRadius: 30,
+            sheetGrabberVisible: true,
+          }}
+        />
+        <Stack.Screen name="settings/privacy" />
+        <Stack.Screen name="settings/about" />
+      </Stack>
+    </NavigationThemeProvider>
+  );
+}
+
+function AppShell() {
+  const theme = useForefeltTheme();
+  const { status, ownerKey } = useEntrySession();
+
+  useEffect(() => {
+    if (theme.ready) void SplashScreen.hideAsync();
+  }, [theme.ready]);
+
+  return (
+    <>
+      <SituationDraftProvider key={ownerKey ?? 'entry'}>
+        <ForefeltNavigator />
+      </SituationDraftProvider>
+      <ForefeltLaunchOverlay appReady={theme.ready && status !== 'loading'} />
+    </>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <ReducedMotionProvider>
+        <ForefeltThemeProvider>
+          <EntrySessionProvider>
+            <AppShell />
+          </EntrySessionProvider>
+        </ForefeltThemeProvider>
+      </ReducedMotionProvider>
+    </GestureHandlerRootView>
+  );
+}

@@ -1,0 +1,71 @@
+{
+  "expo": {
+    "name": "Forefelt",
+    "slug": "forefelt",
+    "version": "0.1.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "orientation": "portrait",
+    "icon": "./assets/icons/app-icon.png",
+    "scheme": "forefelt",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#050505",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "dev.omarvidar.forefelt",
+      "buildNumber": "1",
+      "usesAppleSignIn": true,
+      "icon": "./assets/icons/app-icon.png",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Forefelt uses your microphone only when you choose to speak a situation or debrief out loud.",
+        "NSSpeechRecognitionUsageDescription": "Forefelt turns what you choose to say into editable text. Recognition stays on this device where supported."
+      }
+    },
+    "android": {
+      "package": "dev.omarvidar.forefelt",
+      "predictiveBackGestureEnabled": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#050505",
+        "foregroundImage": "./assets/brand/forefelt-mark.png",
+        "monochromeImage": "./assets/brand/forefelt-mark.png"
+      }
+    },
+    "web": {
+      "output": "static",
+      "favicon": "./assets/icons/app-icon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-dev-client",
+        {
+          "launchMode": "most-recent",
+          "skipOnboarding": true,
+          "showMenuAtLaunch": false,
+          "toolsButton": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#050505",
+          "dark": {
+            "backgroundColor": "#050505"
+          }
+        }
+      ],
+      "expo-asset",
+      "expo-secure-store",
+      "expo-apple-authentication",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

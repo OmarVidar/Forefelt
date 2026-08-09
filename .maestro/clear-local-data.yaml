@@ -1,0 +1,22 @@
+appId: dev.omarvidar.forefelt
+---
+- launchApp
+- waitForAnimationToEnd
+- tapOn: "You"
+- tapOn: "You"
+- assertVisible: "Using Forefelt as guest."
+- tapOn: "Privacy & data"
+- assertVisible: "Private is the default."
+- scrollUntilVisible:
+    element:
+      text: "Clear local data"
+    direction: DOWN
+- tapOn: "Clear local data"
+- assertVisible: "Clear local Forefelt data?"
+- tapOn: "Keep it"
+- assertVisible: "Private is the default."
+- tapOn: "Clear local data"
+- tapOn: "Clear data"
+- extendedWaitUntil:
+    visible: "Practice what’s going to happen before it happens."
+    timeout: 5000
