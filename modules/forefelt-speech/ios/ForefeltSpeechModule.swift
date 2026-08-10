@@ -11,13 +11,23 @@ private enum ForefeltSpeechError: Error {
 public final class ForefeltSpeechModule: Module {
   private let audioEngine = AVAudioEngine()
   private let livePlayer = AVAudioPlayerNode()
+
   private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
   private var recognitionTask: SFSpeechRecognitionTask?
+
   private var hasInputTap = false
   private var hasLiveInputTap = false
+
   private var liveAudioActive = false
   private var liveMuted = false
   private var liveInputConverter: AVAudioConverter?
+
+  private var livePlaybackStarted = false
+  private var livePlaybackPrimedFrames: AVAudioFrameCount = 0
+
+  // 120 ms of Gemini audio at 24 kHz.
+  // This provides a small jitter buffer before playback starts.
+  private let livePlaybackPrimeFrames: AVAudioFrameCount = 2_880
 
   public func definition() -> ModuleDefinition {
     Name("ForefeltSpeech")
@@ -53,11 +63,20 @@ public final class ForefeltSpeechModule: Module {
           try self.start(localeIdentifier: localeIdentifier)
           promise.resolve(nil)
         } catch ForefeltSpeechError.onDeviceRecognitionUnavailable {
-          promise.reject("ERR_ON_DEVICE_UNAVAILABLE", "On-device speech recognition is unavailable for this language.")
+          promise.reject(
+            "ERR_ON_DEVICE_UNAVAILABLE",
+            "On-device speech recognition is unavailable for this language."
+          )
         } catch ForefeltSpeechError.recognizerUnavailable {
-          promise.reject("ERR_RECOGNIZER_UNAVAILABLE", "Speech recognition is temporarily unavailable.")
+          promise.reject(
+            "ERR_RECOGNIZER_UNAVAILABLE",
+            "Speech recognition is temporarily unavailable."
+          )
         } catch ForefeltSpeechError.invalidAudioFormat {
-          promise.reject("ERR_AUDIO_FORMAT", "The microphone did not provide a usable audio format.")
+          promise.reject(
+            "ERR_AUDIO_FORMAT",
+            "The microphone did not provide a usable audio format."
+          )
         } catch {
           promise.reject(error)
         }
@@ -87,24 +106,41 @@ public final class ForefeltSpeechModule: Module {
           try self.startLiveAudio()
           promise.resolve(nil)
         } catch {
-          promise.reject("ERR_LIVE_AUDIO", "Realtime audio could not start.")
+          promise.reject(
+            "ERR_LIVE_AUDIO",
+            "Realtime audio could not start."
+          )
         }
       }
     }
 
     AsyncFunction("setLiveMutedAsync") { (muted: Bool, promise: Promise) in
       self.liveMuted = muted
-      self.sendEvent("onLiveAudioState", ["state": muted ? "muted" : "listening"])
+
+      self.sendEvent(
+        "onLiveAudioState",
+        ["state": muted ? "muted" : "listening"]
+      )
+
       promise.resolve(nil)
     }
 
-    AsyncFunction("playLiveAudioAsync") { (data: String, sampleRate: Double, promise: Promise) in
+    AsyncFunction("playLiveAudioAsync") {
+      (data: String, sampleRate: Double, promise: Promise) in
+
       DispatchQueue.main.async {
         do {
-          try self.playLiveAudio(data: data, sampleRate: sampleRate)
+          try self.playLiveAudio(
+            data: data,
+            sampleRate: sampleRate
+          )
+
           promise.resolve(nil)
         } catch {
-          promise.reject("ERR_LIVE_PLAYBACK", "Realtime audio could not be played.")
+          promise.reject(
+            "ERR_LIVE_PLAYBACK",
+            "Realtime audio could not be played."
+          )
         }
       }
     }
@@ -129,14 +165,23 @@ public final class ForefeltSpeechModule: Module {
     }
   }
 
+  // MARK: - On-device speech recognition
+
   private func start(localeIdentifier: String?) throws {
     stopLiveAudio()
     cancelRecognition()
 
-    let locale = localeIdentifier.map(Locale.init(identifier:)) ?? Locale.current
-    guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
+    let locale =
+      localeIdentifier.map(Locale.init(identifier:))
+      ?? Locale.current
+
+    guard
+      let recognizer = SFSpeechRecognizer(locale: locale),
+      recognizer.isAvailable
+    else {
       throw ForefeltSpeechError.recognizerUnavailable
     }
+
     guard recognizer.supportsOnDeviceRecognition else {
       throw ForefeltSpeechError.onDeviceRecognitionUnavailable
     }
@@ -145,45 +190,91 @@ public final class ForefeltSpeechModule: Module {
     request.shouldReportPartialResults = true
     request.requiresOnDeviceRecognition = true
     request.taskHint = .dictation
+
     recognitionRequest = request
 
     let audioSession = AVAudioSession.sharedInstance()
-    try audioSession.setCategory(.record, mode: .measurement, options: [.duckOthers, .allowBluetoothHFP])
-    try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+    try audioSession.setCategory(
+      .record,
+      mode: .measurement,
+      options: [
+        .duckOthers,
+        .allowBluetoothHFP
+      ]
+    )
+
+    try audioSession.setActive(
+      true,
+      options: .notifyOthersOnDeactivation
+    )
 
     let inputNode = audioEngine.inputNode
     let format = inputNode.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else {
+
+    guard
+      format.sampleRate > 0,
+      format.channelCount > 0
+    else {
       throw ForefeltSpeechError.invalidAudioFormat
     }
 
-    inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak request] buffer, _ in
+    inputNode.installTap(
+      onBus: 0,
+      bufferSize: 1024,
+      format: format
+    ) { [weak request] buffer, _ in
       request?.append(buffer)
     }
+
     hasInputTap = true
 
     audioEngine.prepare()
     try audioEngine.start()
-    sendEvent("onSpeechState", ["state": "listening"])
 
-    recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-      guard let self else { return }
+    sendEvent(
+      "onSpeechState",
+      ["state": "listening"]
+    )
+
+    recognitionTask = recognizer.recognitionTask(
+      with: request
+    ) { [weak self] result, error in
+      guard let self else {
+        return
+      }
 
       if let result {
-        self.sendEvent("onTranscription", [
-          "transcript": result.bestTranscription.formattedString,
-          "isFinal": result.isFinal
-        ])
+        self.sendEvent(
+          "onTranscription",
+          [
+            "transcript": result.bestTranscription.formattedString,
+            "isFinal": result.isFinal
+          ]
+        )
+
         if result.isFinal {
           self.finishRecognition()
-          self.sendEvent("onSpeechState", ["state": "idle"])
+
+          self.sendEvent(
+            "onSpeechState",
+            ["state": "idle"]
+          )
         }
       }
 
       if let error {
-        self.sendEvent("onSpeechError", ["message": error.localizedDescription])
+        self.sendEvent(
+          "onSpeechError",
+          ["message": error.localizedDescription]
+        )
+
         self.finishRecognition()
-        self.sendEvent("onSpeechState", ["state": "idle"])
+
+        self.sendEvent(
+          "onSpeechState",
+          ["state": "idle"]
+        )
       }
     }
   }
@@ -192,11 +283,16 @@ public final class ForefeltSpeechModule: Module {
     if audioEngine.isRunning {
       audioEngine.stop()
     }
+
     if hasInputTap {
       audioEngine.inputNode.removeTap(onBus: 0)
       hasInputTap = false
     }
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+
+    try? AVAudioSession.sharedInstance().setActive(
+      false,
+      options: .notifyOthersOnDeactivation
+    )
   }
 
   private func finishRecognition() {
@@ -207,65 +303,136 @@ public final class ForefeltSpeechModule: Module {
 
   private func cancelRecognition() {
     finishAudioInput()
+
     recognitionTask?.cancel()
     recognitionTask = nil
     recognitionRequest = nil
   }
+
+  // MARK: - Gemini Live audio
 
   private func startLiveAudio() throws {
     cancelRecognition()
     stopLiveAudio()
 
     let audioSession = AVAudioSession.sharedInstance()
+
     try audioSession.setCategory(
       .playAndRecord,
       mode: .voiceChat,
-      options: [.defaultToSpeaker, .allowBluetoothHFP]
+      options: [
+        .defaultToSpeaker,
+        .allowBluetoothHFP
+      ]
     )
+
     try audioSession.setPreferredIOBufferDuration(0.02)
-    try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+    try audioSession.setActive(
+      true,
+      options: .notifyOthersOnDeactivation
+    )
 
     let inputNode = audioEngine.inputNode
+
+    // Enable Apple's Voice Processing I/O.
+    // This provides acoustic echo cancellation so Gemini's own
+    // speaker output is much less likely to be detected as user speech.
+    try inputNode.setVoiceProcessingEnabled(true)
+
+    // Obtain the format AFTER enabling voice processing.
     let inputFormat = inputNode.outputFormat(forBus: 0)
-    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
-          let streamFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16_000,
-            channels: 1,
-            interleaved: false
-          ),
-          let converter = AVAudioConverter(from: inputFormat, to: streamFormat),
-          let playbackFormat = AVAudioFormat(
-            standardFormatWithSampleRate: 24_000,
-            channels: 1
-          ) else {
+
+    guard
+      inputFormat.sampleRate > 0,
+      inputFormat.channelCount > 0,
+
+      let streamFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: 16_000,
+        channels: 1,
+        interleaved: false
+      ),
+
+      let converter = AVAudioConverter(
+        from: inputFormat,
+        to: streamFormat
+      ),
+
+      let playbackFormat = AVAudioFormat(
+        standardFormatWithSampleRate: 24_000,
+        channels: 1
+      )
+    else {
       throw ForefeltSpeechError.invalidAudioFormat
     }
 
     liveInputConverter = converter
+
     if !audioEngine.attachedNodes.contains(livePlayer) {
       audioEngine.attach(livePlayer)
     }
-    audioEngine.connect(livePlayer, to: audioEngine.mainMixerNode, format: playbackFormat)
+
+    audioEngine.connect(
+      livePlayer,
+      to: audioEngine.mainMixerNode,
+      format: playbackFormat
+    )
 
     liveAudioActive = true
     liveMuted = false
-    inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-      guard let self, self.liveAudioActive, !self.liveMuted,
-            let data = self.convertLiveInput(buffer, to: streamFormat, using: converter) else {
+
+    livePlaybackStarted = false
+    livePlaybackPrimedFrames = 0
+
+    inputNode.installTap(
+      onBus: 0,
+      bufferSize: 1024,
+      format: inputFormat
+    ) { [weak self] buffer, _ in
+      guard
+        let self,
+        self.liveAudioActive,
+        !self.liveMuted,
+        let data = self.convertLiveInput(
+          buffer,
+          to: streamFormat,
+          using: converter
+        )
+      else {
         return
       }
+
       DispatchQueue.main.async {
-        guard self.liveAudioActive, !self.liveMuted else { return }
-        self.sendEvent("onLiveAudioChunk", ["data": data])
+        guard
+          self.liveAudioActive,
+          !self.liveMuted
+        else {
+          return
+        }
+
+        self.sendEvent(
+          "onLiveAudioChunk",
+          ["data": data]
+        )
       }
     }
+
     hasLiveInputTap = true
 
     audioEngine.prepare()
     try audioEngine.start()
-    livePlayer.play()
-    sendEvent("onLiveAudioState", ["state": "listening"])
+
+    // IMPORTANT:
+    // Do NOT call livePlayer.play() here.
+    //
+    // Incoming Gemini audio is first queued until the small jitter
+    // buffer has been primed. playLiveAudio() starts the player.
+
+    sendEvent(
+      "onLiveAudioState",
+      ["state": "listening"]
+    )
   }
 
   private func convertLiveInput(
@@ -273,98 +440,219 @@ public final class ForefeltSpeechModule: Module {
     to format: AVAudioFormat,
     using converter: AVAudioConverter
   ) -> String? {
-    let ratio = format.sampleRate / input.format.sampleRate
-    let capacity = AVAudioFrameCount((Double(input.frameLength) * ratio).rounded(.up)) + 1
-    guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+    let ratio =
+      format.sampleRate
+      / input.format.sampleRate
+
+    let capacity =
+      AVAudioFrameCount(
+        (
+          Double(input.frameLength)
+          * ratio
+        ).rounded(.up)
+      )
+      + 1
+
+    guard
+      let output = AVAudioPCMBuffer(
+        pcmFormat: format,
+        frameCapacity: capacity
+      )
+    else {
       return nil
     }
 
     var suppliedInput = false
     var conversionError: NSError?
-    let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+
+    let status = converter.convert(
+      to: output,
+      error: &conversionError
+    ) { _, inputStatus in
       if suppliedInput {
         inputStatus.pointee = .noDataNow
         return nil
       }
+
       suppliedInput = true
       inputStatus.pointee = .haveData
+
       return input
     }
-    guard status != .error, conversionError == nil,
-          output.frameLength > 0,
-          let channel = output.floatChannelData?[0] else {
+
+    guard
+      status != .error,
+      conversionError == nil,
+      output.frameLength > 0,
+      let channel = output.floatChannelData?[0]
+    else {
       return nil
     }
 
-    var samples = [Int16](repeating: 0, count: Int(output.frameLength))
+    var samples = [Int16](
+      repeating: 0,
+      count: Int(output.frameLength)
+    )
+
     for index in samples.indices {
-      let clamped = max(-1, min(1, channel[index]))
-      samples[index] = Int16(clamped * Float(Int16.max)).littleEndian
+      let clamped = max(
+        -1,
+        min(1, channel[index])
+      )
+
+      samples[index] =
+        Int16(
+          clamped * Float(Int16.max)
+        ).littleEndian
     }
-    return samples.withUnsafeBytes { Data($0).base64EncodedString() }
+
+    return samples.withUnsafeBytes {
+      Data($0).base64EncodedString()
+    }
   }
 
-  private func playLiveAudio(data encoded: String, sampleRate: Double) throws {
-    guard liveAudioActive,
-          let data = Data(base64Encoded: encoded),
-          data.count >= 2,
-          let format = AVAudioFormat(
-            standardFormatWithSampleRate: sampleRate,
-            channels: 1
-          ) else {
+  private func playLiveAudio(
+    data encoded: String,
+    sampleRate: Double
+  ) throws {
+    guard
+      liveAudioActive,
+      let data = Data(base64Encoded: encoded),
+      data.count >= 2,
+
+      let format = AVAudioFormat(
+        standardFormatWithSampleRate: sampleRate,
+        channels: 1
+      )
+    else {
       throw ForefeltSpeechError.invalidAudioFormat
     }
 
     let bytes = [UInt8](data)
     let frameCount = bytes.count / 2
-    guard let buffer = AVAudioPCMBuffer(
-      pcmFormat: format,
-      frameCapacity: AVAudioFrameCount(frameCount)
-    ), let channel = buffer.floatChannelData?[0] else {
+
+    guard
+      frameCount > 0,
+
+      let buffer = AVAudioPCMBuffer(
+        pcmFormat: format,
+        frameCapacity: AVAudioFrameCount(frameCount)
+      ),
+
+      let channel = buffer.floatChannelData?[0]
+    else {
       throw ForefeltSpeechError.invalidAudioFormat
     }
-    buffer.frameLength = AVAudioFrameCount(frameCount)
+
+    buffer.frameLength =
+      AVAudioFrameCount(frameCount)
+
     for index in 0..<frameCount {
       let offset = index * 2
-      let value = UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
-      channel[index] = Float(Int16(bitPattern: value)) / 32_768
+
+      let value =
+        UInt16(bytes[offset])
+        | (UInt16(bytes[offset + 1]) << 8)
+
+      channel[index] =
+        Float(Int16(bitPattern: value))
+        / 32_768.0
     }
 
-    if !livePlayer.isPlaying {
+    // Queue each Gemini PCM chunk behind already scheduled audio.
+    livePlayer.scheduleBuffer(buffer)
+
+    if !livePlaybackStarted {
+      livePlaybackPrimedFrames += buffer.frameLength
+
+      // Scale the ~120 ms prime threshold to the supplied rate.
+      let requiredFrames = AVAudioFrameCount(
+        Double(livePlaybackPrimeFrames)
+        * (sampleRate / 24_000.0)
+      )
+
+      if livePlaybackPrimedFrames >= requiredFrames {
+        livePlayer.play()
+        livePlaybackStarted = true
+
+        sendEvent(
+          "onLiveAudioState",
+          ["state": "speaking"]
+        )
+      }
+    } else if !livePlayer.isPlaying {
+      // Defensive recovery if playback stopped unexpectedly.
       livePlayer.play()
     }
-    livePlayer.scheduleBuffer(buffer)
   }
 
   private func resetLivePlayback() {
-    guard liveAudioActive else { return }
+    guard liveAudioActive else {
+      return
+    }
+
+    // stop() also discards currently queued Gemini audio.
     livePlayer.stop()
-    livePlayer.play()
+
+    livePlaybackStarted = false
+    livePlaybackPrimedFrames = 0
+
+    // Do NOT immediately call play().
+    // The next Gemini audio should refill the jitter buffer first.
   }
 
   private func stopLiveAudio() {
     liveAudioActive = false
     liveMuted = false
+
+    livePlaybackStarted = false
+    livePlaybackPrimedFrames = 0
+
     if hasLiveInputTap {
       audioEngine.inputNode.removeTap(onBus: 0)
       hasLiveInputTap = false
     }
+
     livePlayer.stop()
+
     if audioEngine.isRunning {
       audioEngine.stop()
     }
+
+    // Live audio enabled voice processing only on the input node.
+    try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
+
     liveInputConverter = nil
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    sendEvent("onLiveAudioState", ["state": "stopped"])
+
+    try? AVAudioSession.sharedInstance().setActive(
+      false,
+      options: .notifyOthersOnDeactivation
+    )
+
+    sendEvent(
+      "onLiveAudioState",
+      ["state": "stopped"]
+    )
   }
 
-  private static func authorizationName(_ status: SFSpeechRecognizerAuthorizationStatus) -> String {
+  private static func authorizationName(
+    _ status: SFSpeechRecognizerAuthorizationStatus
+  ) -> String {
     switch status {
-    case .authorized: return "granted"
-    case .denied: return "denied"
-    case .restricted: return "restricted"
-    case .notDetermined: return "undetermined"
-    @unknown default: return "denied"
+    case .authorized:
+      return "granted"
+
+    case .denied:
+      return "denied"
+
+    case .restricted:
+      return "restricted"
+
+    case .notDetermined:
+      return "undetermined"
+
+    @unknown default:
+      return "denied"
     }
   }
 }

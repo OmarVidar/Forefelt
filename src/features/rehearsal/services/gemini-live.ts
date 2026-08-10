@@ -14,7 +14,12 @@ type LiveCallbacks = {
 
 type GeminiServerMessage = {
   setupComplete?: Record<string, never>;
-  serverContent?: {
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+    serverContent?: {
     modelTurn?: {
       parts?: { inlineData?: { data?: string; mimeType?: string } }[];
     };
@@ -36,6 +41,24 @@ function mergeTranscript(current: string, incoming: string) {
 function playbackRate(mimeType: string | undefined) {
   const match = mimeType?.match(/rate=(\d+)/);
   return match ? Number(match[1]) : 24_000;
+}
+
+function websocketDataToText(data: unknown): string | null {
+  if (typeof data === 'string') {
+    return data;
+  }
+
+  if (data instanceof ArrayBuffer) {
+    return new TextDecoder().decode(new Uint8Array(data));
+  }
+
+  if (ArrayBuffer.isView(data)) {
+    return new TextDecoder().decode(
+      new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+    );
+  }
+
+  return null;
 }
 
 export class GeminiLiveSession {
@@ -81,19 +104,31 @@ export class GeminiLiveSession {
       }
     }, 10_000);
 
-    // Keep literal slash in authTokens/ prefix (URLSearchParams converts / to %2F which causes auth failure on Gemini WS gateway)
+    // The token is a resource name like 'authTokens/{value}'.
+    // We must preserve the literal '/' separator but must URL-encode the value
+    // portion — if it contains '+' or '=' (common in opaque tokens), raw string
+    // concatenation corrupts the query parameter and Gemini silently ignores the session.
+    const rawToken = this.provisioning.token;
+    const slashIndex = rawToken.indexOf('/');
+    const encodedToken =
+      slashIndex >= 0
+        ? `${rawToken.slice(0, slashIndex + 1)}${encodeURIComponent(rawToken.slice(slashIndex + 1))}`
+        : encodeURIComponent(rawToken);
+
     const baseUrl = this.provisioning.websocketUrl;
     const fullUrl = baseUrl.includes('?')
-      ? `${baseUrl}&access_token=${this.provisioning.token}`
-      : `${baseUrl}?access_token=${this.provisioning.token}`;
+      ? `${baseUrl}&access_token=${encodedToken}`
+      : `${baseUrl}?access_token=${encodedToken}`;
 
-    console.log('[GeminiLive] websocket_creating');
+    // Structural log only — never log the token value.
+    console.log('[GeminiLive] websocket_creating token_prefix=' + (slashIndex >= 0 ? rawToken.slice(0, slashIndex) : 'no_slash'));
     this.callbacks.onStageTrace?.('websocket_creating');
 
     try {
-      const socket = new WebSocket(fullUrl);
-      this.socket = socket;
-
+        const socket = new WebSocket(fullUrl);
+        socket.binaryType = 'arraybuffer';
+        this.socket = socket;
+        
       socket.onopen = () => {
         console.log('[GeminiLive] websocket_open');
         this.callbacks.onStageTrace?.('websocket_open');
@@ -103,29 +138,82 @@ export class GeminiLiveSession {
           ? this.provisioning.model
           : `models/${this.provisioning.model}`;
 
+        // BidiGenerateContentConstrained: the ephemeral token already locks
+        // generationConfig, systemInstruction, temperature, etc. via
+        // liveConnectConstraints. Sending those fields again in the client
+        // setup message conflicts with the locked constraints and causes
+        // Gemini to silently close the connection without sending setupComplete.
+        // Send only the required `model` field.
         const setupPayload = {
           setup: {
             model: modelName,
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-            },
           },
         };
-        console.log('[GeminiLive] setup_sent', JSON.stringify(setupPayload));
         socket.send(JSON.stringify(setupPayload));
+        // Log after send so trace order matches actual execution.
+        console.log('[GeminiLive] setup_sent model=' + modelName);
         this.callbacks.onStageTrace?.('setup_sent');
       };
 
-      socket.onmessage = (event) => {
-        if (this.closed || typeof event.data !== 'string') return;
-        try {
-          const message = JSON.parse(event.data) as GeminiServerMessage;
-          console.log('[GeminiLive] websocket_message_received', Object.keys(message));
-          this.handleMessage(message);
-        } catch (err) {
-          console.error('[GeminiLive] websocket_error: parse_error', err);
-        }
-      };
+        socket.onmessage = (event) => {
+          if (this.closed) return;
+
+          const constructorName =
+            event.data &&
+            typeof event.data === 'object' &&
+            'constructor' in event.data
+              ? (event.data as { constructor?: { name?: string } }).constructor?.name
+              : undefined;
+
+          console.log('[GeminiLive] message_raw', {
+            type: typeof event.data,
+            constructor: constructorName,
+          });
+
+          const raw = websocketDataToText(event.data);
+
+          if (raw === null) {
+            console.error('[GeminiLive] unsupported_message_type', {
+              type: typeof event.data,
+              constructor: constructorName,
+            });
+            this.callbacks.onStageTrace?.(
+              `msg_unsupported:${constructorName ?? typeof event.data}`,
+            );
+            return;
+          }
+
+          try {
+            const message = JSON.parse(raw) as GeminiServerMessage;
+            const keys = Object.keys(message);
+
+            console.log('[GeminiLive] websocket_message_received', keys);
+            this.callbacks.onStageTrace?.(`msg:${keys.join(',') || 'empty'}`);
+
+            if (message.error) {
+              const code = message.error.code ?? 'unknown';
+              const status = message.error.status ?? 'unknown';
+              const safeMessage = (message.error.message ?? '').slice(0, 160);
+
+              console.error('[GeminiLive] server_error', {
+                code,
+                status,
+                message: safeMessage,
+              });
+
+              this.callbacks.onStageTrace?.(
+                `server_error:${code}:${status}`,
+              );
+
+              return;
+            }
+
+            this.handleMessage(message);
+          } catch (err) {
+            console.error('[GeminiLive] websocket_error: parse_error', err);
+            this.callbacks.onStageTrace?.('msg_parse_error');
+          }
+        };
 
       socket.onerror = (event: unknown) => {
         console.error('[GeminiLive] websocket_error', event);
@@ -138,8 +226,14 @@ export class GeminiLiveSession {
       socket.onclose = (event: { code?: number; reason?: string; wasClean?: boolean }) => {
         const code = event.code ?? 1005;
         const reason = (event.reason ?? '').slice(0, 200);
-        console.log('[GeminiLive] websocket_close', { code, reason, wasClean: event.wasClean });
-        this.callbacks.onStageTrace?.(`websocket_close: ${code} ${reason}`.trim());
+        const wasSetupComplete = this.setupComplete;
+        console.log('[GeminiLive] websocket_close', {
+          code,
+          reason,
+          wasClean: event.wasClean,
+          setupCompleteBeforeClose: wasSetupComplete,
+        });
+        this.callbacks.onStageTrace?.(`close:${code}${reason ? ' ' + reason.slice(0, 60) : ''}`); 
         if (this.closed) return;
         this.closed = true;
         this.clearConnectionTimer();
@@ -252,8 +346,11 @@ export class GeminiLiveSession {
       });
     }
 
-    if (content.interrupted) {
-      void ForefeltSpeech.stopLivePlaybackAsync();
+      if (content.interrupted) {
+        console.log('[GeminiLive] server_interrupted');
+        this.callbacks.onStageTrace?.('server_interrupted');
+
+        void ForefeltSpeech.stopLivePlaybackAsync();
       this.flushActor();
       this.callbacks.onState('listening');
     } else if (content.turnComplete) {
