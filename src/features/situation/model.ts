@@ -22,5 +22,12 @@ export type SituationInterpretation = {
   focus: string;
   skill: SkillDimension;
   timing?: string;
+  simulationToken?: string | null;
+  simulationTokenExpiresAt?: string | null;
+  mission: {
+    category: string;
+    title: string;
+    instruction: string;
+  };
   source: 'forefelt-api' | 'local-preview';
 };

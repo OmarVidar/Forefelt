@@ -1,0 +1,163 @@
+import { supabase } from '@/features/auth/supabase';
+import {
+  establishBackendGuestSession,
+  getValidBackendGuestSession,
+} from '@/features/auth/backend-guest-session';
+import type { SkillDimension, SituationInterpretation } from '@/features/situation/model';
+import { ForefeltApiError, forefeltRequest } from '@/services/forefelt-http';
+
+export type SituationInterpretationResponse = Omit<SituationInterpretation, 'source'> & {
+  relationship: string;
+  environment: string;
+  stakes: 'low' | 'moderate' | 'high';
+  concern: string;
+  interpersonalChallenge: string;
+  targetSkill: SkillDimension;
+  simulationContext: {
+    actorRole: string;
+    demeanor: string;
+    objective: string;
+  };
+  mission: {
+    category: string;
+    title: string;
+    instruction: string;
+  };
+  simulationToken: string | null;
+  simulationTokenExpiresAt: string | null;
+};
+
+export type LiveTokenRequest = {
+  simulationToken: string;
+  locale?: string;
+  difficulty?: 'gentle' | 'standard' | 'challenging';
+};
+
+export type LiveTokenResponse = {
+  token: string;
+  model: string;
+  websocketUrl: string;
+  newSessionExpiresAt: string;
+  expiresAt: string;
+  setup: { responseModalities: ['AUDIO'] };
+};
+
+type ProtectedAuthorization =
+  | { actor: 'authenticated'; value: string }
+  | { actor: 'guest'; guestId: string; value: string };
+
+async function protectedAuthorization(): Promise<ProtectedAuthorization> {
+  const sessionResult = await supabase?.auth.getSession();
+  const accessToken = sessionResult?.data.session?.access_token;
+  if (accessToken) return { actor: 'authenticated', value: `Bearer ${accessToken}` };
+
+  const guestSession = await getValidBackendGuestSession();
+  return {
+    actor: 'guest',
+    guestId: guestSession.guestId,
+    value: `Guest ${guestSession.sessionToken}`,
+  };
+}
+
+async function protectedRequest<T>(
+  path: `/v1/${string}`,
+  body: unknown,
+): Promise<T> {
+  const authorization = await protectedAuthorization();
+  const request = (value: string) =>
+    forefeltRequest<T>(path, { method: 'POST', authorization: value, body });
+
+  try {
+    return await request(authorization.value);
+  } catch (error) {
+    if (!(error instanceof ForefeltApiError) || error.status !== 401) throw error;
+
+    if (authorization.actor === 'guest') {
+      const refreshed = await establishBackendGuestSession(authorization.guestId);
+      return request(`Guest ${refreshed.sessionToken}`);
+    }
+
+    const refreshed = await supabase?.auth.refreshSession();
+    const accessToken = refreshed?.data.session?.access_token;
+    if (!accessToken) throw error;
+    return request(`Bearer ${accessToken}`);
+  }
+}
+
+export const forefeltApi = {
+  health() {
+    return forefeltRequest<{ ok: true; service: 'forefelt-api'; version: 'v1' }>('/v1/health', {
+      timeoutMs: 4_000,
+    });
+  },
+
+  async interpretSituation(text: string) {
+    return protectedRequest<SituationInterpretationResponse>('/v1/situations/interpret', { text });
+  },
+
+  async issueLiveToken(input: LiveTokenRequest) {
+    return protectedRequest<LiveTokenResponse>('/v1/gemini/live-token', input);
+  },
+
+  async evaluateRehearsal(input: {
+    targetSkill: SkillDimension;
+    context: string;
+    turns: { speaker: 'user' | 'actor'; text: string }[];
+  }) {
+    return protectedRequest<{
+      summary: string;
+      observations: {
+        turnIndex: number;
+        evidence: string;
+        impact: string;
+        targetSkill: SkillDimension;
+      }[];
+      strengths: string[];
+      nextPractice: string[];
+      confidenceNote: string;
+      limitation: string;
+    }>('/v1/rehearsals/evaluate', input);
+  },
+
+  async interpretDebrief(input: {
+    missionCategory: string;
+    targetSkill: SkillDimension;
+    attempted: boolean;
+    completed: boolean;
+    difficulty: number;
+    avoidance: 'none' | 'mild' | 'significant' | 'not_applicable';
+    subjectiveConfidence: number;
+    notes?: string;
+  }) {
+    return protectedRequest<{
+      missionAttempted: boolean;
+      missionCompleted: boolean;
+      difficulty: number;
+      avoidance: string;
+      subjectiveConfidence: number;
+      relevantSkillEvidence: string[];
+      newTrainingNeed: SkillDimension | null;
+      interpretationNote: string;
+      limitation: string;
+    }>('/v1/debriefs/interpret', input);
+  },
+
+  migrateGuest(input: {
+    accessToken: string;
+    migrationReceipt: string;
+    experience: { version: 1; situationText: string; updatedAt: string };
+  }) {
+    return forefeltRequest<{
+      status: 'migrated' | 'already_migrated';
+      migrationId: string;
+      experienceMigrated: boolean;
+    }>('/v1/account/migrate-guest', {
+      method: 'POST',
+      authorization: `Bearer ${input.accessToken}`,
+      body: {
+        migrationReceipt: input.migrationReceipt,
+        experience: input.experience,
+      },
+    });
+  },
+};

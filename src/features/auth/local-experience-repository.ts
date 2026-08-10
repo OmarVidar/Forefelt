@@ -1,9 +1,6 @@
-import * as Crypto from 'expo-crypto';
-
-import { env } from '@/config/env';
+import { retireBackendGuestIdentity, getValidBackendGuestSession } from '@/features/auth/backend-guest-session';
 import { secureStorage } from '@/features/auth/secure-storage';
-
-const GUEST_ID_KEY = 'forefelt.guest.id.v1';
+import { forefeltApi } from '@/services/forefelt-api';
 
 export type LocalExperienceState = {
   version: 1;
@@ -24,6 +21,7 @@ type MigrationReceipt = {
 type GuestAssociationResult = {
   migratedLocal: boolean;
   serverSyncPending: boolean;
+  guestIdentityRetired: boolean;
 };
 
 function stateKey(ownerKey: LocalOwnerKey) {
@@ -32,14 +30,6 @@ function stateKey(ownerKey: LocalOwnerKey) {
 
 function migrationKey(guestId: string, userId: string) {
   return `forefelt.migration.${guestId}.${userId}.v1`;
-}
-
-export async function getOrCreateGuestId() {
-  const existing = await secureStorage.getItem(GUEST_ID_KEY);
-  if (existing) return existing;
-  const guestId = Crypto.randomUUID();
-  await secureStorage.setItem(GUEST_ID_KEY, guestId);
-  return guestId;
 }
 
 export async function readLocalExperience(ownerKey: LocalOwnerKey) {
@@ -90,7 +80,7 @@ export async function associateGuestExperience({
     }
   }
   if (receipt?.status === 'server') {
-    return { migratedLocal: false, serverSyncPending: false };
+    return { migratedLocal: false, serverSyncPending: false, guestIdentityRetired: false };
   }
 
   const guestOwner = `guest:${guestId}` as const;
@@ -116,35 +106,26 @@ export async function associateGuestExperience({
     await secureStorage.removeItem(stateKey(guestOwner));
   }
 
-  if (!env.apiBaseUrl) {
-    return { migratedLocal, serverSyncPending: false };
-  }
-
   const experience = guestState ?? (receipt?.status === 'local' ? userState : null);
   if (!experience) {
-    return { migratedLocal, serverSyncPending: false };
+    return { migratedLocal, serverSyncPending: false, guestIdentityRetired: false };
   }
 
   try {
-    const response = await fetch(`${env.apiBaseUrl}/v1/account/migrate-guest`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': `${guestId}:${userId}`,
-      },
-      body: JSON.stringify({ guestId, experience }),
+    const guestSession = await getValidBackendGuestSession();
+    await forefeltApi.migrateGuest({
+      accessToken,
+      migrationReceipt: guestSession.migrationReceipt,
+      experience,
     });
-    if (!response.ok) {
-      return { migratedLocal, serverSyncPending: true };
-    }
   } catch {
-    return { migratedLocal, serverSyncPending: true };
+    return { migratedLocal, serverSyncPending: true, guestIdentityRetired: false };
   }
 
   await secureStorage.setItem(
     receiptKey,
     JSON.stringify({ ...localReceipt, status: 'server' } satisfies MigrationReceipt),
   );
-  return { migratedLocal, serverSyncPending: false };
+  await retireBackendGuestIdentity(guestId);
+  return { migratedLocal, serverSyncPending: false, guestIdentityRetired: true };
 }

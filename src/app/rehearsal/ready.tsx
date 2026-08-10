@@ -1,5 +1,8 @@
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+
+import ForefeltSpeech from '../../../modules/forefelt-speech';
 
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
@@ -8,12 +11,41 @@ import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
 import { layout, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { Reveal } from '@/motion/reveal';
+import { forefeltApi } from '@/services/forefelt-api';
 
 export default function RehearsalReadyScreen() {
   const { colors } = useForefeltTheme();
   const { interpretation } = useSituationDraft();
+  const { prepareLiveToken } = useRehearsal();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const begin = async () => {
+    if (!interpretation?.simulationToken || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const microphoneGranted = await ForefeltSpeech.requestMicrophonePermissionAsync();
+      if (!microphoneGranted) {
+        setError('Microphone access is needed for a spoken rehearsal.');
+        return;
+      }
+      const token = await forefeltApi.issueLiveToken({
+        simulationToken: interpretation.simulationToken,
+        locale: 'en-US',
+        difficulty: 'standard',
+      });
+      prepareLiveToken(token);
+      router.push('/rehearsal/live' as Href);
+    } catch {
+      setError('The rehearsal could not start. Your situation is still here—try once more.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   if (!interpretation) {
     return (
@@ -60,13 +92,19 @@ export default function RehearsalReadyScreen() {
       </Reveal>
 
       <View style={styles.footer}>
-        <Text style={[styles.developmentNote, { color: colors.textTertiary }]}>Realtime rehearsal is not connected in this build.</Text>
-        <Button
-          label="Return home"
-          onPress={() => router.replace('/(tabs)')}
-          showArrow={false}
-          variant="secondary"
-        />
+        {error ? (
+          <Text accessibilityLiveRegion="polite" style={[styles.developmentNote, { color: colors.danger }]}>
+            {error}
+          </Text>
+        ) : null}
+        {interpretation.simulationToken ? (
+          <PrimaryButton label="Begin rehearsal" loading={loading} onPress={() => void begin()} />
+        ) : (
+          <Text style={[styles.developmentNote, { color: colors.textSecondary }]}>
+            This situation is not available for simulation. Your real-world mission is still available.
+          </Text>
+        )}
+        <Button label="Go back" onPress={() => router.back()} showArrow={false} variant="quiet" />
       </View>
     </Screen>
   );

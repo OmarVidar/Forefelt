@@ -22,6 +22,10 @@ loopback address.
 
 Permanent AI provider credentials belong in Forefelt's trusted backend, never in the mobile client.
 
+## Trusted backend
+
+The Cloudflare Worker lives in `backend/`. It authenticates Supabase users and server-registered guests, provisions single-use Gemini Live credentials, validates structured Gemini responses, applies deterministic mission safety, and owns privileged guest migration. See `backend/README.md` for local commands and Wrangler secret setup.
+
 ## Account providers
 
 Forefelt hides every account option until it is backed by a configured provider. Set the Supabase

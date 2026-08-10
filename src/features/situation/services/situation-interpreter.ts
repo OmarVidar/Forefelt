@@ -1,5 +1,6 @@
 import { env } from '@/config/env';
 import type { SituationInterpretation } from '@/features/situation/model';
+import { forefeltApi } from '@/services/forefelt-api';
 
 export class SituationInterpreterError extends Error {
   constructor(message: string) {
@@ -10,7 +11,7 @@ export class SituationInterpreterError extends Error {
 
 type ScenarioPattern = {
   terms: string[];
-  result: Omit<SituationInterpretation, 'context' | 'source' | 'timing'>;
+  result: Omit<SituationInterpretation, 'context' | 'source' | 'timing' | 'mission'>;
 };
 
 const controlledPreviewPatterns: ScenarioPattern[] = [
@@ -103,6 +104,11 @@ function localPreview(text: string): SituationInterpretation {
   return {
     ...(match?.result ?? defaultPreview),
     context: text,
+    mission: {
+      category: 'follow_up_question',
+      title: 'Stay with one thread',
+      instruction: 'Ask one genuine follow-up question before changing the subject.',
+    },
     source: 'local-preview',
   };
 }
@@ -116,7 +122,10 @@ function isInterpretation(value: unknown): value is Omit<SituationInterpretation
     typeof candidate.counterpartName === 'string' &&
     typeof candidate.counterpartRole === 'string' &&
     typeof candidate.focus === 'string' &&
-    typeof candidate.skill === 'string'
+    typeof candidate.skill === 'string' &&
+    Boolean(candidate.mission) &&
+    typeof candidate.mission === 'object' &&
+    (candidate.simulationToken === null || typeof candidate.simulationToken === 'string')
   );
 }
 
@@ -125,35 +134,28 @@ async function remoteInterpretation(text: string): Promise<SituationInterpretati
     throw new SituationInterpreterError('The interpretation service is not configured.');
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
-
   try {
-    const response = await fetch(`${env.apiBaseUrl}/v1/situations/interpret`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      throw new SituationInterpreterError('Forefelt could not read that situation yet.');
-    }
-
-    const body: unknown = await response.json();
+    const body: unknown = await forefeltApi.interpretSituation(text);
     if (!isInterpretation(body)) {
       throw new SituationInterpreterError('Forefelt received an incomplete interpretation.');
     }
 
-    return { ...body, source: 'forefelt-api' };
+    return {
+      scenarioTitle: body.scenarioTitle,
+      context: body.context,
+      counterpartName: body.counterpartName,
+      counterpartRole: body.counterpartRole,
+      focus: body.focus,
+      skill: body.skill,
+      timing: body.timing,
+      mission: body.mission,
+      simulationToken: body.simulationToken,
+      simulationTokenExpiresAt: body.simulationTokenExpiresAt,
+      source: 'forefelt-api',
+    };
   } catch (error) {
     if (error instanceof SituationInterpreterError) throw error;
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new SituationInterpreterError('That took too long. Your situation is still here.');
-    }
     throw new SituationInterpreterError('We lost the connection. Your situation is still here.');
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

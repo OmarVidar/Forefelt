@@ -13,7 +13,7 @@
     "backgroundColor": "#050505",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "dev.omarvidar.forefelt",
+      "bundleIdentifier": "com.forefelt",
       "buildNumber": "1",
       "usesAppleSignIn": true,
       "icon": "./assets/icons/app-icon.png",
@@ -21,7 +21,7 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Forefelt uses your microphone only when you choose to speak a situation or debrief out loud.",
+        "NSMicrophoneUsageDescription": "Forefelt uses your microphone only when you choose to speak a situation, rehearsal, or debrief out loud.",
         "NSSpeechRecognitionUsageDescription": "Forefelt turns what you choose to say into editable text. Recognition stays on this device where supported."
       }
     },

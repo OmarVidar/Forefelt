@@ -3,11 +3,14 @@ import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BackButton } from '@/components/core/back-button';
+import { Button } from '@/components/core/button';
 import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
 import { capabilities } from '@/config/env';
 import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { saveActiveMission } from '@/features/rehearsal/training-repository';
 import type { SituationInterpretation } from '@/features/situation/model';
 import {
   interpretSituation,
@@ -18,10 +21,12 @@ import { Reveal } from '@/motion/reveal';
 
 export default function SituationReviewScreen() {
   const { colors } = useForefeltTheme();
+  const { ownerKey } = useEntrySession();
   const { draft, interpretation, setInterpretation } = useSituationDraft();
   const [result, setResult] = useState<SituationInterpretation | null>(interpretation);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!interpretation);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (interpretation) return;
@@ -32,6 +37,9 @@ export default function SituationReviewScreen() {
         if (!active) return;
         setResult(nextResult);
         setInterpretation(nextResult);
+        if (ownerKey) {
+          void saveActiveMission(ownerKey, nextResult.mission, nextResult.skill).catch(() => undefined);
+        }
       })
       .catch((caught: unknown) => {
         if (!active) return;
@@ -48,7 +56,7 @@ export default function SituationReviewScreen() {
     return () => {
       active = false;
     };
-  }, [draft.text, interpretation, setInterpretation]);
+  }, [attempt, draft.text, interpretation, ownerKey, setInterpretation]);
 
   if (!draft.text.trim()) {
     return (
@@ -116,7 +124,22 @@ export default function SituationReviewScreen() {
 
       <View style={styles.footer}>
         {error ? (
-          <PrimaryButton label="Return home" onPress={() => router.replace('/(tabs)')} />
+          <>
+            <PrimaryButton
+              label="Try again"
+              onPress={() => {
+                setLoading(true);
+                setError(null);
+                setAttempt((value) => value + 1);
+              }}
+            />
+            <Button
+              label="Return home"
+              onPress={() => router.replace('/(tabs)')}
+              showArrow={false}
+              variant="quiet"
+            />
+          </>
         ) : capabilities.realtimeRehearsal ? (
           <PrimaryButton
             disabled={!result}

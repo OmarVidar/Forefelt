@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 function normalizedUrl(value: string | undefined) {
   const trimmed = value?.trim();
   return trimmed ? trimmed.replace(/\/$/, '') : undefined;
@@ -20,5 +22,5 @@ export const capabilities = {
   appleAuthentication: authenticationConfigured && env.appleAuthEnabled,
   googleAuthentication: authenticationConfigured && env.googleAuthEnabled,
   emailAuthentication: authenticationConfigured && env.emailAuthEnabled,
-  realtimeRehearsal: false,
+  realtimeRehearsal: Boolean(env.apiBaseUrl) && Platform.OS === 'ios',
 } as const;

@@ -8,6 +8,7 @@ import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overla
 import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
+import { RehearsalProvider } from '@/features/rehearsal/rehearsal-provider';
 import { SituationDraftProvider } from '@/features/situation/situation-draft-provider';
 import { ReducedMotionProvider, useReducedMotion } from '@/hooks/use-reduced-motion';
 
@@ -63,6 +64,9 @@ function ForefeltNavigator() {
           }}
         />
         <Stack.Screen name="rehearsal/ready" />
+        <Stack.Screen name="rehearsal/live" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="rehearsal/result" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="debrief" />
         <Stack.Screen
           name="settings/appearance"
           options={{
@@ -91,7 +95,9 @@ function AppShell() {
   return (
     <>
       <SituationDraftProvider key={ownerKey ?? 'entry'}>
-        <ForefeltNavigator />
+        <RehearsalProvider>
+          <ForefeltNavigator />
+        </RehearsalProvider>
       </SituationDraftProvider>
       <ForefeltLaunchOverlay appReady={theme.ready && status !== 'loading'} />
     </>

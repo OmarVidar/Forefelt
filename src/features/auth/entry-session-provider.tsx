@@ -22,9 +22,10 @@ import {
 } from '@/features/auth/auth-service';
 import {
   associateGuestExperience,
-  getOrCreateGuestId,
   type LocalOwnerKey,
 } from '@/features/auth/local-experience-repository';
+import { establishBackendGuestSession } from '@/features/auth/backend-guest-session';
+import { getOrCreateGuestId } from '@/features/auth/guest-identity';
 import { supabase } from '@/features/auth/supabase';
 import {
   clearCompletedEntryMode,
@@ -32,6 +33,7 @@ import {
   saveCompletedEntryMode,
   type CompletedEntryMode,
 } from '@/lib/preferences';
+import { forefeltApi } from '@/services/forefelt-api';
 
 export type EntrySessionStatus = 'loading' | 'entry' | 'guest' | 'authenticated';
 
@@ -131,16 +133,17 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    if (!session || !guestId) return;
+    if (!session || !guestId || associatedUserId === session.user.id) return;
     let active = true;
     void associateGuestExperience({
       guestId,
       userId: session.user.id,
       accessToken: session.access_token,
     })
-      .then(async ({ migratedLocal, serverSyncPending }) => {
+      .then(async ({ migratedLocal, serverSyncPending, guestIdentityRetired }) => {
         await saveCompletedEntryMode('account');
         if (active) {
+          if (guestIdentityRetired) setGuestId(await getOrCreateGuestId());
           setEntryMode('account');
           setAssociatedUserId(session.user.id);
           setMigrationNotice(
@@ -164,7 +167,21 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, [guestId, session]);
+  }, [associatedUserId, guestId, session]);
+
+  useEffect(() => {
+    if (!ready || entryMode !== 'guest' || session || !guestId || !capabilities.remoteSituationInterpretation) {
+      return;
+    }
+    let active = true;
+    void forefeltApi
+      .health()
+      .then(() => (active ? establishBackendGuestSession(guestId) : undefined))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [entryMode, guestId, ready, session]);
 
   const enterAsGuest = useCallback(async () => {
     const id = guestId ?? (await getOrCreateGuestId());

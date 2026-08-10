@@ -35,6 +35,10 @@ yarn-error.*
 .env
 .env.*
 !.env.example
+backend/.dev.vars
+backend/.wrangler/
+backend/*.cpuprofile
+supabase/.temp/
 
 # typescript
 *.tsbuildinfo

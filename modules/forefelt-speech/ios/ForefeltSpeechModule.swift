@@ -10,14 +10,25 @@ private enum ForefeltSpeechError: Error {
 
 public final class ForefeltSpeechModule: Module {
   private let audioEngine = AVAudioEngine()
+  private let livePlayer = AVAudioPlayerNode()
   private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
   private var recognitionTask: SFSpeechRecognitionTask?
   private var hasInputTap = false
+  private var hasLiveInputTap = false
+  private var liveAudioActive = false
+  private var liveMuted = false
+  private var liveInputConverter: AVAudioConverter?
 
   public func definition() -> ModuleDefinition {
     Name("ForefeltSpeech")
 
-    Events("onTranscription", "onSpeechState", "onSpeechError")
+    Events(
+      "onTranscription",
+      "onSpeechState",
+      "onSpeechError",
+      "onLiveAudioChunk",
+      "onLiveAudioState"
+    )
 
     AsyncFunction("requestPermissionsAsync") { (promise: Promise) in
       SFSpeechRecognizer.requestAuthorization { speechStatus in
@@ -27,6 +38,12 @@ public final class ForefeltSpeechModule: Module {
             "microphone": microphoneGranted
           ])
         }
+      }
+    }
+
+    AsyncFunction("requestMicrophonePermissionAsync") { (promise: Promise) in
+      AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        promise.resolve(granted)
       }
     }
 
@@ -64,12 +81,56 @@ public final class ForefeltSpeechModule: Module {
       }
     }
 
+    AsyncFunction("startLiveAudioAsync") { (promise: Promise) in
+      DispatchQueue.main.async {
+        do {
+          try self.startLiveAudio()
+          promise.resolve(nil)
+        } catch {
+          promise.reject("ERR_LIVE_AUDIO", "Realtime audio could not start.")
+        }
+      }
+    }
+
+    AsyncFunction("setLiveMutedAsync") { (muted: Bool, promise: Promise) in
+      self.liveMuted = muted
+      self.sendEvent("onLiveAudioState", ["state": muted ? "muted" : "listening"])
+      promise.resolve(nil)
+    }
+
+    AsyncFunction("playLiveAudioAsync") { (data: String, sampleRate: Double, promise: Promise) in
+      DispatchQueue.main.async {
+        do {
+          try self.playLiveAudio(data: data, sampleRate: sampleRate)
+          promise.resolve(nil)
+        } catch {
+          promise.reject("ERR_LIVE_PLAYBACK", "Realtime audio could not be played.")
+        }
+      }
+    }
+
+    AsyncFunction("stopLivePlaybackAsync") { (promise: Promise) in
+      DispatchQueue.main.async {
+        self.resetLivePlayback()
+        promise.resolve(nil)
+      }
+    }
+
+    AsyncFunction("stopLiveAudioAsync") { (promise: Promise) in
+      DispatchQueue.main.async {
+        self.stopLiveAudio()
+        promise.resolve(nil)
+      }
+    }
+
     OnDestroy {
       self.cancelRecognition()
+      self.stopLiveAudio()
     }
   }
 
   private func start(localeIdentifier: String?) throws {
+    stopLiveAudio()
     cancelRecognition()
 
     let locale = localeIdentifier.map(Locale.init(identifier:)) ?? Locale.current
@@ -149,6 +210,152 @@ public final class ForefeltSpeechModule: Module {
     recognitionTask?.cancel()
     recognitionTask = nil
     recognitionRequest = nil
+  }
+
+  private func startLiveAudio() throws {
+    cancelRecognition()
+    stopLiveAudio()
+
+    let audioSession = AVAudioSession.sharedInstance()
+    try audioSession.setCategory(
+      .playAndRecord,
+      mode: .voiceChat,
+      options: [.defaultToSpeaker, .allowBluetoothHFP]
+    )
+    try audioSession.setPreferredIOBufferDuration(0.02)
+    try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+    let inputNode = audioEngine.inputNode
+    let inputFormat = inputNode.outputFormat(forBus: 0)
+    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+          let streamFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 16_000,
+            channels: 1,
+            interleaved: false
+          ),
+          let converter = AVAudioConverter(from: inputFormat, to: streamFormat),
+          let playbackFormat = AVAudioFormat(
+            standardFormatWithSampleRate: 24_000,
+            channels: 1
+          ) else {
+      throw ForefeltSpeechError.invalidAudioFormat
+    }
+
+    liveInputConverter = converter
+    if !audioEngine.attachedNodes.contains(livePlayer) {
+      audioEngine.attach(livePlayer)
+    }
+    audioEngine.connect(livePlayer, to: audioEngine.mainMixerNode, format: playbackFormat)
+
+    liveAudioActive = true
+    liveMuted = false
+    inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+      guard let self, self.liveAudioActive, !self.liveMuted,
+            let data = self.convertLiveInput(buffer, to: streamFormat, using: converter) else {
+        return
+      }
+      DispatchQueue.main.async {
+        guard self.liveAudioActive, !self.liveMuted else { return }
+        self.sendEvent("onLiveAudioChunk", ["data": data])
+      }
+    }
+    hasLiveInputTap = true
+
+    audioEngine.prepare()
+    try audioEngine.start()
+    livePlayer.play()
+    sendEvent("onLiveAudioState", ["state": "listening"])
+  }
+
+  private func convertLiveInput(
+    _ input: AVAudioPCMBuffer,
+    to format: AVAudioFormat,
+    using converter: AVAudioConverter
+  ) -> String? {
+    let ratio = format.sampleRate / input.format.sampleRate
+    let capacity = AVAudioFrameCount((Double(input.frameLength) * ratio).rounded(.up)) + 1
+    guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+      return nil
+    }
+
+    var suppliedInput = false
+    var conversionError: NSError?
+    let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+      if suppliedInput {
+        inputStatus.pointee = .noDataNow
+        return nil
+      }
+      suppliedInput = true
+      inputStatus.pointee = .haveData
+      return input
+    }
+    guard status != .error, conversionError == nil,
+          output.frameLength > 0,
+          let channel = output.floatChannelData?[0] else {
+      return nil
+    }
+
+    var samples = [Int16](repeating: 0, count: Int(output.frameLength))
+    for index in samples.indices {
+      let clamped = max(-1, min(1, channel[index]))
+      samples[index] = Int16(clamped * Float(Int16.max)).littleEndian
+    }
+    return samples.withUnsafeBytes { Data($0).base64EncodedString() }
+  }
+
+  private func playLiveAudio(data encoded: String, sampleRate: Double) throws {
+    guard liveAudioActive,
+          let data = Data(base64Encoded: encoded),
+          data.count >= 2,
+          let format = AVAudioFormat(
+            standardFormatWithSampleRate: sampleRate,
+            channels: 1
+          ) else {
+      throw ForefeltSpeechError.invalidAudioFormat
+    }
+
+    let bytes = [UInt8](data)
+    let frameCount = bytes.count / 2
+    guard let buffer = AVAudioPCMBuffer(
+      pcmFormat: format,
+      frameCapacity: AVAudioFrameCount(frameCount)
+    ), let channel = buffer.floatChannelData?[0] else {
+      throw ForefeltSpeechError.invalidAudioFormat
+    }
+    buffer.frameLength = AVAudioFrameCount(frameCount)
+    for index in 0..<frameCount {
+      let offset = index * 2
+      let value = UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
+      channel[index] = Float(Int16(bitPattern: value)) / 32_768
+    }
+
+    if !livePlayer.isPlaying {
+      livePlayer.play()
+    }
+    livePlayer.scheduleBuffer(buffer)
+  }
+
+  private func resetLivePlayback() {
+    guard liveAudioActive else { return }
+    livePlayer.stop()
+    livePlayer.play()
+  }
+
+  private func stopLiveAudio() {
+    liveAudioActive = false
+    liveMuted = false
+    if hasLiveInputTap {
+      audioEngine.inputNode.removeTap(onBus: 0)
+      hasLiveInputTap = false
+    }
+    livePlayer.stop()
+    if audioEngine.isRunning {
+      audioEngine.stop()
+    }
+    liveInputConverter = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    sendEvent("onLiveAudioState", ["state": "stopped"])
   }
 
   private static func authorizationName(_ status: SFSpeechRecognizerAuthorizationStatus) -> String {
