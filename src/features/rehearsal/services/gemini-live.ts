@@ -25,8 +25,18 @@ type LiveCallbacks = {
   onActorAudioChunk?: (audio: { base64: string; sampleRate: number }) => boolean;
   onActorInterrupted?: () => void;
   onActorTurnComplete?: () => void;
-  initialPrompt?: string;
+  openingPrompt?: string;
+  excludeDevelopmentOpeningFromTurns?: boolean;
 };
+
+function isBriefDevelopmentIntroReaction(text: string) {
+  const normalized = text.trim().toLowerCase();
+  if (!normalized || normalized.length > 90) return false;
+
+  return /(?:\b(?:ha(?:ha)+|heh|lol|lmao|funny|fair|okay|alright|true|finally)\b|\[?laugh(?:s|ing)?\]?|you got me|that(?:'s| is) (?:good|wild|funny)|nice one)/u.test(
+    normalized,
+  );
+}
 
 function pcmAudioLevel(base64: string) {
   try {
@@ -191,6 +201,22 @@ export class GeminiLiveSession {
   private pendingActor = '';
 
   /*
+   * Development creator-intro turns are intentionally kept out of the
+   * persisted rehearsal transcript. This makes reports, highlights, timing
+   * evidence, and Progress start with the real role-play rather than Omar's
+   * optional reaction to the easter egg.
+   */
+  private developmentOpeningActive = false;
+
+  private developmentOpeningDelivered = false;
+
+  private developmentReactionObserved = false;
+
+  private pendingUserExcluded = false;
+
+  private pendingActorExcluded = false;
+
+  /*
    * Diagnostic counters for the current Gemini actor turn.
    *
    * These do NOT affect playback.
@@ -237,6 +263,16 @@ export class GeminiLiveSession {
 
   private userTurnObserved = false;
 
+  /*
+   * Rehearsals start with the human by default. A mode that intentionally
+   * supplies an openingPrompt unlocks actor output only after native duplex
+   * audio is ready. In every other case, setup-time model audio cannot create
+   * a false Speaking state or delay the first real user turn.
+   */
+  private userActivityObserved = false;
+
+  private ignoredPreUserActorOutput = false;
+
   private localSpeechActive = false;
 
   private microphoneMuted = false;
@@ -247,7 +283,10 @@ export class GeminiLiveSession {
 
     private readonly callbacks:
       LiveCallbacks,
-  ) {}
+  ) {
+    this.developmentOpeningActive =
+      callbacks.excludeDevelopmentOpeningFromTurns === true;
+  }
 
   start() {
     console.log(
@@ -782,16 +821,6 @@ export class GeminiLiveSession {
 
       this.setupComplete = true;
 
-      if (this.callbacks.initialPrompt) {
-        this.socket?.send(JSON.stringify({
-          clientContent: {
-            turns: [{ role: 'user', parts: [{ text: this.callbacks.initialPrompt }] }],
-            turnComplete: true,
-          },
-        }));
-        this.callbacks.onStageTrace?.('initial_prompt_sent');
-      }
-
       this.clearConnectionTimer();
 
       console.log(
@@ -862,6 +891,25 @@ export class GeminiLiveSession {
           this.callbacks.onState(
             'listening',
           );
+
+          const openingPrompt = this.callbacks.openingPrompt?.trim();
+          if (openingPrompt && this.socket?.readyState === WebSocket.OPEN) {
+            /*
+             * Gemini 3.1 uses realtimeInput.text for conversational text
+             * after setup. Send the debrief opener only after native duplex
+             * audio is ready so the first response is audible, not merely a
+             * transient Speaking state.
+             */
+            this.userActivityObserved = true;
+            this.socket.send(JSON.stringify({
+              realtimeInput: {
+                text: openingPrompt,
+              },
+            }));
+            console.log('[GeminiLive] opening_prompt_sent');
+            this.callbacks.onStageTrace?.('opening_prompt_sent');
+            this.callbacks.onState('thinking');
+          }
         })
         .catch((err) => {
           console.error(
@@ -894,6 +942,36 @@ export class GeminiLiveSession {
         ?.text?.trim();
 
     if (userText) {
+      this.userActivityObserved = true;
+
+      if (
+        this.developmentOpeningActive &&
+        this.developmentOpeningDelivered
+      ) {
+        const candidate = mergeTranscript(
+          this.pendingUser,
+          userText,
+        );
+
+        if (isBriefDevelopmentIntroReaction(candidate)) {
+          this.developmentReactionObserved = true;
+          this.pendingUserExcluded = true;
+        } else {
+          /*
+           * The first substantive response is rehearsal evidence. Drop any
+           * short meta fragment accumulated before it, then begin the real
+           * transcript with this utterance.
+           */
+          this.developmentOpeningActive = false;
+          this.pendingUser = '';
+          this.pendingUserExcluded = false;
+          console.log('[GeminiLive] development_intro_complete');
+          this.callbacks.onStageTrace?.('development_intro_complete');
+        }
+      } else if (this.developmentOpeningActive) {
+        this.pendingUserExcluded = true;
+      }
+
       if (!this.userTurnObserved) {
         this.userTurnObserved = true;
         console.log(
@@ -924,7 +1002,7 @@ export class GeminiLiveSession {
       content.outputTranscription
         ?.text?.trim();
 
-    if (actorText) {
+    if (actorText && this.userActivityObserved) {
       /*
        * Once Gemini starts answering,
        * the user's pending turn is complete.
@@ -936,6 +1014,10 @@ export class GeminiLiveSession {
           this.pendingActor,
           actorText,
         );
+
+      if (this.developmentOpeningActive) {
+        this.pendingActorExcluded = true;
+      }
     }
 
     /*
@@ -950,6 +1032,15 @@ export class GeminiLiveSession {
         part.inlineData;
 
       if (!audio?.data) {
+        continue;
+      }
+
+      if (!this.userActivityObserved) {
+        if (!this.ignoredPreUserActorOutput) {
+          this.ignoredPreUserActorOutput = true;
+          console.warn('[GeminiLive] pre_user_actor_audio_ignored');
+          this.callbacks.onStageTrace?.('pre_user_actor_audio_ignored');
+        }
         continue;
       }
 
@@ -1073,6 +1164,7 @@ export class GeminiLiveSession {
       void ForefeltSpeech.stopLivePlaybackAsync();
 
       this.flushActor();
+      this.advanceDevelopmentOpeningAfterActorTurn();
 
       this.resetActorAudioMetrics();
 
@@ -1115,11 +1207,15 @@ export class GeminiLiveSession {
         `turn_complete:chunks=${this.actorAudioChunkCount}`,
       );
 
-      this.callbacks.onActorTurnComplete?.();
+      if (this.actorTurnStartedAt !== null) {
+        this.callbacks.onActorTurnComplete?.();
+      }
 
       this.flushUser();
 
       this.flushActor();
+
+      this.advanceDevelopmentOpeningAfterActorTurn();
 
       this.resetActorAudioMetrics();
 
@@ -1143,6 +1239,23 @@ export class GeminiLiveSession {
     this.actorSpeaking = false;
   }
 
+  private advanceDevelopmentOpeningAfterActorTurn() {
+    if (!this.developmentOpeningActive) return;
+
+    if (!this.developmentOpeningDelivered) {
+      this.developmentOpeningDelivered = true;
+      console.log('[GeminiLive] development_intro_delivered');
+      this.callbacks.onStageTrace?.('development_intro_delivered');
+      return;
+    }
+
+    if (this.developmentReactionObserved) {
+      this.developmentOpeningActive = false;
+      console.log('[GeminiLive] development_intro_complete');
+      this.callbacks.onStageTrace?.('development_intro_complete');
+    }
+  }
+
   private recordMicrophoneChunk(
     base64Characters: number,
     level: number,
@@ -1153,6 +1266,7 @@ export class GeminiLiveSession {
 
     if (level >= LOCAL_SPEECH_LEVEL) {
       this.microphoneNonSilentChunks += 1;
+      this.userActivityObserved = true;
       if (!this.actorSpeaking) {
         if (!this.localSpeechActive) {
           this.localSpeechActive = true;
@@ -1291,21 +1405,27 @@ export class GeminiLiveSession {
   }
 
   private flushUser() {
-    this.pushTurn(
-      'user',
-      this.pendingUser,
-    );
+    if (!this.pendingUserExcluded) {
+      this.pushTurn(
+        'user',
+        this.pendingUser,
+      );
+    }
 
     this.pendingUser = '';
+    this.pendingUserExcluded = false;
   }
 
   private flushActor() {
-    this.pushTurn(
-      'actor',
-      this.pendingActor,
-    );
+    if (!this.pendingActorExcluded) {
+      this.pushTurn(
+        'actor',
+        this.pendingActor,
+      );
+    }
 
     this.pendingActor = '';
+    this.pendingActorExcluded = false;
   }
 
   private flushTurns() {

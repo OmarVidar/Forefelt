@@ -86,7 +86,7 @@ export default function YouScreen() {
         alwaysBounceVertical={false}
         bounces={false}
         contentContainerStyle={styles.scrollContent}
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         overScrollMode="never"
         showsVerticalScrollIndicator={false}>

@@ -115,7 +115,8 @@ export default function VideoRehearsalScreen() {
 
   if (!interpretation || !visualScenario) {
     return (
-      <Screen contentStyle={styles.missing}>
+      <Screen contentStyle={styles.missing} style={styles.missingCanvas}>
+        <StatusBar style="light" />
         <Text style={styles.missingTitle}>This visual rehearsal needs a fresh setup.</Text>
         <CallControl icon={icons.phoneDown} label="Go back" onPress={() => router.replace('/rehearsal/ready')} />
       </Screen>
@@ -385,6 +386,7 @@ const styles = StyleSheet.create({
   controlLabel: { ...type.caption, color: '#FFFFFF', fontSize: 11 },
   disabled: { opacity: 0.38 },
   pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
+  missingCanvas: { backgroundColor: '#050505' },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.xl, padding: space.xl, backgroundColor: '#050505' },
   missingTitle: { ...type.title, color: '#FFFFFF', textAlign: 'center' },
 });

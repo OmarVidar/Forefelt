@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
+import { type Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { layout } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
@@ -18,17 +18,30 @@ export function Screen({
   contentStyle,
 }: ScreenProps) {
   const { colors } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
+  const contentInsets = {
+    paddingTop: edges.includes('top') ? insets.top : 0,
+    paddingRight: edges.includes('right') ? insets.right : 0,
+    paddingBottom: edges.includes('bottom') ? insets.bottom : 0,
+    paddingLeft: edges.includes('left') ? insets.left : 0,
+  };
 
   return (
-    <SafeAreaView edges={edges} style={[styles.safeArea, { backgroundColor: colors.canvas }, style]}>
-      <View style={[styles.content, contentStyle]}>{children}</View>
-    </SafeAreaView>
+    <View style={[styles.root, { backgroundColor: colors.canvas }, style]}>
+      <View style={[styles.contentLayer, contentInsets]}>
+        <View style={[styles.content, contentStyle]}>{children}</View>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  root: {
     flex: 1,
+  },
+  contentLayer: {
+    flex: 1,
+    width: '100%',
   },
   content: {
     width: '100%',

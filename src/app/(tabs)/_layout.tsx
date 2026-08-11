@@ -13,6 +13,9 @@ export default function TabLayout() {
 
   return (
     <NativeTabs
+      backgroundColor={colors.canvas}
+      blurEffect="none"
+      disableTransparentOnScrollEdge
       iconColor={{ default: colors.textTertiary, selected: colors.text }}
       labelStyle={{
         default: { color: colors.textTertiary, fontSize: 10, fontWeight: '500' },
@@ -24,6 +27,7 @@ export default function TabLayout() {
       <NativeTabs.Trigger
         accessibilityLabel="Home"
         contentStyle={{ backgroundColor: colors.canvas }}
+        disableAutomaticContentInsets
         name="index">
         <NativeTabs.Trigger.Icon
           md={{ default: 'radio_button_unchecked', selected: 'adjust' }}
@@ -34,6 +38,7 @@ export default function TabLayout() {
       <NativeTabs.Trigger
         accessibilityLabel="Progress"
         contentStyle={{ backgroundColor: colors.canvas }}
+        disableAutomaticContentInsets
         name="progress">
         <NativeTabs.Trigger.Icon
           md={{ default: 'monitoring', selected: 'monitoring' }}
@@ -47,6 +52,7 @@ export default function TabLayout() {
       <NativeTabs.Trigger
         accessibilityLabel="You"
         contentStyle={{ backgroundColor: colors.canvas }}
+        disableAutomaticContentInsets
         name="you">
         <NativeTabs.Trigger.Icon
           md={{ default: 'account_circle', selected: 'account_circle' }}

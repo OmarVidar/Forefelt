@@ -4,7 +4,7 @@ import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider as NavigationThem
 import type { NotificationResponse } from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useMemo } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overlay';
@@ -135,16 +135,22 @@ function AppShell() {
   }, [status]);
 
   return (
-    <>
+    <View style={[styles.appCanvas, { backgroundColor: theme.colors.canvas }]}>
       <SituationDraftProvider key={ownerKey ?? 'entry'}>
         <RehearsalProvider>
           <ForefeltNavigator />
         </RehearsalProvider>
       </SituationDraftProvider>
       <ForefeltLaunchOverlay appReady={theme.ready && status !== 'loading'} />
-    </>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  appCanvas: {
+    flex: 1,
+  },
+});
 
 export default function RootLayout() {
   return (

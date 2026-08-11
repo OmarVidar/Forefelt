@@ -61,7 +61,7 @@ export function useLiveDebriefSession({
         nextPractice: evaluation?.nextPractice,
       });
       const session = new GeminiLiveSession(provisioning, {
-        initialPrompt: 'Begin the debrief now with one short invitation for me to tell you what happened.',
+        openingPrompt: 'Open the debrief now with one brief, natural invitation for me to tell you what happened.',
         onState: setState,
         onTurns: setTurns,
         onError: (message) => {

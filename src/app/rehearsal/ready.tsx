@@ -62,6 +62,7 @@ export default function RehearsalReadyScreen() {
         simulationToken: interpretation.simulationToken,
         locale: 'en-US',
         difficulty: 'standard',
+        ...(__DEV__ ? { developmentCreatorIntroRequested: true } : {}),
       });
       prepareLiveToken(token);
       analytics.track('rehearsal_mode_selected', { mode });
@@ -130,7 +131,6 @@ export default function RehearsalReadyScreen() {
 
       <View style={[styles.modeCopy, compact && styles.compactModeCopy]}>
         <Text style={[styles.modeTitle, { color: colors.text }]}>Practice this face-to-face.</Text>
-        <Text style={[styles.body, { color: colors.textSecondary }]}>Same person. Same Gemini rehearsal. More of the moment.</Text>
       </View>
 
       <View style={styles.footer}>
