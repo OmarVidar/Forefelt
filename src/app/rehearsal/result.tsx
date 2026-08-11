@@ -18,13 +18,16 @@ import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
 import { layout, motion, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
+import { saveRehearsalReport } from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { consumerCopy } from '@/lib/consumer-copy';
 import { forefeltApi } from '@/services/forefelt-api';
+import { analytics } from '@/services/analytics';
 
-type ReportStage = 'result' | 'moment' | 'carry' | 'mission';
+type ReportStage = 'result' | `moment:${number}` | 'carry' | 'mission';
 type Direction = 'forward' | 'backward';
 
 function readableSkill(skill: string) {
@@ -35,6 +38,7 @@ export default function RehearsalResultScreen() {
   const { colors } = useForefeltTheme();
   const { height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const { ownerKey } = useEntrySession();
   const { interpretation } = useSituationDraft();
   const { turns, evaluation, setEvaluation } = useRehearsal();
   const enoughEvidence = turns.length >= 2 && turns.some((turn) => turn.speaker === 'user');
@@ -74,6 +78,15 @@ export default function RehearsalResultScreen() {
     };
   }, [attempt, enoughEvidence, evaluation, interpretation, setEvaluation, turns]);
 
+  useEffect(() => {
+    if (!evaluation || !interpretation || !ownerKey) return;
+    void saveRehearsalReport(ownerKey, {
+      targetSkill: interpretation.skill,
+      scenarioTitle: interpretation.scenarioTitle,
+      evaluation,
+    });
+  }, [evaluation, interpretation, ownerKey]);
+
   if (!interpretation) {
     return (
       <Screen contentStyle={styles.screen}>
@@ -85,21 +98,22 @@ export default function RehearsalResultScreen() {
     );
   }
 
-  const moment = evaluation?.observations[0] ?? null;
+  const highlights = evaluation?.highlights ?? [];
   const strong = evaluation?.strengths[0] ?? null;
   const nextPractice = evaluation?.nextPractice[0] ?? interpretation.focus;
-  const visibleEvidence = consumerCopy(moment?.evidence, {
-    fallback: '',
-    maximumWords: 18,
-  });
   const reportStages: ReportStage[] = evaluation
-    ? ['result', ...(moment ? (['moment'] as const) : []), 'carry', 'mission']
+    ? ['result', ...highlights.map((_, index) => `moment:${index}` as const), 'carry', 'mission']
     : [];
   const currentStage = reportStages[stageIndex] ?? 'result';
+  const currentHighlightIndex = currentStage.startsWith('moment:')
+    ? Number(currentStage.split(':')[1])
+    : -1;
+  const highlight = highlights[currentHighlightIndex] ?? null;
+  const visibleEvidence = consumerCopy(highlight?.evidence, { fallback: '', maximumWords: 18 });
   const lastStage = stageIndex === reportStages.length - 1;
   const timelinePointCount = Math.min(Math.max(turns.length, 4), 9);
-  const activeTimelinePoint = moment
-    ? Math.round((moment.turnIndex / Math.max(turns.length - 1, 1)) * (timelinePointCount - 1))
+  const activeTimelinePoint = highlight
+    ? Math.round((highlight.turnIndex / Math.max(turns.length - 1, 1)) * (timelinePointCount - 1))
     : 0;
 
   const goBack = () => {
@@ -118,6 +132,10 @@ export default function RehearsalResultScreen() {
       return;
     }
 
+    const nextStage = reportStages[stageIndex + 1];
+    if (nextStage?.startsWith('moment:')) {
+      analytics.track('report_highlight_opened', { index: Number(nextStage.split(':')[1]) });
+    }
     setDirection('forward');
     setStageIndex((value) => value + 1);
   };
@@ -209,9 +227,11 @@ export default function RehearsalResultScreen() {
                     })}
                   </Text>
                 </View>
-              ) : currentStage === 'moment' && moment ? (
+              ) : currentStage.startsWith('moment:') && highlight ? (
                 <View style={styles.ideaStage}>
-                  <Text style={[styles.stageLabel, { color: colors.textTertiary }]}>THIS WAS THE TURN</Text>
+                  <Text style={[styles.stageLabel, { color: colors.textTertiary }]}>
+                    {highlight.title.toUpperCase()}
+                  </Text>
                   <View style={styles.timeline}>
                     <View style={[styles.timelineRule, { backgroundColor: colors.hairline }]} />
                     {Array.from({ length: timelinePointCount }, (_, index) => (
@@ -235,12 +255,19 @@ export default function RehearsalResultScreen() {
                       “{visibleEvidence}”
                     </Text>
                   ) : null}
+                  <Text style={[styles.highlightContext, { color: colors.textTertiary }]}>{highlight.context}</Text>
                   <Text style={[styles.insight, { color: colors.textSecondary }]}>
-                    {consumerCopy(moment.impact, {
+                    {consumerCopy(highlight.insight, {
                       fallback: 'That turn changed the tone.',
-                      maximumWords: 18,
+                      maximumWords: 20,
                     })}
                   </Text>
+                  {highlight.betterMove ? (
+                    <View style={[styles.betterMove, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      <Text style={[styles.comparisonLabel, { color: colors.textTertiary }]}>TRY</Text>
+                      <Text style={[styles.betterMoveText, { color: colors.text }]}>{highlight.betterMove}</Text>
+                    </View>
+                  ) : null}
                 </View>
               ) : currentStage === 'carry' ? (
                 <View style={styles.ideaStage}>
@@ -491,6 +518,19 @@ const styles = StyleSheet.create({
   insight: {
     ...type.body,
     maxWidth: 430,
+  },
+  highlightContext: {
+    ...type.caption,
+    maxWidth: 430,
+  },
+  betterMove: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.lg,
+    padding: space.lg,
+    gap: space.xs,
+  },
+  betterMoveText: {
+    ...type.bodyStrong,
   },
   comparisonRow: {
     minHeight: 112,

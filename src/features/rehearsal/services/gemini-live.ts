@@ -25,6 +25,7 @@ type LiveCallbacks = {
   onActorAudioChunk?: (audio: { base64: string; sampleRate: number }) => boolean;
   onActorInterrupted?: () => void;
   onActorTurnComplete?: () => void;
+  initialPrompt?: string;
 };
 
 function pcmAudioLevel(base64: string) {
@@ -780,6 +781,16 @@ export class GeminiLiveSession {
       );
 
       this.setupComplete = true;
+
+      if (this.callbacks.initialPrompt) {
+        this.socket?.send(JSON.stringify({
+          clientContent: {
+            turns: [{ role: 'user', parts: [{ text: this.callbacks.initialPrompt }] }],
+            turnComplete: true,
+          },
+        }));
+        this.callbacks.onStageTrace?.('initial_prompt_sent');
+      }
 
       this.clearConnectionTimer();
 

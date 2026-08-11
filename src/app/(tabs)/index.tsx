@@ -145,7 +145,9 @@ export default function HomeScreen() {
     const characterCount = draft.text.trim().length;
     if (!characterCount) return;
     analytics.track('situation_created', { input_method: 'text', character_count: characterCount });
-    router.push('/situation/review');
+    focusedRef.current = false;
+    setComposerFocused(false);
+    requestAnimationFrame(() => router.push('/situation/review'));
   };
 
   return (

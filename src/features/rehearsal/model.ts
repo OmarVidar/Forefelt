@@ -5,14 +5,31 @@ export type RehearsalTurn = {
   text: string;
 };
 
+export type RehearsalHighlightType =
+  | 'strong'
+  | 'lost_them'
+  | 'good_recovery'
+  | 'missed_opening'
+  | 'cleaner_answer'
+  | 'strong_question'
+  | 'silence_handled'
+  | 'over_explaining'
+  | 'best_moment';
+
+export type RehearsalHighlight = {
+  type: RehearsalHighlightType;
+  title: string;
+  turnIndex: number;
+  evidence: string;
+  context: string;
+  insight: string;
+  betterMove: string | null;
+  targetSkill: SkillDimension;
+};
+
 export type RehearsalEvaluation = {
   summary: string;
-  observations: {
-    turnIndex: number;
-    evidence: string;
-    impact: string;
-    targetSkill: SkillDimension;
-  }[];
+  highlights: RehearsalHighlight[];
   strengths: string[];
   nextPractice: string[];
   confidenceNote: string;
@@ -28,5 +45,12 @@ export type DebriefInterpretation = {
   relevantSkillEvidence: string[];
   newTrainingNeed: SkillDimension | null;
   interpretationNote: string;
+  whatWorked: string[];
+  whatDidnt: string[];
+  unexpected: string[];
+  nextMove: string | null;
+  summary: string;
+  recommendedPracticeType: string | null;
+  recommendationReason: string | null;
   limitation: string;
 };

@@ -4,6 +4,7 @@ import {
   getValidBackendGuestSession,
 } from '@/features/auth/backend-guest-session';
 import type { SkillDimension, SituationInterpretation } from '@/features/situation/model';
+import type { RehearsalHighlight, RehearsalTurn } from '@/features/rehearsal/model';
 import { ForefeltApiError, forefeltRequest } from '@/services/forefelt-http';
 
 export type SituationInterpretationResponse = Omit<SituationInterpretation, 'source'> & {
@@ -122,6 +123,20 @@ export const forefeltApi = {
     return protectedRequest<LiveTokenResponse>('/v1/gemini/live-token', input);
   },
 
+  async issueDebriefLiveToken(input: {
+    locale?: string;
+    scenarioTitle: string;
+    situationText?: string;
+    targetSkill: SkillDimension;
+    missionTitle: string;
+    missionInstruction: string;
+    rehearsalSummary?: string;
+    strengths?: string[];
+    nextPractice?: string[];
+  }) {
+    return protectedRequest<LiveTokenResponse>('/v1/gemini/debrief-live-token', input);
+  },
+
   async issueVisualHumanSession(simulationToken: string) {
     return protectedRequest<BeyondPresenceSessionResponse>('/v1/visual-human/session', {
       simulationToken,
@@ -147,12 +162,7 @@ export const forefeltApi = {
   }) {
     return protectedRequest<{
       summary: string;
-      observations: {
-        turnIndex: number;
-        evidence: string;
-        impact: string;
-        targetSkill: SkillDimension;
-      }[];
+      highlights: RehearsalHighlight[];
       strengths: string[];
       nextPractice: string[];
       confidenceNote: string;
@@ -169,6 +179,10 @@ export const forefeltApi = {
     avoidance: 'none' | 'mild' | 'significant' | 'not_applicable';
     subjectiveConfidence: number;
     notes?: string;
+    conversation?: RehearsalTurn[];
+    scenarioTitle?: string;
+    missionInstruction?: string;
+    rehearsalSummary?: string;
   }) {
     return protectedRequest<{
       missionAttempted: boolean;
@@ -179,6 +193,13 @@ export const forefeltApi = {
       relevantSkillEvidence: string[];
       newTrainingNeed: SkillDimension | null;
       interpretationNote: string;
+      whatWorked: string[];
+      whatDidnt: string[];
+      unexpected: string[];
+      nextMove: string | null;
+      summary: string;
+      recommendedPracticeType: string | null;
+      recommendationReason: string | null;
       limitation: string;
     }>('/v1/debriefs/interpret', input);
   },

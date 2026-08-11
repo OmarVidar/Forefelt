@@ -11,6 +11,7 @@ import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { saveActiveMission } from '@/features/rehearsal/training-repository';
+import { SituationPreparation } from '@/features/situation/components/situation-preparation';
 import type { SituationInterpretation } from '@/features/situation/model';
 import {
   interpretSituation,
@@ -22,6 +23,13 @@ import { Reveal } from '@/motion/reveal';
 
 function readableSkill(skill: SituationInterpretation['skill']) {
   return skill.replaceAll('_', ' ');
+}
+
+const MINIMUM_PREPARATION_MS = 360;
+
+async function preserveTransitionWindow(startedAt: number) {
+  const remaining = MINIMUM_PREPARATION_MS - (Date.now() - startedAt);
+  if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
 }
 
 export default function SituationReviewScreen() {
@@ -38,9 +46,12 @@ export default function SituationReviewScreen() {
   useEffect(() => {
     if (interpretation) return;
     let active = true;
+    const startedAt = Date.now();
 
-    void interpretSituation(draft.text)
-      .then((nextResult) => {
+    void (async () => {
+      try {
+        const nextResult = await interpretSituation(draft.text);
+        await preserveTransitionWindow(startedAt);
         if (!active) return;
         setResult(nextResult);
         setInterpretation(nextResult);
@@ -59,18 +70,18 @@ export default function SituationReviewScreen() {
             },
           ).catch(() => undefined);
         }
-      })
-      .catch((caught: unknown) => {
+      } catch (caught: unknown) {
+        await preserveTransitionWindow(startedAt);
         if (!active) return;
         setError(
           caught instanceof SituationInterpreterError
             ? caught.message
             : 'Forefelt could not read that situation yet.',
         );
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    })();
 
     return () => {
       active = false;
@@ -92,17 +103,15 @@ export default function SituationReviewScreen() {
 
   return (
     <Screen contentStyle={styles.screen}>
-      <View style={styles.topBar}>
-        <BackButton onPress={() => router.back()} />
-        <Text style={[styles.topLabel, { color: colors.textSecondary }]}>YOUR SITUATION</Text>
-      </View>
+      {!loading ? (
+        <View style={styles.topBar}>
+          <BackButton onPress={() => router.back()} />
+          <Text style={[styles.topLabel, { color: colors.textSecondary }]}>YOUR SITUATION</Text>
+        </View>
+      ) : null}
 
       {loading ? (
-        <View accessibilityLiveRegion="polite" style={styles.centerState}>
-          <View style={[styles.loadingRule, { backgroundColor: colors.text }]} />
-          <Text style={[styles.loadingTitle, { color: colors.text }]}>Finding the edge.</Text>
-          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>The one behavior that could change the moment.</Text>
-        </View>
+        <SituationPreparation />
       ) : error ? (
         <View accessibilityLiveRegion="polite" style={styles.centerState}>
           <Text style={[styles.stateTitle, { color: colors.text }]}>We couldn’t shape that rehearsal.</Text>
@@ -221,20 +230,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: space.md,
     paddingHorizontal: space.lg,
-  },
-  loadingText: {
-    ...type.body,
-    textAlign: 'center',
-    maxWidth: 310,
-  },
-  loadingTitle: {
-    ...type.title,
-    textAlign: 'center',
-  },
-  loadingRule: {
-    width: 32,
-    height: 1,
-    marginBottom: space.sm,
   },
   stateTitle: {
     ...type.title,

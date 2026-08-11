@@ -1,6 +1,16 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import Animated, { Easing, FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
@@ -14,16 +24,18 @@ import {
   debriefQuestion,
 } from '@/features/rehearsal/real-world-check-in';
 import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
+import { useLiveDebriefSession } from '@/features/rehearsal/hooks/use-live-debrief-session';
 import {
   type ActiveMission,
   readActiveMission,
+  saveDebriefDraft,
   saveDebriefEvidence,
 } from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
-import { useSpeechTranscription } from '@/features/situation/hooks/use-speech-transcription';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { consumerCopy } from '@/lib/consumer-copy';
 import { forefeltApi } from '@/services/forefelt-api';
+import { analytics } from '@/services/analytics';
 
 type Stage = 'result' | 'mission' | 'story' | 'logged';
 type ResultChoice = 'rough' | 'okay' | 'good' | 'nailed';
@@ -47,7 +59,7 @@ export default function DebriefScreen() {
   const reducedMotion = useReducedMotion();
   const { ownerKey } = useEntrySession();
   const { draft, interpretation, clearDraft } = useSituationDraft();
-  const { debrief, setDebrief, resetRehearsal } = useRehearsal();
+  const { debrief, evaluation, setDebrief, resetRehearsal } = useRehearsal();
   const [missionLookup, setMissionLookup] = useState<{
     ownerKey: string;
     mission: ActiveMission | null;
@@ -58,8 +70,7 @@ export default function DebriefScreen() {
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const speech = useSpeechTranscription({ onTranscript: setNotes });
-  const cancelSpeech = speech.cancel;
+  const [noteSaved, setNoteSaved] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -68,14 +79,14 @@ export default function DebriefScreen() {
     void readActiveMission(ownerKey).then((mission) => {
       if (active) {
         setMissionLookup({ ownerKey, mission });
+        if (mission?.quickNote) setNotes(mission.quickNote);
       }
     });
 
     return () => {
       active = false;
-      void cancelSpeech();
     };
-  }, [cancelSpeech, ownerKey]);
+  }, [ownerKey]);
 
   const persistedMission =
     missionLookup?.ownerKey === ownerKey ? missionLookup.mission : null;
@@ -94,6 +105,7 @@ export default function DebriefScreen() {
     }
     return persistedMission;
   }, [draft.text, interpretation, persistedMission]);
+  const voice = useLiveDebriefSession({ mission, evaluation });
 
   const transition = reducedMotion
     ? FadeIn.duration(motion.duration.response)
@@ -113,6 +125,9 @@ export default function DebriefScreen() {
     const attempted = missionChoice !== 'no';
 
     try {
+      const voiceTurns = voice.state !== 'idle' && voice.state !== 'ended'
+        ? await voice.stop()
+        : voice.turns;
       const result = await forefeltApi.interpretDebrief({
         missionCategory: mission.category,
         targetSkill: mission.targetSkill,
@@ -122,11 +137,22 @@ export default function DebriefScreen() {
         avoidance: attempted ? (missionChoice === 'almost' ? 'mild' : 'none') : 'not_applicable',
         subjectiveConfidence: resultScale.confidence,
         notes: notes.trim(),
+        conversation: voiceTurns,
+        scenarioTitle: mission.scenarioTitle ?? mission.title,
+        missionInstruction: mission.instruction,
+        rehearsalSummary: evaluation?.summary,
       });
-      await saveDebriefEvidence(ownerKey, mission.targetSkill, result);
+      await saveDebriefEvidence(ownerKey, {
+        mission,
+        debrief: result,
+        quickNote: notes,
+        voiceDebriefTurns: voiceTurns,
+      });
       await clearScheduledCheckIn();
       setDebrief(result);
       setStage('logged');
+      analytics.track('real_world_rep_logged', { completed: result.missionCompleted });
+      analytics.track('debrief_completed');
     } catch {
       setError('That reflection didn’t save. Your answer is still here.');
     } finally {
@@ -135,10 +161,18 @@ export default function DebriefScreen() {
   };
 
   const finish = async () => {
-    await speech.cancel();
+    if (voice.state !== 'idle' && voice.state !== 'ended') await voice.stop();
     await clearDraft();
     resetRehearsal();
     router.replace('/(tabs)');
+  };
+
+  const saveNote = async () => {
+    Keyboard.dismiss();
+    if (!ownerKey || !notes.trim()) return;
+    await saveDebriefDraft(ownerKey, notes);
+    setNoteSaved(true);
+    analytics.track('quick_note_added');
   };
 
   if (missionLoading) {
@@ -164,6 +198,10 @@ export default function DebriefScreen() {
 
   return (
     <Screen contentStyle={styles.screen}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={space.sm}
+        style={styles.keyboardFrame}>
       <View accessibilityLabel={`Debrief step ${stageIndex(stage)} of 4`} style={styles.progress}>
         {[1, 2, 3, 4].map((step) => (
           <View
@@ -227,52 +265,62 @@ export default function DebriefScreen() {
         ) : null}
 
         {stage === 'story' ? (
-          <>
-            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>15 SECONDS</Text>
+          <ScrollView
+            contentContainerStyle={styles.storyContent}
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>AFTER THE REP</Text>
             <Text style={[styles.title, { color: colors.text }]}>What happened?</Text>
             <Pressable
-              accessibilityLabel={speech.state === 'listening' ? 'Stop recording' : 'Tell Forefelt what happened'}
+              accessibilityLabel={voice.state === 'idle' || voice.state === 'ended' ? 'Start a voice debrief with Forefelt' : 'End voice debrief'}
               accessibilityRole="button"
-              onPress={() => void (speech.state === 'listening' ? speech.stop() : speech.start())}
+              onPress={() => void (voice.state === 'idle' || voice.state === 'ended' ? voice.start() : voice.stop())}
               style={[
                 styles.voiceControl,
                 {
-                  backgroundColor: speech.state === 'listening' ? colors.inverse : colors.surface,
-                  borderColor: speech.state === 'listening' ? colors.inverse : colors.border,
+                  backgroundColor: voice.state !== 'idle' && voice.state !== 'ended' ? colors.inverse : colors.surface,
+                  borderColor: voice.state !== 'idle' && voice.state !== 'ended' ? colors.inverse : colors.border,
                 },
               ]}>
               <ForefeltIcon
-                color={speech.state === 'listening' ? colors.inverseText : colors.text}
-                name={speech.state === 'listening' ? icons.stop : icons.waveform}
+                color={voice.state !== 'idle' && voice.state !== 'ended' ? colors.inverseText : colors.text}
+                name={voice.state !== 'idle' && voice.state !== 'ended' ? icons.stop : icons.waveform}
                 size={28}
               />
-              <Text
-                style={[
-                  styles.voiceLabel,
-                  { color: speech.state === 'listening' ? colors.inverseText : colors.text },
-                ]}>
-                {speech.state === 'listening' ? 'Listening…' : 'Tell Forefelt'}
-              </Text>
+              <View style={styles.voiceCopy}>
+                <Text style={[styles.voiceLabel, { color: voice.state !== 'idle' && voice.state !== 'ended' ? colors.inverseText : colors.text }]}>
+                  {voiceLabel(voice.state, voice.turns.length)}
+                </Text>
+                <Text style={[styles.voiceHint, { color: voice.state !== 'idle' && voice.state !== 'ended' ? colors.inverseText : colors.textSecondary }]}>
+                  {voice.state === 'idle' || voice.state === 'ended' ? 'Talk it through with Forefelt' : 'Tap to end the debrief'}
+                </Text>
+              </View>
             </Pressable>
-            <TextInput
-              accessibilityLabel="What happened"
-              maxLength={600}
-              multiline
-              onChangeText={setNotes}
-              placeholder="Or type a quick note"
-              placeholderTextColor={colors.textTertiary}
-              style={[
-                styles.notes,
-                { color: colors.text, borderBottomColor: colors.hairline },
-              ]}
-              value={notes}
-            />
-            {speech.error || error ? (
+            <View style={styles.noteSection}>
+              <Text style={[styles.noteLabel, { color: colors.textTertiary }]}>ADD A QUICK NOTE</Text>
+              <TextInput
+                accessibilityLabel="Quick note"
+                blurOnSubmit
+                maxLength={600}
+                multiline={false}
+                onChangeText={(value) => { setNotes(value); setNoteSaved(false); }}
+                onSubmitEditing={() => void saveNote()}
+                placeholder="Anything else worth remembering?"
+                placeholderTextColor={colors.textTertiary}
+                returnKeyType="send"
+                submitBehavior="submit"
+                style={[styles.notes, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
+                value={notes}
+              />
+              {noteSaved ? <Text style={[styles.saved, { color: colors.textSecondary }]}>Note saved</Text> : null}
+            </View>
+            {voice.error || error ? (
               <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
-                {error ?? speech.error}
+                {error ?? voice.error}
               </Text>
             ) : null}
-          </>
+          </ScrollView>
         ) : null}
 
         {stage === 'logged' ? (
@@ -283,11 +331,17 @@ export default function DebriefScreen() {
             <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>REP LOGGED</Text>
             <Text style={[styles.title, { color: colors.text }]}>That counts.</Text>
             <Text style={[styles.reflection, { color: colors.textSecondary }]}>
-              {consumerCopy(debrief?.interpretationNote, {
+              {consumerCopy(debrief?.summary ?? debrief?.interpretationNote, {
                 fallback: 'You turned a real moment into evidence.',
-                maximumWords: 18,
+                maximumWords: 26,
               })}
             </Text>
+            {debrief?.nextMove ? (
+              <View style={[styles.nextMove, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.noteLabel, { color: colors.textTertiary }]}>NEXT MOVE</Text>
+                <Text style={[styles.mission, { color: colors.text }]}>{debrief.nextMove}</Text>
+              </View>
+            ) : null}
           </>
         ) : null}
       </Animated.View>
@@ -312,8 +366,18 @@ export default function DebriefScreen() {
         ) : null}
         {stage === 'logged' ? <PrimaryButton label="Done" onPress={() => void finish()} /> : null}
       </View>
+      </KeyboardAvoidingView>
     </Screen>
   );
+}
+
+function voiceLabel(state: ReturnType<typeof useLiveDebriefSession>['state'], turnCount: number) {
+  if (state === 'connecting') return 'Forefelt is joining…';
+  if (state === 'hearing' || state === 'listening') return 'Listening…';
+  if (state === 'thinking') return 'Thinking…';
+  if (state === 'speaking') return 'Forefelt is speaking';
+  if (state === 'ended' && turnCount) return 'Debrief captured';
+  return 'Tell Forefelt';
 }
 
 function stageIndex(stage: Stage) {
@@ -355,6 +419,9 @@ const styles = StyleSheet.create({
     paddingTop: space.xl,
     paddingBottom: space.sm,
   },
+  keyboardFrame: {
+    flex: 1,
+  },
   progress: {
     flexDirection: 'row',
     gap: space.xs,
@@ -378,6 +445,7 @@ const styles = StyleSheet.create({
   title: { ...type.title, maxWidth: 360 },
   mission: { ...type.bodyStrong, maxWidth: 350 },
   reflection: { ...type.body, maxWidth: 350 },
+  nextMove: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, padding: space.lg, gap: space.xs },
   resultGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -408,13 +476,25 @@ const styles = StyleSheet.create({
     gap: space.md,
   },
   voiceLabel: { ...type.bodyStrong },
+  voiceCopy: { flex: 1, gap: 2 },
+  voiceHint: { ...type.caption, opacity: 0.72 },
+  storyContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    gap: space.lg,
+    paddingVertical: space.lg,
+  },
+  noteSection: { gap: space.xs },
+  noteLabel: { ...type.eyebrow },
   notes: {
-    minHeight: 74,
-    maxHeight: 104,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 58,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.lg,
+    paddingHorizontal: space.lg,
     paddingVertical: space.md,
     ...type.body,
   },
+  saved: { ...type.caption, paddingHorizontal: space.xs },
   error: { ...type.caption },
   loggedMark: {
     width: 58,

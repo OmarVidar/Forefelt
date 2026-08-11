@@ -17,6 +17,13 @@ export type AnalyticsEventName =
   | 'mission_attempted'
   | 'mission_completed'
   | 'debrief_completed'
+  | 'progress_viewed'
+  | 'report_highlight_opened'
+  | 'real_world_debrief_started'
+  | 'real_world_debrief_completed'
+  | 'real_world_debrief_abandoned'
+  | 'quick_note_added'
+  | 'real_world_rep_logged'
   | 'shared_scenario_opened'
   | 'subscription_started';
 
