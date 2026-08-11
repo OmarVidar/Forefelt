@@ -23,4 +23,5 @@ export const capabilities = {
   googleAuthentication: authenticationConfigured && env.googleAuthEnabled,
   emailAuthentication: authenticationConfigured && env.emailAuthEnabled,
   realtimeRehearsal: Boolean(env.apiBaseUrl) && Platform.OS === 'ios',
+  visualRehearsal: Boolean(env.apiBaseUrl) && Platform.OS === 'ios',
 } as const;

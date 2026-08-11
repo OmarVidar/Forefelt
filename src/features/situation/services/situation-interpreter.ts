@@ -1,6 +1,6 @@
 import { env } from '@/config/env';
 import type { SituationInterpretation } from '@/features/situation/model';
-import { forefeltApi } from '@/services/forefelt-api';
+import { forefeltApi, type SituationInterpretationResponse } from '@/services/forefelt-api';
 
 export class SituationInterpreterError extends Error {
   constructor(message: string) {
@@ -113,7 +113,7 @@ function localPreview(text: string): SituationInterpretation {
   };
 }
 
-function isInterpretation(value: unknown): value is Omit<SituationInterpretation, 'source'> {
+function isInterpretation(value: unknown): value is SituationInterpretationResponse {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Record<string, unknown>;
   return (
@@ -145,6 +145,11 @@ async function remoteInterpretation(text: string): Promise<SituationInterpretati
       context: body.context,
       counterpartName: body.counterpartName,
       counterpartRole: body.counterpartRole,
+      relationship: body.relationship,
+      environment: body.environment,
+      stakes: body.stakes,
+      demeanor: body.simulationContext.demeanor,
+      visualProfile: body.visualProfile,
       focus: body.focus,
       skill: body.skill,
       timing: body.timing,

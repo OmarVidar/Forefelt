@@ -1,0 +1,21 @@
+appId: com.forefelt
+---
+- launchApp
+- waitForAnimationToEnd
+- tapOn: "Home"
+- tapOn:
+    id: "situation-input"
+- eraseText: 240
+- inputText: "Date"
+- tapOn: "Practice this situation"
+- assertVisible: "Finding the edge."
+- extendedWaitUntil:
+    visible: "Start rehearsal"
+    timeout: 20000
+- tapOn:
+    point: "50%,92%"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible: "Video Call"
+    timeout: 5000
+- assertVisible: "Voice Call"

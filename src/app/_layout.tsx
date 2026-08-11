@@ -67,6 +67,7 @@ function ForefeltNavigator() {
         />
         <Stack.Screen name="rehearsal/ready" />
         <Stack.Screen name="rehearsal/live" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="rehearsal/video" options={{ gestureEnabled: false, animation: 'fade' }} />
         <Stack.Screen name="rehearsal/result" options={{ gestureEnabled: false }} />
         <Stack.Screen name="rehearsal/go-live" options={{ gestureEnabled: false }} />
         <Stack.Screen name="debrief" />

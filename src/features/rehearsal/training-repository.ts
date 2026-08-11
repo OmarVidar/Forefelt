@@ -2,6 +2,7 @@ import { secureStorage } from '@/features/auth/secure-storage';
 import type { LocalOwnerKey } from '@/features/auth/local-experience-repository';
 import type { DebriefInterpretation } from '@/features/rehearsal/model';
 import type { SkillDimension, SituationInterpretation } from '@/features/situation/model';
+import type { RehearsalMode } from '@/features/visual-rehearsal/types';
 
 export type ActiveMission = SituationInterpretation['mission'] & {
   targetSkill: SkillDimension;
@@ -9,6 +10,12 @@ export type ActiveMission = SituationInterpretation['mission'] & {
   scenarioTitle?: string;
   timing?: string;
   situationText?: string;
+  rehearsalMode?: RehearsalMode;
+  humanIdentityId?: string;
+  humanSeed?: number;
+  environmentId?: string;
+  visualProvider?: 'simli';
+  visualVariantId?: string;
 };
 
 type TrainingState = {
@@ -66,6 +73,28 @@ export async function readActiveMission(
   ownerKey: LocalOwnerKey,
 ) {
   return (await read(ownerKey)).activeMission;
+}
+
+export async function saveRehearsalContext(
+  ownerKey: LocalOwnerKey,
+  context: {
+    rehearsalMode: RehearsalMode;
+    humanIdentityId?: string;
+    humanSeed?: number;
+    environmentId?: string;
+    visualProvider?: 'simli';
+    visualVariantId?: string;
+  },
+) {
+  const state = await read(ownerKey);
+  if (!state.activeMission) return;
+  await secureStorage.setItem(
+    key(ownerKey),
+    JSON.stringify({
+      ...state,
+      activeMission: { ...state.activeMission, ...context },
+    } satisfies TrainingState),
+  );
 }
 
 export async function saveDebriefEvidence(

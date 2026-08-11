@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
   interpolate,
@@ -21,6 +21,12 @@ type SituationComposerProps = {
   value: string;
   onChangeText: (text: string) => void;
   onSubmit: () => void;
+  onFocusChange?: (focused: boolean) => void;
+};
+
+export type SituationComposerHandle = {
+  blur: () => void;
+  focus: () => void;
 };
 
 function ListeningPresence() {
@@ -56,9 +62,15 @@ function ListeningPresence() {
   );
 }
 
-export function SituationComposer({ value, onChangeText, onSubmit }: SituationComposerProps) {
+export const SituationComposer = forwardRef<SituationComposerHandle, SituationComposerProps>(
+  function SituationComposer({ value, onChangeText, onSubmit, onFocusChange }, forwardedRef) {
   const { colors, isDark } = useForefeltTheme();
   const transcriptionPrefix = useRef('');
+  const inputRef = useRef<TextInput>(null);
+  useImperativeHandle(forwardedRef, () => ({
+    blur: () => inputRef.current?.blur(),
+    focus: () => inputRef.current?.focus(),
+  }), []);
   const {
     state,
     error,
@@ -92,27 +104,46 @@ export function SituationComposer({ value, onChangeText, onSubmit }: SituationCo
     onChangeText(transcriptionPrefix.current);
   };
 
+  const submitSituation = () => {
+    if (!canSubmit) return;
+    Keyboard.dismiss();
+    inputRef.current?.blur();
+    transitionHaptic();
+    onSubmit();
+  };
+
   return (
     <View>
       <ForefeltMaterial
         accessibilityLabel="Situation composer"
         materialStyle="regular"
         style={[styles.editor, { borderColor: colors.border }]}>
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]}
+        />
         <TextInput
+          ref={inputRef}
           accessibilityLabel="Describe what you are walking into"
           allowFontScaling
           autoCapitalize="sentences"
           editable={!recording}
           keyboardAppearance={isDark ? 'dark' : 'light'}
+          enablesReturnKeyAutomatically
           maxLength={1200}
           multiline
           onChangeText={onChangeText}
+          onBlur={() => onFocusChange?.(false)}
+          onFocus={() => onFocusChange?.(true)}
+          onSubmitEditing={submitSituation}
           placeholder="Describe what’s about to happen…"
           placeholderTextColor={colors.textTertiary}
           selectionColor={colors.text}
           style={[styles.input, { color: colors.text }]}
+          submitBehavior="submit"
           testID="situation-input"
           textAlignVertical="top"
+          returnKeyType="send"
           value={value}
         />
 
@@ -171,11 +202,7 @@ export function SituationComposer({ value, onChangeText, onSubmit }: SituationCo
                 <Pressable
                   accessibilityLabel="Practice this situation"
                   accessibilityRole="button"
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    transitionHaptic();
-                    onSubmit();
-                  }}
+                  onPress={submitSituation}
                   style={({ pressed }) => [
                     styles.submit,
                     { backgroundColor: colors.inverse },
@@ -203,7 +230,8 @@ export function SituationComposer({ value, onChangeText, onSubmit }: SituationCo
       ) : null}
     </View>
   );
-}
+  },
+);
 
 const styles = StyleSheet.create({
   editor: {

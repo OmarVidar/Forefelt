@@ -6,15 +6,48 @@ import type { LiveTokenResponse } from '@/services/forefelt-api';
 type LiveState =
   | 'connecting'
   | 'listening'
+  | 'hearing'
+  | 'thinking'
   | 'speaking'
   | 'ended';
+
+const MICROPHONE_WATCHDOG_MS = 2_500;
+const MICROPHONE_DIAGNOSTIC_INTERVAL_MS = 5_000;
+const LOCAL_SPEECH_LEVEL = 0.045;
+const LOCAL_SPEECH_END_MS = 700;
 
 type LiveCallbacks = {
   onState: (state: LiveState) => void;
   onTurns: (turns: RehearsalTurn[]) => void;
   onError: (message: string) => void;
   onStageTrace?: (stage: string) => void;
+  onActorAudioLevel?: (level: number) => void;
+  onActorAudioChunk?: (audio: { base64: string; sampleRate: number }) => boolean;
+  onActorInterrupted?: () => void;
+  onActorTurnComplete?: () => void;
 };
+
+function pcmAudioLevel(base64: string) {
+  try {
+    const bytes = globalThis.atob(base64);
+    if (bytes.length < 2) return 0;
+    const stride = Math.max(2, Math.floor(bytes.length / 96 / 2) * 2);
+    let energy = 0;
+    let samples = 0;
+
+    for (let index = 0; index + 1 < bytes.length; index += stride) {
+      const unsigned = bytes.charCodeAt(index) | (bytes.charCodeAt(index + 1) << 8);
+      const sample = unsigned >= 0x8000 ? unsigned - 0x10000 : unsigned;
+      const normalized = sample / 32_768;
+      energy += normalized * normalized;
+      samples += 1;
+    }
+
+    return Math.min(1, Math.sqrt(energy / Math.max(samples, 1)) * 3.4);
+  } catch {
+    return 0.18;
+  }
+}
 
 type GeminiServerMessage = {
   setupComplete?: Record<string, never>;
@@ -176,6 +209,36 @@ export class GeminiLiveSession {
   private actorTurnStartedAt:
     | number
     | null = null;
+
+  private microphoneChunkCount = 0;
+
+  private microphoneBase64Characters = 0;
+
+  private microphoneChunksSent = 0;
+
+  private microphoneNonSilentChunks = 0;
+
+  private microphonePeakLevel = 0;
+
+  private microphoneLastDiagnosticAt = 0;
+
+  private microphoneRestartAttempted = false;
+
+  private microphoneWatchdog:
+    | ReturnType<typeof setTimeout>
+    | null = null;
+
+  private localSpeechEndTimer:
+    | ReturnType<typeof setTimeout>
+    | null = null;
+
+  private actorSpeaking = false;
+
+  private userTurnObserved = false;
+
+  private localSpeechActive = false;
+
+  private microphoneMuted = false;
 
   constructor(
     private readonly provisioning:
@@ -484,6 +547,10 @@ export class GeminiLiveSession {
               `server_error:${code}:${status}`,
             );
 
+            this.callbacks.onError(
+              'The rehearsal service returned an error.',
+            );
+
             return;
           }
 
@@ -579,6 +646,8 @@ export class GeminiLiveSession {
         this.audioSubscription =
           null;
 
+        this.clearMicrophoneTimers();
+
         this.flushTurns();
 
         this.resetActorAudioMetrics();
@@ -629,9 +698,14 @@ export class GeminiLiveSession {
       return;
     }
 
-    await ForefeltSpeech.setLiveMutedAsync(
-      muted,
-    );
+    await ForefeltSpeech.setLiveMutedAsync(muted);
+    this.microphoneMuted = muted;
+    if (muted) {
+      if (this.microphoneWatchdog) clearTimeout(this.microphoneWatchdog);
+      this.microphoneWatchdog = null;
+    } else {
+      this.armMicrophoneWatchdog(!this.microphoneRestartAttempted);
+    }
   }
 
   async end() {
@@ -651,6 +725,8 @@ export class GeminiLiveSession {
 
     this.audioSubscription =
       null;
+
+    this.clearMicrophoneTimers();
 
     await ForefeltSpeech.stopLiveAudioAsync().catch(
       () => undefined,
@@ -719,6 +795,9 @@ export class GeminiLiveSession {
         ForefeltSpeech.addListener(
           'onLiveAudioChunk',
           ({ data }) => {
+            const level = pcmAudioLevel(data);
+            this.recordMicrophoneChunk(data.length, level);
+
             const socket =
               this.socket;
 
@@ -745,6 +824,13 @@ export class GeminiLiveSession {
                 },
               }),
             );
+
+            this.microphoneChunksSent += 1;
+            if (this.microphoneChunksSent === 1) {
+              console.log('[GeminiLive] input_audio_first_sent');
+              this.callbacks.onStageTrace?.('input_audio_first_sent');
+            }
+
           },
         );
 
@@ -757,6 +843,10 @@ export class GeminiLiveSession {
           this.callbacks.onStageTrace?.(
             'native_audio_started',
           );
+
+          this.armMicrophoneWatchdog(true);
+
+          this.microphoneMuted = false;
 
           this.callbacks.onState(
             'listening',
@@ -793,11 +883,27 @@ export class GeminiLiveSession {
         ?.text?.trim();
 
     if (userText) {
+      if (!this.userTurnObserved) {
+        this.userTurnObserved = true;
+        console.log(
+          '[GeminiLive] user_turn_detected',
+        );
+        this.callbacks.onStageTrace?.(
+          'user_turn_detected',
+        );
+      }
+
       this.pendingUser =
         mergeTranscript(
           this.pendingUser,
           userText,
         );
+
+      if (!this.actorSpeaking) {
+        this.callbacks.onState(
+          'thinking',
+        );
+      }
     }
 
     /*
@@ -844,6 +950,7 @@ export class GeminiLiveSession {
         this.actorTurnStartedAt ===
         null
       ) {
+        this.actorSpeaking = true;
         this.actorTurnStartedAt =
           Date.now();
 
@@ -866,31 +973,29 @@ export class GeminiLiveSession {
         'speaking',
       );
 
+      this.callbacks.onActorAudioLevel?.(
+        pcmAudioLevel(audio.data),
+      );
+
+      const sampleRate = playbackRate(audio.mimeType);
+      const routedToVisualHuman = this.callbacks.onActorAudioChunk?.({
+        base64: audio.data,
+        sampleRate,
+      }) ?? false;
+
       /*
-       * Keep native playback asynchronous.
-       *
-       * Each incoming PCM chunk is queued by the native
-       * ForefeltSpeech module.
+       * Voice Call keeps Forefelt's proven native playback path. Video Call
+       * also forwards this exact PCM to its visual renderer, but returns false
+       * so Forefelt's native duplex audio path remains responsible for both
+       * microphone capture and actor playback.
        */
-      void ForefeltSpeech.playLiveAudioAsync(
-        audio.data,
-        playbackRate(
-          audio.mimeType,
-        ),
-      ).catch((err) => {
-        console.error(
-          '[GeminiLive] actor_audio_playback_error',
-          err,
-        );
-
-        this.callbacks.onStageTrace?.(
-          'actor_audio_playback_error',
-        );
-
-        this.callbacks.onError(
-          'The actor audio could not be played.',
-        );
-      });
+      if (!routedToVisualHuman) {
+        void ForefeltSpeech.playLiveAudioAsync(audio.data, sampleRate).catch((err) => {
+          console.error('[GeminiLive] actor_audio_playback_error', err);
+          this.callbacks.onStageTrace?.('actor_audio_playback_error');
+          this.callbacks.onError('The actor audio could not be played.');
+        });
+      }
     }
 
     /*
@@ -953,6 +1058,7 @@ export class GeminiLiveSession {
         'server_interrupted',
       );
 
+      this.callbacks.onActorInterrupted?.();
       void ForefeltSpeech.stopLivePlaybackAsync();
 
       this.flushActor();
@@ -998,11 +1104,15 @@ export class GeminiLiveSession {
         `turn_complete:chunks=${this.actorAudioChunkCount}`,
       );
 
+      this.callbacks.onActorTurnComplete?.();
+
       this.flushUser();
 
       this.flushActor();
 
       this.resetActorAudioMetrics();
+
+      this.userTurnObserved = false;
 
       this.callbacks.onState(
         'listening',
@@ -1018,6 +1128,114 @@ export class GeminiLiveSession {
 
     this.actorTurnStartedAt =
       null;
+
+    this.actorSpeaking = false;
+  }
+
+  private recordMicrophoneChunk(
+    base64Characters: number,
+    level: number,
+  ) {
+    this.microphoneChunkCount += 1;
+    this.microphoneBase64Characters += base64Characters;
+    this.microphonePeakLevel = Math.max(this.microphonePeakLevel, level);
+
+    if (level >= LOCAL_SPEECH_LEVEL) {
+      this.microphoneNonSilentChunks += 1;
+      if (!this.actorSpeaking) {
+        if (!this.localSpeechActive) {
+          this.localSpeechActive = true;
+          console.log('[GeminiLive] local_speech_started');
+          this.callbacks.onStageTrace?.('local_speech_started');
+          this.callbacks.onState('hearing');
+        }
+        if (this.localSpeechEndTimer) clearTimeout(this.localSpeechEndTimer);
+        this.localSpeechEndTimer = setTimeout(() => {
+          this.localSpeechEndTimer = null;
+          if (!this.closed && !this.actorSpeaking) {
+            this.localSpeechActive = false;
+            console.log('[GeminiLive] local_speech_ended');
+            this.callbacks.onStageTrace?.('local_speech_ended');
+            this.callbacks.onState('thinking');
+          }
+        }, LOCAL_SPEECH_END_MS);
+      }
+    }
+
+    if (this.microphoneChunkCount === 1) {
+      console.log('[GeminiLive] microphone_first_chunk', {
+        base64Characters,
+        level: Number(level.toFixed(3)),
+      });
+      this.callbacks.onStageTrace?.('microphone_first_chunk');
+      this.microphoneLastDiagnosticAt = Date.now();
+    }
+
+    const now = Date.now();
+    if (now - this.microphoneLastDiagnosticAt < MICROPHONE_DIAGNOSTIC_INTERVAL_MS) {
+      return;
+    }
+
+    this.microphoneLastDiagnosticAt = now;
+    console.log('[GeminiLive] microphone_input_summary', {
+      chunks: this.microphoneChunkCount,
+      sentChunks: this.microphoneChunksSent,
+      base64Characters: this.microphoneBase64Characters,
+      nonSilentChunks: this.microphoneNonSilentChunks,
+      peakLevel: Number(this.microphonePeakLevel.toFixed(3)),
+    });
+    this.microphonePeakLevel = 0;
+  }
+
+  private armMicrophoneWatchdog(allowRestart: boolean) {
+    if (this.microphoneWatchdog) clearTimeout(this.microphoneWatchdog);
+    const initialChunkCount = this.microphoneChunkCount;
+    this.microphoneWatchdog = setTimeout(() => {
+      this.microphoneWatchdog = null;
+      if (this.closed) return;
+      if (this.microphoneMuted || this.microphoneChunkCount > initialChunkCount) {
+        this.armMicrophoneWatchdog(allowRestart);
+        return;
+      }
+
+      if (allowRestart) {
+        console.warn('[GeminiLive] microphone_no_chunks_recovering');
+      } else {
+        console.error('[GeminiLive] microphone_no_chunks');
+      }
+      this.callbacks.onStageTrace?.('microphone_no_chunks');
+
+      if (allowRestart && !this.microphoneRestartAttempted) {
+        this.microphoneRestartAttempted = true;
+        void this.restartMicrophoneCapture();
+        return;
+      }
+
+      this.callbacks.onError('The microphone stopped sending audio.');
+    }, MICROPHONE_WATCHDOG_MS);
+  }
+
+  private async restartMicrophoneCapture() {
+    try {
+      await ForefeltSpeech.stopLiveAudioAsync();
+      if (this.closed) return;
+      await ForefeltSpeech.startLiveAudioAsync();
+      console.log('[GeminiLive] microphone_capture_restarted');
+      this.callbacks.onStageTrace?.('microphone_capture_restarted');
+      this.armMicrophoneWatchdog(false);
+    } catch (error) {
+      console.error('[GeminiLive] microphone_restart_failed', error);
+      this.callbacks.onStageTrace?.('microphone_restart_failed');
+      this.callbacks.onError('The microphone could not recover.');
+    }
+  }
+
+  private clearMicrophoneTimers() {
+    if (this.microphoneWatchdog) clearTimeout(this.microphoneWatchdog);
+    if (this.localSpeechEndTimer) clearTimeout(this.localSpeechEndTimer);
+    this.microphoneWatchdog = null;
+    this.localSpeechEndTimer = null;
+    this.localSpeechActive = false;
   }
 
   private pushTurn(

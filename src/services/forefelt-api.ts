@@ -15,8 +15,14 @@ export type SituationInterpretationResponse = Omit<SituationInterpretation, 'sou
   targetSkill: SkillDimension;
   simulationContext: {
     actorRole: string;
-    demeanor: string;
+    demeanor: 'warm' | 'neutral' | 'reserved' | 'direct' | 'hurried';
     objective: string;
+  };
+  visualProfile: {
+    identityId: string;
+    seed: number;
+    genderPresentation: 'masculine' | 'feminine';
+    variant?: 'date' | 'professional' | 'social' | 'active' | 'casual';
   };
   mission: {
     category: string;
@@ -40,6 +46,19 @@ export type LiveTokenResponse = {
   newSessionExpiresAt: string;
   expiresAt: string;
   setup: { responseModalities: ['AUDIO'] };
+};
+
+export type SimliSessionResponse = {
+  sessionToken: string;
+  websocketUrl: string;
+  iceServers: {
+    urls: string | string[];
+    username?: string;
+    credential?: string;
+  }[];
+  visualIdentityId: string;
+  visualVariantId: string;
+  cacheKind: 'identity_variant' | 'shared_pool';
 };
 
 type ProtectedAuthorization =
@@ -97,6 +116,12 @@ export const forefeltApi = {
 
   async issueLiveToken(input: LiveTokenRequest) {
     return protectedRequest<LiveTokenResponse>('/v1/gemini/live-token', input);
+  },
+
+  async issueSimliSession(simulationToken: string) {
+    return protectedRequest<SimliSessionResponse>('/v1/simli/session', {
+      simulationToken,
+    });
   },
 
   async evaluateRehearsal(input: {

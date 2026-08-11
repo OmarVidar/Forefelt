@@ -1,5 +1,4 @@
 import { router, type Href } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/core/button';
@@ -7,85 +6,36 @@ import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
 import { layout, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
-import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
-import { GeminiLiveSession } from '@/features/rehearsal/services/gemini-live';
+import { useLiveRehearsalSession } from '@/features/rehearsal/hooks/use-live-rehearsal-session';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
-
-type SessionState = 'connecting' | 'listening' | 'speaking' | 'ended';
 
 export default function LiveRehearsalScreen() {
   const { colors } = useForefeltTheme();
   const { interpretation } = useSituationDraft();
-  const { takeLiveToken, setTurns } = useRehearsal();
-  const [provisioning] = useState(() => takeLiveToken());
-  const [stageTrace, setStageTrace] = useState<string>('Initializing');
-  const [sessionState, setSessionState] = useState<SessionState>(
-    provisioning ? 'connecting' : 'ended',
-  );
-  const [muted, setMuted] = useState(false);
-  const [ending, setEnding] = useState(false);
-  const [error, setError] = useState<string | null>(
-    provisioning ? null : 'This rehearsal needs a fresh connection.',
-  );
-  const [seconds, setSeconds] = useState(0);
-  const sessionRef = useRef<GeminiLiveSession | null>(null);
-
-  useEffect(() => {
-    if (!provisioning) {
-      return;
-    }
-
-    const session = new GeminiLiveSession(provisioning, {
-      onState: setSessionState,
-      onTurns: setTurns,
-      onError: setError,
-      onStageTrace: setStageTrace,
-    });
-    sessionRef.current = session;
-    try {
-      session.start();
-    } catch {
-      queueMicrotask(() => {
-        setError('The rehearsal connection could not open.');
-        setSessionState('ended');
-      });
-    }
-
-    return () => {
-      sessionRef.current = null;
-      void session.end();
-    };
-  }, [provisioning, setTurns]);
-
-  useEffect(() => {
-    if (sessionState === 'connecting' || sessionState === 'ended') return;
-    const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
-    return () => clearInterval(timer);
-  }, [sessionState]);
-
-  const toggleMute = async () => {
-    const next = !muted;
-    setMuted(next);
-    await sessionRef.current?.setMuted(next).catch(() => {
-      setMuted(!next);
-      setError('Mute could not be changed.');
-    });
-  };
+  const {
+    end: endSession,
+    ending,
+    error,
+    muted,
+    sessionState,
+    stageTrace,
+    time,
+    toggleMute,
+  } = useLiveRehearsalSession({ mode: 'voice' });
 
   const end = async () => {
     if (ending) return;
-    setEnding(true);
-    const completedTurns = await sessionRef.current?.end();
-    if (completedTurns) setTurns(completedTurns);
+    await endSession();
     router.replace('/rehearsal/result' as Href);
   };
-
-  const minutes = Math.floor(seconds / 60);
-  const time = `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
   const stateLabel = muted
     ? 'MUTED'
     : sessionState === 'speaking'
       ? `${interpretation?.counterpartName ?? 'ACTOR'} IS SPEAKING`
+      : sessionState === 'hearing'
+        ? 'LISTENING'
+        : sessionState === 'thinking'
+          ? 'THINKING'
       : sessionState === 'listening'
         ? 'SPEAK WHEN READY'
         : sessionState === 'connecting'

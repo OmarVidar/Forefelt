@@ -19,6 +19,16 @@ export type SituationInterpretation = {
   context: string;
   counterpartName: string;
   counterpartRole: string;
+  relationship?: string;
+  environment?: string;
+  stakes?: 'low' | 'moderate' | 'high';
+  demeanor?: 'warm' | 'neutral' | 'reserved' | 'direct' | 'hurried';
+  visualProfile?: {
+    identityId: string;
+    seed: number;
+    genderPresentation: 'masculine' | 'feminine';
+    variant?: 'date' | 'professional' | 'social' | 'active' | 'casual';
+  };
   focus: string;
   skill: SkillDimension;
   timing?: string;
