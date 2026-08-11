@@ -1,3 +1,5 @@
+import '@/features/visual-rehearsal/providers/beyond-presence/livekit-runtime';
+
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { NotificationResponse } from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';

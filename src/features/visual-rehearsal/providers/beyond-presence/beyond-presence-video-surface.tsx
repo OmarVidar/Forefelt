@@ -1,10 +1,10 @@
+import { RTCView } from '@livekit/react-native-webrtc';
 import { StyleSheet, View } from 'react-native';
-import { RTCView } from 'react-native-webrtc';
 
 import { EnvironmentRenderer } from '@/features/visual-rehearsal/renderer/environment-renderer';
 import type { EnvironmentConfig, VisualQualityTier } from '@/features/visual-rehearsal/types';
 
-export function SimliVideoSurface({
+export function BeyondPresenceVideoSurface({
   streamURL,
   environment,
   qualityTier,
@@ -14,9 +14,7 @@ export function SimliVideoSurface({
   qualityTier: VisualQualityTier;
 }) {
   return (
-    <View
-      accessibilityLabel="Simulated rehearsal partner video"
-      style={styles.surface}>
+    <View accessibilityLabel="Simulated rehearsal partner video" style={styles.surface}>
       <EnvironmentRenderer environment={environment} qualityTier={qualityTier} />
       {streamURL ? (
         <RTCView

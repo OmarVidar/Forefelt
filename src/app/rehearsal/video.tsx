@@ -13,8 +13,8 @@ import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { useLiveRehearsalSession } from '@/features/rehearsal/hooks/use-live-rehearsal-session';
 import { saveRehearsalContext } from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
-import { SimliVideoSurface } from '@/features/visual-rehearsal/providers/simli/simli-video-surface';
-import { useSimliHumanSession } from '@/features/visual-rehearsal/providers/simli/use-simli-human-session';
+import { BeyondPresenceVideoSurface } from '@/features/visual-rehearsal/providers/beyond-presence/beyond-presence-video-surface';
+import { useBeyondPresenceSession } from '@/features/visual-rehearsal/providers/beyond-presence/use-beyond-presence-session';
 import { resolveVisualScenario } from '@/features/visual-rehearsal/scenario/visual-scenario-resolver';
 import { rehearsalHaptic, selectionHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
@@ -39,7 +39,7 @@ export default function VideoRehearsalScreen() {
   const [microphonePermission, setMicrophonePermission] =
     useState<MicrophonePermissionState>('checking');
   const intentionalExit = useRef(false);
-  const simli = useSimliHumanSession({
+  const visualHuman = useBeyondPresenceSession({
     simulationToken: interpretation?.simulationToken,
     behavior: visualScenario?.behavior ?? fallbackBehavior,
   });
@@ -55,13 +55,13 @@ export default function VideoRehearsalScreen() {
     toggleMute,
   } = useLiveRehearsalSession({
     mode: 'video',
-    // Simli/WebRTC can touch iOS media state while negotiating. Start the
+    // The avatar transport can touch iOS media state while negotiating. Start the
     // proven native Gemini duplex path only after that negotiation settles so
     // ForefeltSpeech is the final owner of the microphone audio session.
-    enabled: microphonePermission === 'granted' && simli.ready,
-    onActorAudioChunk: simli.pushActorAudio,
-    onActorInterrupted: simli.interruptActor,
-    onActorTurnComplete: simli.completeActorTurn,
+    enabled: microphonePermission === 'granted' && visualHuman.ready,
+    onActorAudioChunk: visualHuman.pushActorAudio,
+    onActorInterrupted: visualHuman.interruptActor,
+    onActorTurnComplete: visualHuman.completeActorTurn,
   });
 
   useEffect(() => {
@@ -85,23 +85,23 @@ export default function VideoRehearsalScreen() {
   }, []);
 
   useEffect(() => {
-    if (!ownerKey || !simli.visualVariantId) return;
+    if (!ownerKey || !visualHuman.visualVariantId) return;
     void saveRehearsalContext(ownerKey, {
       rehearsalMode: 'video',
       humanIdentityId: visualScenario?.participants[0]?.id,
       humanSeed: visualScenario?.seed,
       environmentId: visualScenario?.environment.id,
-      visualProvider: 'simli',
-      visualVariantId: simli.visualVariantId,
+      visualProvider: 'beyond_presence',
+      visualVariantId: visualHuman.visualVariantId,
     }).catch(() => undefined);
-  }, [ownerKey, simli.visualVariantId, visualScenario]);
+  }, [ownerKey, visualHuman.visualVariantId, visualScenario]);
 
   const end = async () => {
     if (ending) return;
     intentionalExit.current = true;
     rehearsalHaptic();
     await endSession();
-    await simli.stop();
+    await visualHuman.stop();
     router.replace('/rehearsal/result' as Href);
   };
 
@@ -109,7 +109,7 @@ export default function VideoRehearsalScreen() {
     intentionalExit.current = true;
     analytics.track('video_fallback_to_voice');
     await endSession();
-    await simli.stop();
+    await visualHuman.stop();
     router.replace('/rehearsal/ready' as Href);
   };
 
@@ -122,9 +122,9 @@ export default function VideoRehearsalScreen() {
     );
   }
 
-  const stateLabel = simli.state === 'failed'
+  const stateLabel = visualHuman.state === 'failed'
     ? 'VIDEO UNAVAILABLE'
-    : !simli.ready
+    : !visualHuman.ready
     ? 'CONNECTING'
     : microphonePermission === 'checking'
       ? 'OPENING MICROPHONE'
@@ -152,10 +152,10 @@ export default function VideoRehearsalScreen() {
     <View style={styles.screen}>
       <StatusBar style="light" />
       <View style={styles.callSurface}>
-        <SimliVideoSurface
+        <BeyondPresenceVideoSurface
           environment={visualScenario.environment}
           qualityTier={visualScenario.qualityTier}
-          streamURL={simli.streamURL}
+          streamURL={visualHuman.streamURL}
         />
 
         <View
@@ -174,11 +174,11 @@ export default function VideoRehearsalScreen() {
           <Text style={styles.time}>{time}</Text>
         </View>
 
-        {simli.state === 'connecting' || (simli.ready && sessionState === 'connecting') ? (
+        {visualHuman.state === 'connecting' || (visualHuman.ready && sessionState === 'connecting') ? (
           <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(220)} style={styles.connecting}>
             <View style={styles.connectingRule} />
             <Text style={styles.connectingText}>
-              {!simli.ready ? `BRINGING ${interpretation.counterpartName.toUpperCase()} IN` : preparationLabel(stageTrace)}
+              {!visualHuman.ready ? `BRINGING ${interpretation.counterpartName.toUpperCase()} IN` : preparationLabel(stageTrace)}
             </Text>
           </Animated.View>
         ) : null}
@@ -216,7 +216,7 @@ export default function VideoRehearsalScreen() {
           <View style={styles.selfBadge}><Text style={styles.selfBadgeText}>YOU</Text></View>
         </View>
 
-        {(cameraUnavailable || microphoneDenied || cameraError || error || simli.error) ? (
+        {(cameraUnavailable || microphoneDenied || cameraError || error || visualHuman.error) ? (
           <View
             style={[
               styles.issueCard,
@@ -228,11 +228,11 @@ export default function VideoRehearsalScreen() {
             <Text style={styles.issueText}>
               {microphoneDenied
                 ? 'Microphone access is needed for the conversation.'
-                : simli.error ?? error ?? cameraError ?? 'Camera access is off. The rehearsal can continue without self-view.'}
+                : visualHuman.error ?? error ?? cameraError ?? 'Camera access is off. The rehearsal can continue without self-view.'}
             </Text>
             <View style={styles.issueActions}>
-              {simli.state === 'failed' ? (
-                <Pressable onPress={simli.retry}><Text style={styles.issueAction}>Try again</Text></Pressable>
+              {visualHuman.state === 'failed' ? (
+                <Pressable onPress={visualHuman.retry}><Text style={styles.issueAction}>Try again</Text></Pressable>
               ) : null}
               {cameraUnavailable ? (
                 permission?.canAskAgain ? (
@@ -246,7 +246,7 @@ export default function VideoRehearsalScreen() {
                   <Text style={styles.issueAction}>Microphone settings</Text>
                 </Pressable>
               ) : null}
-              {(cameraUnavailable || simli.state === 'failed') ? (
+              {(cameraUnavailable || visualHuman.state === 'failed') ? (
                 <Pressable onPress={() => void fallbackToVoice()}><Text style={styles.issueAction}>Use Voice Call</Text></Pressable>
               ) : null}
             </View>

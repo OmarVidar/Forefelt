@@ -109,7 +109,7 @@ export function generateHumanIdentity({
     },
     mannerisms: [pick(mannerisms, random), pick(mannerisms, random)],
     visualProvider: {
-      provider: 'simli',
+      provider: 'beyond_presence',
       variant: interpretation.visualProfile?.variant ?? 'casual',
     },
   };

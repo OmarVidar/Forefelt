@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { SimliAudioBridge } from '@/features/visual-rehearsal/providers/simli/simli-audio-bridge';
-import { SimliHumanRenderer } from '@/features/visual-rehearsal/providers/simli/simli-human-renderer';
+import { BeyondPresenceAudioBridge } from '@/features/visual-rehearsal/providers/beyond-presence/beyond-presence-audio-bridge';
+import { BeyondPresenceHumanRenderer } from '@/features/visual-rehearsal/providers/beyond-presence/beyond-presence-human-renderer';
 import type {
   VisualHumanRenderer,
   VisualHumanRendererState,
 } from '@/features/visual-rehearsal/renderer/visual-human-renderer';
 import type { HumanBehaviorState } from '@/features/visual-rehearsal/types';
 import { analytics } from '@/services/analytics';
-import { forefeltApi } from '@/services/forefelt-api';
+import { forefeltApi, type BeyondPresenceSessionResponse } from '@/services/forefelt-api';
 import { ForefeltApiError } from '@/services/forefelt-http';
 
-export function useSimliHumanSession({
+export function useBeyondPresenceSession({
   simulationToken,
   behavior,
 }: {
@@ -28,14 +28,21 @@ export function useSimliHumanSession({
   );
   const [visualVariantId, setVisualVariantId] = useState<string | null>(null);
   const rendererRef = useRef<VisualHumanRenderer | null>(null);
-  const bridgeRef = useRef<SimliAudioBridge | null>(null);
+  const bridgeRef = useRef<BeyondPresenceAudioBridge | null>(null);
+  const provisioningRef = useRef<BeyondPresenceSessionResponse | null>(null);
   const readyRef = useRef(false);
+  const endedTokensRef = useRef(new Set<string>());
+
+  const endProvisioning = useCallback(async (provisioning: BeyondPresenceSessionResponse | null) => {
+    if (!provisioning || endedTokensRef.current.has(provisioning.teardownToken)) return;
+    endedTokensRef.current.add(provisioning.teardownToken);
+    await forefeltApi.endVisualHumanSession(provisioning.teardownToken).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!simulationToken) return;
-
     let disposed = false;
-    debugVisual('starting');
+    debugVisual('starting', { provider: 'beyond_presence' });
     queueMicrotask(() => {
       if (disposed) return;
       setState('connecting');
@@ -43,36 +50,41 @@ export function useSimliHumanSession({
       setStreamURL(null);
     });
 
-    const renderer = new SimliHumanRenderer({
+    const renderer = new BeyondPresenceHumanRenderer({
       onRemoteStream: (nextURL) => {
         if (!disposed) setStreamURL(nextURL);
       },
       onState: (nextState) => {
         readyRef.current = nextState === 'ready';
         if (!disposed) setState(nextState);
-        if (nextState === 'ready') analytics.track('simli_session_created');
+        if (nextState === 'ready') analytics.track('visual_provider_session_started');
       },
       onError: (message) => {
         if (!disposed) setError(message);
-        analytics.track('simli_session_failed');
+        analytics.track('visual_provider_session_failed');
+        void endProvisioning(provisioningRef.current);
       },
     });
     rendererRef.current = renderer;
-    bridgeRef.current = new SimliAudioBridge(renderer);
+    bridgeRef.current = new BeyondPresenceAudioBridge(renderer);
 
     void forefeltApi
-      .issueSimliSession(simulationToken)
+      .issueVisualHumanSession(simulationToken)
       .then(async (provisioning) => {
-        if (disposed) return;
-        debugVisual('session_response_received', {
-          cacheKind: provisioning.cacheKind,
-          iceServerCount: provisioning.iceServers.length,
-        });
-        setVisualVariantId(provisioning.visualVariantId);
-        if (provisioning.cacheKind === 'identity_variant') {
-          analytics.track('simli_face_cache_hit');
+        if (disposed) {
+          await endProvisioning(provisioning);
+          return;
         }
-        await renderer.start(provisioning);
+        provisioningRef.current = provisioning;
+        setVisualVariantId(provisioning.visualVariantId);
+        debugVisual('session_response_received', {
+          avatarCategory: provisioning.avatarCategory,
+          provider: 'beyond_presence',
+        });
+        await renderer.start(
+          { provider: 'beyond_presence', ...provisioning },
+          () => forefeltApi.startVisualHumanSession(provisioning.activationToken).then(() => undefined),
+        );
       })
       .catch((cause: unknown) => {
         if (disposed) return;
@@ -84,7 +96,7 @@ export function useSimliHumanSession({
         readyRef.current = false;
         setState('failed');
         setError('The visual rehearsal could not connect.');
-        analytics.track('simli_session_failed');
+        analytics.track('visual_provider_session_failed');
         renderer.dispose();
       });
 
@@ -93,9 +105,12 @@ export function useSimliHumanSession({
       readyRef.current = false;
       bridgeRef.current = null;
       rendererRef.current = null;
+      const provisioning = provisioningRef.current;
+      provisioningRef.current = null;
       renderer.dispose();
+      void endProvisioning(provisioning);
     };
-  }, [attempt, simulationToken]);
+  }, [attempt, endProvisioning, simulationToken]);
 
   useEffect(() => {
     rendererRef.current?.setBehaviorState(behavior);
@@ -104,19 +119,30 @@ export function useSimliHumanSession({
   const pushActorAudio = useCallback((audio: { base64: string; sampleRate: number }) => {
     if (!readyRef.current || !bridgeRef.current) return false;
     bridgeRef.current.push(audio.base64, audio.sampleRate);
-    // Simli consumes this PCM for lip sync. Returning false deliberately keeps
-    // playback in ForefeltSpeech, which is also capturing the user's microphone.
-    return false;
+    // Beyond publishes the exact Gemini PCM back as a synchronized audio/video
+    // feed. Suppress native playback so the voice cannot run ahead of the lips.
+    return true;
   }, []);
 
   const interruptActor = useCallback(() => bridgeRef.current?.clear(), []);
-  const completeActorTurn = useCallback(() => bridgeRef.current?.flush(), []);
+  const completeActorTurn = useCallback(() => bridgeRef.current?.complete(), []);
   const stop = useCallback(async () => {
     readyRef.current = false;
     bridgeRef.current?.clear();
     await rendererRef.current?.stop();
-  }, []);
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+    const provisioning = provisioningRef.current;
+    provisioningRef.current = null;
+    await endProvisioning(provisioning);
+  }, [endProvisioning]);
+  const retry = useCallback(async () => {
+    readyRef.current = false;
+    bridgeRef.current?.clear();
+    await rendererRef.current?.stop();
+    const provisioning = provisioningRef.current;
+    provisioningRef.current = null;
+    await endProvisioning(provisioning);
+    setAttempt((value) => value + 1);
+  }, [endProvisioning]);
 
   return {
     completeActorTurn,
@@ -134,9 +160,6 @@ export function useSimliHumanSession({
 
 function debugVisual(event: string, details?: Record<string, unknown>) {
   if (!__DEV__) return;
-  if (details) {
-    console.info(`[VisualRehearsal] ${event}`, details);
-    return;
-  }
-  console.info(`[VisualRehearsal] ${event}`);
+  if (details) console.info(`[VisualRehearsal] ${event}`, details);
+  else console.info(`[VisualRehearsal] ${event}`);
 }

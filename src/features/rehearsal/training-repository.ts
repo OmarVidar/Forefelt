@@ -14,7 +14,7 @@ export type ActiveMission = SituationInterpretation['mission'] & {
   humanIdentityId?: string;
   humanSeed?: number;
   environmentId?: string;
-  visualProvider?: 'simli';
+  visualProvider?: 'beyond_presence';
   visualVariantId?: string;
 };
 
@@ -82,7 +82,7 @@ export async function saveRehearsalContext(
     humanIdentityId?: string;
     humanSeed?: number;
     environmentId?: string;
-    visualProvider?: 'simli';
+    visualProvider?: 'beyond_presence';
     visualVariantId?: string;
   },
 ) {

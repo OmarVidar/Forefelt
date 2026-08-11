@@ -48,17 +48,21 @@ export type LiveTokenResponse = {
   setup: { responseModalities: ['AUDIO'] };
 };
 
-export type SimliSessionResponse = {
-  sessionToken: string;
-  websocketUrl: string;
-  iceServers: {
-    urls: string | string[];
-    username?: string;
-    credential?: string;
-  }[];
+export type BeyondPresenceSessionResponse = {
+  livekitUrl: string;
+  participantToken: string;
+  avatarParticipantIdentity: string;
+  activationToken: string;
+  teardownToken: string;
   visualIdentityId: string;
   visualVariantId: string;
-  cacheKind: 'identity_variant' | 'shared_pool';
+  avatarCategory:
+    | 'medical'
+    | 'interview'
+    | 'date'
+    | 'professional'
+    | 'social'
+    | 'default';
 };
 
 type ProtectedAuthorization =
@@ -118,9 +122,21 @@ export const forefeltApi = {
     return protectedRequest<LiveTokenResponse>('/v1/gemini/live-token', input);
   },
 
-  async issueSimliSession(simulationToken: string) {
-    return protectedRequest<SimliSessionResponse>('/v1/simli/session', {
+  async issueVisualHumanSession(simulationToken: string) {
+    return protectedRequest<BeyondPresenceSessionResponse>('/v1/visual-human/session', {
       simulationToken,
+    });
+  },
+
+  async endVisualHumanSession(teardownToken: string) {
+    return protectedRequest<{ ended: true }>('/v1/visual-human/session/end', {
+      teardownToken,
+    });
+  },
+
+  async startVisualHumanSession(activationToken: string) {
+    return protectedRequest<{ started: true }>('/v1/visual-human/session/start', {
+      activationToken,
     });
   },
 

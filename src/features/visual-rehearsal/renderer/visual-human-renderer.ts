@@ -1,5 +1,11 @@
 import type { HumanBehaviorState } from '@/features/visual-rehearsal/types';
-import type { SimliSessionResponse } from '@/services/forefelt-api';
+
+export type VisualHumanSessionProvisioning = {
+  provider: 'beyond_presence';
+  livekitUrl: string;
+  participantToken: string;
+  avatarParticipantIdentity: string;
+};
 
 export type VisualHumanRendererState =
   | 'idle'
@@ -15,8 +21,12 @@ export type VisualHumanRendererCallbacks = {
 };
 
 export interface VisualHumanRenderer {
-  start(provisioning: SimliSessionResponse): Promise<void>;
-  pushAudio(pcm16Mono16Khz: Uint8Array): void;
+  start(
+    provisioning: VisualHumanSessionProvisioning,
+    activate: () => Promise<void>,
+  ): Promise<void>;
+  pushAudio(pcm16Mono: Uint8Array, sampleRate: number): void;
+  completeAudio(): void;
   clearAudio(): void;
   setBehaviorState(state: HumanBehaviorState): void;
   stop(): Promise<void>;

@@ -4,7 +4,7 @@ export type RehearsalMode = 'voice' | 'video';
 export type VisualQualityTier = 'high' | 'balanced' | 'performance';
 export type GenderPresentation = 'masculine' | 'feminine' | 'neutral';
 export type AgeBand = 'peer' | 'adult' | 'mature';
-export type VisualProvider = 'simli';
+export type VisualProvider = 'beyond_presence';
 export type VisualVariant = 'date' | 'professional' | 'social' | 'active' | 'casual';
 
 export type VisualProviderIdentity = {
