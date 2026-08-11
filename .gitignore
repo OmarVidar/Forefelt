@@ -46,3 +46,7 @@ supabase/.temp/
 # generated native folders
 /ios
 /android
+
+# Generated partner-name datasets
+data/ssa-names/
+data/partner-names.csv
