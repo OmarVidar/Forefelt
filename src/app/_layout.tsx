@@ -1,4 +1,5 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
+import type { NotificationResponse } from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useMemo } from 'react';
 import { View } from 'react-native';
@@ -8,6 +9,7 @@ import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overla
 import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
+import { loadNotifications } from '@/features/rehearsal/notifications-client';
 import { RehearsalProvider } from '@/features/rehearsal/rehearsal-provider';
 import { SituationDraftProvider } from '@/features/situation/situation-draft-provider';
 import { ReducedMotionProvider, useReducedMotion } from '@/hooks/use-reduced-motion';
@@ -66,6 +68,7 @@ function ForefeltNavigator() {
         <Stack.Screen name="rehearsal/ready" />
         <Stack.Screen name="rehearsal/live" options={{ gestureEnabled: false }} />
         <Stack.Screen name="rehearsal/result" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="rehearsal/go-live" options={{ gestureEnabled: false }} />
         <Stack.Screen name="debrief" />
         <Stack.Screen
           name="settings/appearance"
@@ -91,6 +94,42 @@ function AppShell() {
   useEffect(() => {
     if (theme.ready) void SplashScreen.hideAsync();
   }, [theme.ready]);
+
+  useEffect(() => {
+    if (status === 'loading' || status === 'entry') return;
+
+    let active = true;
+    let removeListener: (() => void) | undefined;
+
+    void loadNotifications().then((Notifications) => {
+      if (!active || !Notifications) return;
+
+      Notifications.setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowBanner: true,
+          shouldShowList: true,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        }),
+      });
+
+      const openDebrief = (response: NotificationResponse | null) => {
+        const route = response?.notification.request.content.data?.route;
+        if (route !== '/debrief') return;
+        Notifications.clearLastNotificationResponse();
+        router.push('/debrief');
+      };
+
+      openDebrief(Notifications.getLastNotificationResponse());
+      const subscription = Notifications.addNotificationResponseReceivedListener(openDebrief);
+      removeListener = () => subscription.remove();
+    });
+
+    return () => {
+      active = false;
+      removeListener?.();
+    };
+  }, [status]);
 
   return (
     <>

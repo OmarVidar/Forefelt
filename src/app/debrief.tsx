@@ -1,275 +1,430 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, { Easing, FadeIn, FadeOut } from 'react-native-reanimated';
 
+import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
-import { layout, radius, space, type } from '@/design/tokens';
+import { layout, motion, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import {
+  clearScheduledCheckIn,
+  debriefQuestion,
+} from '@/features/rehearsal/real-world-check-in';
 import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
-import { saveDebriefEvidence } from '@/features/rehearsal/training-repository';
+import {
+  type ActiveMission,
+  readActiveMission,
+  saveDebriefEvidence,
+} from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
+import { useSpeechTranscription } from '@/features/situation/hooks/use-speech-transcription';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { consumerCopy } from '@/lib/consumer-copy';
 import { forefeltApi } from '@/services/forefelt-api';
+
+type Stage = 'result' | 'mission' | 'story' | 'logged';
+type ResultChoice = 'rough' | 'okay' | 'good' | 'nailed';
+type MissionChoice = 'yes' | 'almost' | 'no';
+
+const resultChoices: { label: string; value: ResultChoice }[] = [
+  { label: 'Rough', value: 'rough' },
+  { label: 'Okay', value: 'okay' },
+  { label: 'Good', value: 'good' },
+  { label: 'Nailed it', value: 'nailed' },
+];
+
+const missionChoices: { label: string; value: MissionChoice }[] = [
+  { label: 'Yep', value: 'yes' },
+  { label: 'Almost', value: 'almost' },
+  { label: 'Nope', value: 'no' },
+];
 
 export default function DebriefScreen() {
   const { colors } = useForefeltTheme();
+  const reducedMotion = useReducedMotion();
   const { ownerKey } = useEntrySession();
-  const { interpretation, clearDraft } = useSituationDraft();
+  const { draft, interpretation, clearDraft } = useSituationDraft();
   const { debrief, setDebrief, resetRehearsal } = useRehearsal();
-  const [attempted, setAttempted] = useState(true);
-  const [completed, setCompleted] = useState(false);
-  const [difficulty, setDifficulty] = useState(3);
-  const [confidence, setConfidence] = useState(3);
-  const [avoidance, setAvoidance] = useState<'none' | 'mild' | 'significant'>('none');
+  const [missionLookup, setMissionLookup] = useState<{
+    ownerKey: string;
+    mission: ActiveMission | null;
+  } | null>(null);
+  const [stage, setStage] = useState<Stage>('result');
+  const [resultChoice, setResultChoice] = useState<ResultChoice | null>(null);
+  const [missionChoice, setMissionChoice] = useState<MissionChoice | null>(null);
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const speech = useSpeechTranscription({ onTranscript: setNotes });
+  const cancelSpeech = speech.cancel;
+
+  useEffect(() => {
+    let active = true;
+    if (!ownerKey) return;
+
+    void readActiveMission(ownerKey).then((mission) => {
+      if (active) {
+        setMissionLookup({ ownerKey, mission });
+      }
+    });
+
+    return () => {
+      active = false;
+      void cancelSpeech();
+    };
+  }, [cancelSpeech, ownerKey]);
+
+  const persistedMission =
+    missionLookup?.ownerKey === ownerKey ? missionLookup.mission : null;
+  const missionLoading = Boolean(ownerKey && missionLookup?.ownerKey !== ownerKey);
+
+  const mission = useMemo<ActiveMission | null>(() => {
+    if (interpretation) {
+      return {
+        ...interpretation.mission,
+        targetSkill: interpretation.skill,
+        savedAt: new Date().toISOString(),
+        scenarioTitle: interpretation.scenarioTitle,
+        timing: interpretation.timing,
+        situationText: draft.text,
+      };
+    }
+    return persistedMission;
+  }, [draft.text, interpretation, persistedMission]);
+
+  const transition = reducedMotion
+    ? FadeIn.duration(motion.duration.response)
+    : FadeIn.duration(motion.duration.standard).easing(Easing.out(Easing.cubic));
 
   const submit = async () => {
-    if (!interpretation || !ownerKey || loading) return;
+    if (!mission || !ownerKey || !resultChoice || !missionChoice || loading) return;
     setLoading(true);
     setError(null);
+
+    const resultScale = {
+      rough: { difficulty: 5, confidence: 1 },
+      okay: { difficulty: 3, confidence: 3 },
+      good: { difficulty: 2, confidence: 4 },
+      nailed: { difficulty: 1, confidence: 5 },
+    }[resultChoice];
+    const attempted = missionChoice !== 'no';
+
     try {
       const result = await forefeltApi.interpretDebrief({
-        missionCategory: interpretation.mission.category,
-        targetSkill: interpretation.skill,
+        missionCategory: mission.category,
+        targetSkill: mission.targetSkill,
         attempted,
-        completed: attempted && completed,
-        difficulty,
-        avoidance: attempted ? avoidance : 'not_applicable',
-        subjectiveConfidence: confidence,
+        completed: missionChoice === 'yes',
+        difficulty: resultScale.difficulty,
+        avoidance: attempted ? (missionChoice === 'almost' ? 'mild' : 'none') : 'not_applicable',
+        subjectiveConfidence: resultScale.confidence,
         notes: notes.trim(),
       });
-      await saveDebriefEvidence(ownerKey, interpretation.skill, result);
+      await saveDebriefEvidence(ownerKey, mission.targetSkill, result);
+      await clearScheduledCheckIn();
       setDebrief(result);
+      setStage('logged');
     } catch {
-      setError('Forefelt could not save that reflection yet. Your answers are still here.');
+      setError('That reflection didn’t save. Your answer is still here.');
     } finally {
       setLoading(false);
     }
   };
 
   const finish = async () => {
+    await speech.cancel();
     await clearDraft();
     resetRehearsal();
     router.replace('/(tabs)');
   };
 
-  if (!interpretation) {
+  if (missionLoading) {
     return (
       <Screen contentStyle={styles.screen}>
         <View style={styles.center}>
-          <Text style={[styles.title, { color: colors.text }]}>There is no active mission to debrief.</Text>
+          <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>COMING BACK</Text>
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!mission) {
+    return (
+      <Screen contentStyle={styles.screen}>
+        <View style={styles.center}>
+          <Text style={[styles.title, { color: colors.text }]}>Nothing to check in on yet.</Text>
         </View>
         <PrimaryButton label="Go home" onPress={() => router.replace('/(tabs)')} />
       </Screen>
     );
   }
 
-  if (debrief) {
-    return (
-      <Screen contentStyle={styles.screen}>
-        <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>DEBRIEF</Text>
-        <View style={styles.center}>
-          <Text style={[styles.title, { color: colors.text }]}>That counts.</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>{debrief.interpretationNote}</Text>
-          {debrief.relevantSkillEvidence.map((evidence) => (
-            <Text key={evidence} style={[styles.evidence, { color: colors.text }]}>
-              {evidence}
-            </Text>
-          ))}
-        </View>
-        <PrimaryButton label="Done" onPress={() => void finish()} />
-      </Screen>
-    );
-  }
-
   return (
     <Screen contentStyle={styles.screen}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>DEBRIEF</Text>
-        <Text style={[styles.title, { color: colors.text }]}>How did it actually go?</Text>
-        <Text style={[styles.mission, { color: colors.textSecondary }]}>{interpretation.mission.instruction}</Text>
-
-        <ChoiceRow
-          label="Did you attempt it?"
-          onSelect={(value) => {
-            setAttempted(value);
-            if (!value) setCompleted(false);
-          }}
-          options={[
-            { label: 'Yes', value: true },
-            { label: 'Not yet', value: false },
-          ]}
-          selected={attempted}
-        />
-        <ChoiceRow
-          disabled={!attempted}
-          label="Did you complete it?"
-          onSelect={setCompleted}
-          options={[
-            { label: 'Yes', value: true },
-            { label: 'Not fully', value: false },
-          ]}
-          selected={completed}
-        />
-        <ScaleRow label="Difficulty" onSelect={setDifficulty} selected={difficulty} />
-        <ScaleRow label="Confidence afterward" onSelect={setConfidence} selected={confidence} />
-        <ChoiceRow
-          disabled={!attempted}
-          label="Avoidance"
-          onSelect={setAvoidance}
-          options={[
-            { label: 'None', value: 'none' },
-            { label: 'Some', value: 'mild' },
-            { label: 'A lot', value: 'significant' },
-          ]}
-          selected={avoidance}
-        />
-
-        <View style={styles.field}>
-          <Text style={[styles.label, { color: colors.textSecondary }]}>WHAT STOOD OUT? (OPTIONAL)</Text>
-          <TextInput
-            maxLength={1000}
-            multiline
-            onChangeText={setNotes}
-            placeholder="A moment you noticed"
-            placeholderTextColor={colors.textTertiary}
+      <View accessibilityLabel={`Debrief step ${stageIndex(stage)} of 4`} style={styles.progress}>
+        {[1, 2, 3, 4].map((step) => (
+          <View
+            key={step}
             style={[
-              styles.input,
-              { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border },
+              styles.progressDot,
+              { backgroundColor: step <= stageIndex(stage) ? colors.text : colors.hairline },
             ]}
-            value={notes}
           />
-        </View>
-      </ScrollView>
+        ))}
+      </View>
 
-      {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
-      <PrimaryButton label="Save debrief" loading={loading} onPress={() => void submit()} />
+      <Animated.View
+        entering={transition}
+        exiting={FadeOut.duration(motion.duration.fast)}
+        key={stage}
+        style={styles.stage}>
+        {stage === 'result' ? (
+          <>
+            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>REAL LIFE</Text>
+            <Text style={[styles.title, { color: colors.text }]}>
+              {debriefQuestion({
+                scenarioTitle: mission.scenarioTitle,
+                situationText: mission.situationText,
+              })}
+            </Text>
+            <View style={styles.resultGrid}>
+              {resultChoices.map((choice) => (
+                <Choice
+                  active={resultChoice === choice.value}
+                  key={choice.value}
+                  label={choice.label}
+                  onPress={() => setResultChoice(choice.value)}
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        {stage === 'mission' ? (
+          <>
+            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>YOUR MOVE</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Did you do it?</Text>
+            <Text style={[styles.mission, { color: colors.text }]}>
+              {consumerCopy(mission.instruction, {
+                fallback: 'Take one clear move into the conversation.',
+                maximumWords: 18,
+              })}
+            </Text>
+            <View style={styles.choiceStack}>
+              {missionChoices.map((choice) => (
+                <Choice
+                  active={missionChoice === choice.value}
+                  key={choice.value}
+                  label={choice.label}
+                  onPress={() => setMissionChoice(choice.value)}
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        {stage === 'story' ? (
+          <>
+            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>15 SECONDS</Text>
+            <Text style={[styles.title, { color: colors.text }]}>What happened?</Text>
+            <Pressable
+              accessibilityLabel={speech.state === 'listening' ? 'Stop recording' : 'Tell Forefelt what happened'}
+              accessibilityRole="button"
+              onPress={() => void (speech.state === 'listening' ? speech.stop() : speech.start())}
+              style={[
+                styles.voiceControl,
+                {
+                  backgroundColor: speech.state === 'listening' ? colors.inverse : colors.surface,
+                  borderColor: speech.state === 'listening' ? colors.inverse : colors.border,
+                },
+              ]}>
+              <ForefeltIcon
+                color={speech.state === 'listening' ? colors.inverseText : colors.text}
+                name={speech.state === 'listening' ? icons.stop : icons.waveform}
+                size={28}
+              />
+              <Text
+                style={[
+                  styles.voiceLabel,
+                  { color: speech.state === 'listening' ? colors.inverseText : colors.text },
+                ]}>
+                {speech.state === 'listening' ? 'Listening…' : 'Tell Forefelt'}
+              </Text>
+            </Pressable>
+            <TextInput
+              accessibilityLabel="What happened"
+              maxLength={600}
+              multiline
+              onChangeText={setNotes}
+              placeholder="Or type a quick note"
+              placeholderTextColor={colors.textTertiary}
+              style={[
+                styles.notes,
+                { color: colors.text, borderBottomColor: colors.hairline },
+              ]}
+              value={notes}
+            />
+            {speech.error || error ? (
+              <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
+                {error ?? speech.error}
+              </Text>
+            ) : null}
+          </>
+        ) : null}
+
+        {stage === 'logged' ? (
+          <>
+            <View style={[styles.loggedMark, { borderColor: colors.text }]}>
+              <ForefeltIcon color={colors.text} name={icons.check} size={28} />
+            </View>
+            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>REP LOGGED</Text>
+            <Text style={[styles.title, { color: colors.text }]}>That counts.</Text>
+            <Text style={[styles.reflection, { color: colors.textSecondary }]}>
+              {consumerCopy(debrief?.interpretationNote, {
+                fallback: 'You turned a real moment into evidence.',
+                maximumWords: 18,
+              })}
+            </Text>
+          </>
+        ) : null}
+      </Animated.View>
+
+      <View style={styles.footer}>
+        {stage === 'result' ? (
+          <PrimaryButton
+            disabled={!resultChoice}
+            label="Next"
+            onPress={() => setStage('mission')}
+          />
+        ) : null}
+        {stage === 'mission' ? (
+          <PrimaryButton
+            disabled={!missionChoice}
+            label="Next"
+            onPress={() => setStage('story')}
+          />
+        ) : null}
+        {stage === 'story' ? (
+          <PrimaryButton label="Log this rep" loading={loading} onPress={() => void submit()} />
+        ) : null}
+        {stage === 'logged' ? <PrimaryButton label="Done" onPress={() => void finish()} /> : null}
+      </View>
     </Screen>
   );
 }
 
-function ChoiceRow<T extends string | boolean>({
-  label,
-  options,
-  selected,
-  onSelect,
-  disabled = false,
-}: {
-  label: string;
-  options: { label: string; value: T }[];
-  selected: T;
-  onSelect: (value: T) => void;
-  disabled?: boolean;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <View style={[styles.field, disabled && styles.disabled]}>
-      <Text style={[styles.label, { color: colors.textSecondary }]}>{label.toUpperCase()}</Text>
-      <View style={styles.choiceRow}>
-        {options.map((option) => {
-          const active = option.value === selected;
-          return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: active, disabled }}
-              disabled={disabled}
-              key={String(option.value)}
-              onPress={() => onSelect(option.value)}
-              style={[
-                styles.choice,
-                {
-                  backgroundColor: active ? colors.inverse : colors.surface,
-                  borderColor: active ? colors.inverse : colors.border,
-                },
-              ]}>
-              <Text style={[styles.choiceText, { color: active ? colors.inverseText : colors.text }]}>{option.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </View>
-  );
+function stageIndex(stage: Stage) {
+  return { result: 1, mission: 2, story: 3, logged: 4 }[stage];
 }
 
-function ScaleRow({
+function Choice({
+  active,
   label,
-  selected,
-  onSelect,
+  onPress,
 }: {
+  active: boolean;
   label: string;
-  selected: number;
-  onSelect: (value: number) => void;
+  onPress: () => void;
 }) {
   const { colors } = useForefeltTheme();
   return (
-    <View style={styles.field}>
-      <Text style={[styles.label, { color: colors.textSecondary }]}>{label.toUpperCase()}</Text>
-      <View style={styles.scaleRow}>
-        {[1, 2, 3, 4, 5].map((value) => {
-          const active = value === selected;
-          return (
-            <Pressable
-              accessibilityLabel={`${label} ${value} of 5`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              key={value}
-              onPress={() => onSelect(value)}
-              style={[
-                styles.scale,
-                {
-                  backgroundColor: active ? colors.inverse : colors.surface,
-                  borderColor: active ? colors.inverse : colors.border,
-                },
-              ]}>
-              <Text style={[styles.choiceText, { color: active ? colors.inverseText : colors.text }]}>{value}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      style={[
+        styles.choice,
+        {
+          backgroundColor: active ? colors.inverse : colors.surface,
+          borderColor: active ? colors.inverse : colors.border,
+        },
+      ]}>
+      <Text style={[styles.choiceText, { color: active ? colors.inverseText : colors.text }]}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { paddingHorizontal: layout.gutter, paddingTop: space.xl, paddingBottom: space.sm },
-  scroll: { paddingBottom: space.xl, gap: space.xl },
-  eyebrow: { ...type.eyebrow },
-  title: { ...type.title },
-  body: { ...type.body },
-  mission: { ...type.body },
-  center: { flex: 1, justifyContent: 'center', gap: space.md },
-  evidence: { ...type.bodyStrong },
-  field: { gap: space.sm },
-  label: { ...type.eyebrow },
-  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  choice: {
-    minHeight: 46,
-    paddingHorizontal: space.lg,
+  screen: {
+    paddingHorizontal: layout.gutter,
+    paddingTop: space.xl,
+    paddingBottom: space.sm,
+  },
+  progress: {
+    flexDirection: 'row',
+    gap: space.xs,
+  },
+  progressDot: {
+    width: 18,
+    height: 2,
     borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+  },
+  stage: {
+    flex: 1,
+    justifyContent: 'center',
+    gap: space.lg,
+    paddingVertical: space.lg,
+  },
+  center: {
+    flex: 1,
     justifyContent: 'center',
   },
-  choiceText: { ...type.caption },
-  scaleRow: { flexDirection: 'row', justifyContent: 'space-between', gap: space.xs },
-  scale: {
-    width: 48,
-    height: 48,
+  eyebrow: { ...type.eyebrow },
+  title: { ...type.title, maxWidth: 360 },
+  mission: { ...type.bodyStrong, maxWidth: 350 },
+  reflection: { ...type.body, maxWidth: 350 },
+  resultGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
+    marginTop: space.sm,
+  },
+  choiceStack: {
+    gap: space.sm,
+    marginTop: space.sm,
+  },
+  choice: {
+    minWidth: 132,
+    minHeight: 52,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: space.lg,
   },
-  input: {
-    minHeight: 112,
-    borderRadius: radius.lg,
+  choiceText: { ...type.bodyStrong },
+  voiceControl: {
+    minHeight: 82,
+    borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
-    padding: space.md,
-    textAlignVertical: 'top',
+    paddingHorizontal: space.xl,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  voiceLabel: { ...type.bodyStrong },
+  notes: {
+    minHeight: 74,
+    maxHeight: 104,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: space.md,
     ...type.body,
   },
-  disabled: { opacity: 0.4 },
-  error: { ...type.caption, marginBottom: space.sm },
+  error: { ...type.caption },
+  loggedMark: {
+    width: 58,
+    height: 58,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  footer: {
+    minHeight: 58,
+  },
 });

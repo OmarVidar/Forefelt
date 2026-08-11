@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
@@ -17,16 +17,23 @@ import {
   SituationInterpreterError,
 } from '@/features/situation/services/situation-interpreter';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
+import { consumerCopy } from '@/lib/consumer-copy';
 import { Reveal } from '@/motion/reveal';
+
+function readableSkill(skill: SituationInterpretation['skill']) {
+  return skill.replaceAll('_', ' ');
+}
 
 export default function SituationReviewScreen() {
   const { colors } = useForefeltTheme();
+  const { height } = useWindowDimensions();
   const { ownerKey } = useEntrySession();
   const { draft, interpretation, setInterpretation } = useSituationDraft();
   const [result, setResult] = useState<SituationInterpretation | null>(interpretation);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!interpretation);
   const [attempt, setAttempt] = useState(0);
+  const compact = height < 720;
 
   useEffect(() => {
     if (interpretation) return;
@@ -38,7 +45,19 @@ export default function SituationReviewScreen() {
         setResult(nextResult);
         setInterpretation(nextResult);
         if (ownerKey) {
-          void saveActiveMission(ownerKey, nextResult.mission, nextResult.skill).catch(() => undefined);
+          void saveActiveMission(
+            ownerKey,
+            nextResult.mission,
+            nextResult.skill,
+            {
+              scenarioTitle:
+                nextResult.scenarioTitle,
+              timing:
+                nextResult.timing,
+              situationText:
+                draft.text.trim(),
+            },
+          ).catch(() => undefined);
         }
       })
       .catch((caught: unknown) => {
@@ -90,36 +109,64 @@ export default function SituationReviewScreen() {
           <Text style={[styles.stateBody, { color: colors.textSecondary }]}>{error}</Text>
         </View>
       ) : result ? (
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}>
+        <View style={[styles.briefing, compact && styles.compactBriefing]}>
           <Reveal>
-            <Text maxFontSizeMultiplier={1.2} style={[styles.title, { color: colors.text }]}>{result.scenarioTitle}</Text>
-          </Reveal>
-
-          <Reveal delay={70} style={[styles.contextBlock, { borderTopColor: colors.hairline }]}>
-            <Text style={[styles.blockLabel, { color: colors.textTertiary }]}>WHAT YOU SAID</Text>
-            <Text maxFontSizeMultiplier={1.35} style={[styles.context, { color: colors.textSecondary }]}>
-              “{draft.text.trim()}”
+            <Text
+              maxFontSizeMultiplier={1.15}
+              style={[styles.title, compact && styles.compactTitle, { color: colors.text }]}>
+              {consumerCopy(result.scenarioTitle, {
+                fallback: 'Your situation',
+                maximumWords: 4,
+              })}
             </Text>
           </Reveal>
 
-          <Reveal delay={130} style={styles.focusBlock}>
-            <Text style={[styles.blockLabel, { color: colors.textTertiary }]}>ONE THING TO PRACTICE</Text>
+          <Reveal delay={65} style={styles.signals}>
+            <View style={[styles.signal, { borderColor: colors.border }]}>
+              <View style={[styles.signalDot, { backgroundColor: colors.text }]} />
+              <Text style={[styles.signalText, { color: colors.text }]}>
+                {readableSkill(result.skill)}
+              </Text>
+            </View>
+            {result.timing ? (
+              <View style={[styles.signal, { borderColor: colors.border }]}>
+                <View style={[styles.signalDot, { backgroundColor: colors.textSecondary }]} />
+                <Text style={[styles.signalText, { color: colors.text }]}>
+                  {consumerCopy(result.timing, {
+                    fallback: 'Coming up',
+                    maximumWords: 6,
+                  })}
+                </Text>
+              </View>
+            ) : null}
+          </Reveal>
+
+          <Reveal
+            delay={125}
+            style={[styles.focusBlock, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={[styles.focusRule, { backgroundColor: colors.text }]} />
+            <Text style={[styles.blockLabel, { color: colors.textTertiary }]}>YOUR TARGET</Text>
             <Text maxFontSizeMultiplier={1.25} style={[styles.focus, { color: colors.text }]}>
-              {result.focus}
+              {consumerCopy(result.focus, {
+                fallback: 'Practice one clear move before the real moment.',
+                maximumWords: 18,
+              })}
             </Text>
           </Reveal>
 
-          <Reveal delay={190} style={[styles.personRow, { borderTopColor: colors.hairline }]}>
-            <View>
+          <Reveal delay={185} style={styles.personRow}>
+            <View style={[styles.avatar, { backgroundColor: colors.surfaceStrong }]}>
+              <Text style={[styles.avatarInitial, { color: colors.text }]}>
+                {result.counterpartName.charAt(0).toUpperCase()}
+              </Text>
+            </View>
+            <View style={styles.personIdentity}>
               <Text style={[styles.personName, { color: colors.text }]}>{result.counterpartName.toUpperCase()}</Text>
               <Text style={[styles.personRole, { color: colors.textSecondary }]}>{result.counterpartRole}</Text>
             </View>
             <Text style={[styles.readyLabel, { color: colors.textTertiary }]}>REALISTIC</Text>
           </Reveal>
-
-        </ScrollView>
+        </View>
       ) : null}
 
       <View style={styles.footer}>
@@ -143,7 +190,7 @@ export default function SituationReviewScreen() {
         ) : capabilities.realtimeRehearsal ? (
           <PrimaryButton
             disabled={!result}
-            label="Enter the rehearsal"
+            label="Start rehearsal"
             onPress={() => router.push('/rehearsal/ready')}
           />
         ) : (
@@ -197,41 +244,92 @@ const styles = StyleSheet.create({
     ...type.body,
     textAlign: 'center',
   },
-  scrollContent: {
-    paddingTop: space['4xl'],
-    paddingBottom: space['2xl'],
+  briefing: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingVertical: space.xl,
+  },
+  compactBriefing: {
+    paddingVertical: space.sm,
   },
   title: {
     ...type.display,
-    marginBottom: space['3xl'],
+    marginBottom: space.xl,
   },
-  contextBlock: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: space.xl,
-    marginBottom: space['3xl'],
+  compactTitle: {
+    fontSize: 43,
+    lineHeight: 47,
+    marginBottom: space.md,
+  },
+  signals: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
+    marginBottom: space.xl,
+  },
+  signal: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 999,
+    paddingHorizontal: space.md,
+  },
+  signalDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  signalText: {
+    ...type.caption,
+    textTransform: 'capitalize',
   },
   blockLabel: {
     ...type.eyebrow,
     marginBottom: space.md,
   },
-  context: {
-    ...type.body,
-  },
   focusBlock: {
-    marginBottom: space['4xl'],
+    position: 'relative',
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 24,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.lg,
+    marginBottom: space.xl,
+  },
+  focusRule: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 3,
   },
   focus: {
-    fontSize: 29,
-    lineHeight: 34,
-    letterSpacing: -0.75,
+    fontSize: 25,
+    lineHeight: 31,
+    letterSpacing: -0.65,
     fontWeight: '600',
   },
   personRow: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: space.lg,
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitial: {
+    fontSize: 19,
+    lineHeight: 22,
+    fontWeight: '600',
+  },
+  personIdentity: {
+    flex: 1,
   },
   personName: {
     ...type.eyebrow,

@@ -5,6 +5,11 @@ import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 
 import { supabase } from '@/features/auth/supabase';
+import {
+  clearPendingEmailProfile,
+  savePendingEmailProfile,
+  type UserProfileInput,
+} from '@/features/auth/user-profile';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -127,14 +132,30 @@ export async function signInWithGoogle(): Promise<AuthActionResult> {
   return { status: 'success', session };
 }
 
-export async function sendEmailLink(email: string) {
+export async function sendEmailLink({
+  email,
+  profile,
+}: {
+  email: string;
+  profile: UserProfileInput | null;
+}) {
   const client = requireSupabase();
+
+  if (profile) {
+    await savePendingEmailProfile(email, profile);
+  } else {
+    await clearPendingEmailProfile();
+  }
+
   const { error } = await client.auth.signInWithOtp({
     email: email.trim().toLowerCase(),
     options: {
       emailRedirectTo: authRedirectUri,
-      shouldCreateUser: true,
+      shouldCreateUser: Boolean(profile),
     },
   });
-  if (error) throw error;
+  if (error) {
+    if (profile) await clearPendingEmailProfile();
+    throw error;
+  }
 }

@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/core/button';
@@ -11,6 +11,7 @@ import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { supabase } from '@/features/auth/supabase';
 import { Reveal } from '@/motion/reveal';
 
 const appearanceLabels = {
@@ -31,6 +32,37 @@ export default function YouScreen() {
   } = useEntrySession();
   const guest = status === 'guest';
   const hasAccountProvider = providers.apple || providers.google || providers.email;
+  const metadataName =
+    user?.user_metadata.full_name ??
+    user?.user_metadata.first_name ??
+    user?.user_metadata.given_name ??
+    null;
+  const [storedProfile, setStoredProfile] = useState<{
+    userId: string;
+    firstName: string;
+  } | null>(null);
+  const profileName =
+    metadataName ??
+    (storedProfile && storedProfile.userId === user?.id ? storedProfile.firstName : null);
+
+  useEffect(() => {
+    if (!user || !supabase || metadataName) return;
+
+    let active = true;
+    void supabase
+      .from('profiles')
+      .select('first_name')
+      .eq('user_id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        const firstName = typeof data?.first_name === 'string' ? data.first_name.trim() : '';
+        if (active && firstName) setStoredProfile({ userId: user.id, firstName });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [metadataName, user]);
 
   const confirmSignOut = () => {
     Alert.alert('Sign out?', 'Your on-device preferences will stay. Account data will be hidden.', [
@@ -51,15 +83,22 @@ export default function YouScreen() {
   return (
     <Screen edges={['top', 'left', 'right']}>
       <ScrollView
+        alwaysBounceVertical={false}
+        bounces={false}
         contentContainerStyle={styles.scrollContent}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
+        overScrollMode="never"
         showsVerticalScrollIndicator={false}>
         <Reveal style={styles.header}>
-          <Text maxFontSizeMultiplier={1.2} style={[styles.title, { color: colors.text }]}>You</Text>
-          <Text maxFontSizeMultiplier={1.35} style={[styles.subtitle, { color: colors.textSecondary }]}>
-            {guest ? 'Using Forefelt as guest.' : user?.email ?? 'Your Forefelt account.'}
+          <Text maxFontSizeMultiplier={1.2} style={[styles.title, { color: colors.text }]}>
+            {guest ? 'You' : profileName ?? 'You'}
           </Text>
+          {guest ? (
+            <Text maxFontSizeMultiplier={1.35} style={[styles.subtitle, { color: colors.textSecondary }]}>
+              Using Forefelt as guest.
+            </Text>
+          ) : null}
         </Reveal>
 
         {guest && hasAccountProvider ? (
@@ -76,7 +115,7 @@ export default function YouScreen() {
           <Reveal delay={55} style={styles.accountSummary}>
             <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>ACCOUNT</Text>
             <Text style={[styles.accountIdentity, { color: colors.text }]}>
-              {user?.user_metadata.full_name ?? user?.email ?? 'Signed in'}
+              {user?.email ?? 'Signed in'}
             </Text>
             {migrationNotice ? (
               <Text accessibilityLiveRegion="polite" style={[styles.notice, { color: colors.textSecondary }]}>

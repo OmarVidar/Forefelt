@@ -106,10 +106,10 @@ export function AuthOptions({ includeGuest = true, onComplete }: AuthOptionsProp
         {providers.email ? (
           <Button
             disabled={pending !== null}
-            label="Continue with email"
+            label="Sign up"
             onPress={() => router.push('/auth/email')}
             showArrow={false}
-            variant="quiet"
+            variant="secondary"
           />
         ) : null}
       </View>

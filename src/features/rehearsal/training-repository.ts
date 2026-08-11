@@ -3,9 +3,12 @@ import type { LocalOwnerKey } from '@/features/auth/local-experience-repository'
 import type { DebriefInterpretation } from '@/features/rehearsal/model';
 import type { SkillDimension, SituationInterpretation } from '@/features/situation/model';
 
-type ActiveMission = SituationInterpretation['mission'] & {
+export type ActiveMission = SituationInterpretation['mission'] & {
   targetSkill: SkillDimension;
   savedAt: string;
+  scenarioTitle?: string;
+  timing?: string;
+  situationText?: string;
 };
 
 type TrainingState = {
@@ -38,15 +41,31 @@ export async function saveActiveMission(
   ownerKey: LocalOwnerKey,
   mission: SituationInterpretation['mission'],
   targetSkill: SkillDimension,
+  context?: {
+    scenarioTitle?: string;
+    timing?: string;
+    situationText?: string;
+  },
 ) {
   const state = await read(ownerKey);
   await secureStorage.setItem(
     key(ownerKey),
     JSON.stringify({
       ...state,
-      activeMission: { ...mission, targetSkill, savedAt: new Date().toISOString() },
+      activeMission: {
+        ...mission,
+        targetSkill,
+        savedAt: new Date().toISOString(),
+        ...context,
+      },
     } satisfies TrainingState),
   );
+}
+
+export async function readActiveMission(
+  ownerKey: LocalOwnerKey,
+) {
+  return (await read(ownerKey)).activeMission;
 }
 
 export async function saveDebriefEvidence(

@@ -28,6 +28,10 @@ import { establishBackendGuestSession } from '@/features/auth/backend-guest-sess
 import { getOrCreateGuestId } from '@/features/auth/guest-identity';
 import { supabase } from '@/features/auth/supabase';
 import {
+  persistPendingEmailProfile,
+  type UserProfileInput,
+} from '@/features/auth/user-profile';
+import {
   clearCompletedEntryMode,
   getCompletedEntryMode,
   saveCompletedEntryMode,
@@ -52,7 +56,10 @@ type EntrySessionContextValue = {
   enterAsGuest: () => Promise<void>;
   authenticateWithApple: () => Promise<AuthActionResult>;
   authenticateWithGoogle: () => Promise<AuthActionResult>;
-  requestEmailLink: (email: string) => Promise<void>;
+  requestEmailLink: (input: {
+    email: string;
+    profile: UserProfileInput | null;
+  }) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -107,6 +114,11 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     });
     return () => data.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    void persistPendingEmailProfile(session).catch(() => undefined);
+  }, [session]);
 
   useEffect(() => {
     const client = supabase;
@@ -208,7 +220,10 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     }
     return result;
   }, []);
-  const requestEmailLink = useCallback((email: string) => sendEmailLink(email), []);
+  const requestEmailLink = useCallback(
+    (input: { email: string; profile: UserProfileInput | null }) => sendEmailLink(input),
+    [],
+  );
 
   const signOut = useCallback(async () => {
     if (supabase) {

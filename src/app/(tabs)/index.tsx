@@ -1,7 +1,9 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -11,6 +13,11 @@ import {
 import { Screen } from '@/components/core/screen';
 import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { useEntrySession } from '@/features/auth/entry-session-provider';
+import {
+  type ActiveMission,
+  readActiveMission,
+} from '@/features/rehearsal/training-repository';
 import { SituationComposer } from '@/features/situation/components/situation-composer';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { Reveal } from '@/motion/reveal';
@@ -19,8 +26,28 @@ import { analytics } from '@/services/analytics';
 export default function HomeScreen() {
   const { colors } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
+  const { ownerKey } = useEntrySession();
   const { draft, setText } = useSituationDraft();
+  const [activeMission, setActiveMission] = useState<ActiveMission | null>(null);
   const compact = width < 380 || height < 720;
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      if (!ownerKey) {
+        setActiveMission(null);
+        return undefined;
+      }
+
+      void readActiveMission(ownerKey).then((mission) => {
+        if (active) setActiveMission(mission);
+      });
+
+      return () => {
+        active = false;
+      };
+    }, [ownerKey]),
+  );
 
   const submit = () => {
     const characterCount = draft.text.trim().length;
@@ -47,6 +74,19 @@ export default function HomeScreen() {
           <Text maxFontSizeMultiplier={1.3} style={[styles.guidance, { color: colors.textSecondary }]}>
             Describe what’s coming. We’ll find the part worth practicing.
           </Text>
+          {activeMission ? (
+            <Pressable
+              accessibilityHint="Open your real-world debrief"
+              accessibilityRole="button"
+              onPress={() => router.push('/debrief')}
+              style={[styles.checkIn, { borderTopColor: colors.hairline }]}>
+              <View>
+                <Text style={[styles.checkInLabel, { color: colors.textTertiary }]}>BACK FROM IT?</Text>
+                <Text style={[styles.checkInTitle, { color: colors.text }]}>How did it go?</Text>
+              </View>
+              <Text style={[styles.checkInArrow, { color: colors.text }]}>→</Text>
+            </Pressable>
+          ) : null}
         </Reveal>
 
         <Reveal delay={110} style={styles.composerWrap}>
@@ -95,6 +135,26 @@ const styles = StyleSheet.create({
   guidance: {
     ...type.body,
     maxWidth: 350,
+  },
+  checkIn: {
+    minHeight: 68,
+    marginTop: space.xl,
+    paddingTop: space.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  checkInLabel: {
+    ...type.eyebrow,
+    marginBottom: space.xxs,
+  },
+  checkInTitle: {
+    ...type.bodyStrong,
+  },
+  checkInArrow: {
+    fontSize: 22,
+    lineHeight: 24,
   },
   composerWrap: {
     paddingBottom: space.sm,
