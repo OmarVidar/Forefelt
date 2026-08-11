@@ -54,6 +54,8 @@ export function useBeyondPresenceSession({
       onRemoteStream: (nextURL) => {
         if (!disposed) setStreamURL(nextURL);
       },
+      onRemoteSpeechStarted: () => bridgeRef.current?.startSynchronizedPlayback(),
+      onRemotePlaybackFinished: () => bridgeRef.current?.finishTurn(),
       onState: (nextState) => {
         readyRef.current = nextState === 'ready';
         if (!disposed) setState(nextState);
@@ -66,7 +68,9 @@ export function useBeyondPresenceSession({
       },
     });
     rendererRef.current = renderer;
-    bridgeRef.current = new BeyondPresenceAudioBridge(renderer);
+    bridgeRef.current = new BeyondPresenceAudioBridge(renderer, () => {
+      if (!disposed) setError('The actor audio could not be played.');
+    });
 
     void forefeltApi
       .issueVisualHumanSession(simulationToken)
@@ -119,8 +123,8 @@ export function useBeyondPresenceSession({
   const pushActorAudio = useCallback((audio: { base64: string; sampleRate: number }) => {
     if (!readyRef.current || !bridgeRef.current) return false;
     bridgeRef.current.push(audio.base64, audio.sampleRate);
-    // Beyond publishes the exact Gemini PCM back as a synchronized audio/video
-    // feed. Suppress native playback so the voice cannot run ahead of the lips.
+    // The bridge buffers native playback until Beyond's returned audio track
+    // begins, aligning the audible Gemini PCM with the generated lips.
     return true;
   }, []);
 

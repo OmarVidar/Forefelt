@@ -21,6 +21,13 @@ const AUDIO_STREAM_TOPIC = 'lk.audio_stream';
 const CLEAR_BUFFER_RPC = 'lk.clear_buffer';
 const PLAYBACK_FINISHED_RPC = 'lk.playback_finished';
 const CONNECTION_TIMEOUT_MS = 30_000;
+const REMOTE_SPEECH_POLL_MS = 40;
+const REMOTE_SPEECH_FALLBACK_MS = 1_200;
+
+type BeyondPresenceRendererCallbacks = VisualHumanRendererCallbacks & {
+  onRemotePlaybackFinished: () => void;
+  onRemoteSpeechStarted: () => void;
+};
 
 export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
   private room: Room | null = null;
@@ -33,8 +40,14 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
   private ready = false;
   private startReject: ((reason?: unknown) => void) | null = null;
   private videoStatsTimer: ReturnType<typeof setTimeout> | null = null;
+  private remoteAudioTrack: RemoteAudioTrack | null = null;
+  private remoteSpeechBaselineEnergy = 0;
+  private remoteSpeechBaselineDuration = 0;
+  private remoteSpeechWatchStartedAt = 0;
+  private remoteSpeechWatchTimer: ReturnType<typeof setTimeout> | null = null;
+  private remoteSpeechWatchActive = false;
 
-  constructor(private readonly callbacks: VisualHumanRendererCallbacks) {}
+  constructor(private readonly callbacks: BeyondPresenceRendererCallbacks) {}
 
   async start(
     provisioning: VisualHumanSessionProvisioning,
@@ -106,9 +119,11 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
         readyResolve = null;
         debugBeyond('ready');
       } else if (track.kind === Track.Kind.Audio && track instanceof RemoteAudioTrack) {
-        // Beyond publishes its generated audio and video as one synchronized
-        // feed. This track is the authoritative audible source in Video Call.
-        track.setVolume(1);
+        // WebRTC playout conflicts with ForefeltSpeech's iOS duplex engine on
+        // this stack. Keep the returned track silent, but use its received audio
+        // energy as the clock that starts the buffered native Gemini playback.
+        track.setVolume(0);
+        this.remoteAudioTrack = track;
         debugBeyond('synchronized_audio_received');
       }
     });
@@ -131,6 +146,8 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
     });
     room.registerRpcMethod(PLAYBACK_FINISHED_RPC, async () => {
       debugBeyond('playback_finished');
+      this.resetRemoteSpeechWatch();
+      this.callbacks.onRemotePlaybackFinished();
       return 'ok';
     });
 
@@ -163,6 +180,7 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
 
   pushAudio(pcm16Mono: Uint8Array, sampleRate: number) {
     if (!this.ready || !pcm16Mono.length || sampleRate <= 0) return;
+    this.startRemoteSpeechWatch();
     const bytes = pcm16Mono.slice();
     this.audioQueue = this.audioQueue
       .then(async () => {
@@ -179,6 +197,7 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
   }
 
   clearAudio() {
+    this.resetRemoteSpeechWatch();
     this.audioQueue = this.audioQueue
       .then(async () => {
         await this.closeWriter();
@@ -207,11 +226,13 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
     this.stopped = true;
     this.ready = false;
     this.clearVideoStatsTimer();
+    this.resetRemoteSpeechWatch();
     await this.audioQueue.catch(() => undefined);
     await this.closeWriter().catch(() => undefined);
     const room = this.room;
     this.room = null;
     this.provisioning = null;
+    this.remoteAudioTrack = null;
     if (room) {
       room.unregisterRpcMethod(PLAYBACK_FINISHED_RPC);
       await room.disconnect(true).catch(() => undefined);
@@ -277,11 +298,64 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
     this.videoStatsTimer = null;
   }
 
+  private startRemoteSpeechWatch() {
+    if (this.remoteSpeechWatchActive || !this.remoteAudioTrack) return;
+    this.remoteSpeechWatchActive = true;
+    this.remoteSpeechWatchStartedAt = Date.now();
+    void this.captureRemoteSpeechBaseline();
+  }
+
+  private async captureRemoteSpeechBaseline() {
+    const stats = await this.remoteAudioTrack?.getReceiverStats().catch(() => undefined);
+    if (!this.remoteSpeechWatchActive) return;
+    this.remoteSpeechBaselineEnergy = stats?.totalAudioEnergy ?? 0;
+    this.remoteSpeechBaselineDuration = stats?.totalSamplesDuration ?? 0;
+    this.scheduleRemoteSpeechSample();
+  }
+
+  private scheduleRemoteSpeechSample() {
+    if (!this.remoteSpeechWatchActive) return;
+    this.remoteSpeechWatchTimer = setTimeout(() => {
+      this.remoteSpeechWatchTimer = null;
+      void this.sampleRemoteSpeech();
+    }, REMOTE_SPEECH_POLL_MS);
+  }
+
+  private async sampleRemoteSpeech() {
+    const stats = await this.remoteAudioTrack?.getReceiverStats().catch(() => undefined);
+    if (!this.remoteSpeechWatchActive) return;
+    const energyAdvanced =
+      (stats?.totalAudioEnergy ?? 0) > this.remoteSpeechBaselineEnergy;
+    const durationAdvanced =
+      (stats?.totalSamplesDuration ?? 0) > this.remoteSpeechBaselineDuration;
+    const elapsedMs = Date.now() - this.remoteSpeechWatchStartedAt;
+    if ((energyAdvanced && durationAdvanced) || elapsedMs >= REMOTE_SPEECH_FALLBACK_MS) {
+      this.remoteSpeechWatchActive = false;
+      debugBeyond('remote_speech_started', {
+        detectedFromTrack: energyAdvanced && durationAdvanced,
+        syncDelayMs: elapsedMs,
+      });
+      this.callbacks.onRemoteSpeechStarted();
+      return;
+    }
+    this.scheduleRemoteSpeechSample();
+  }
+
+  private resetRemoteSpeechWatch() {
+    if (this.remoteSpeechWatchTimer) clearTimeout(this.remoteSpeechWatchTimer);
+    this.remoteSpeechWatchTimer = null;
+    this.remoteSpeechWatchActive = false;
+    this.remoteSpeechBaselineEnergy = 0;
+    this.remoteSpeechBaselineDuration = 0;
+    this.remoteSpeechWatchStartedAt = 0;
+  }
+
   private async fail(error: unknown) {
     if (this.stopped || this.failed) return;
     this.failed = true;
     this.ready = false;
     this.clearVideoStatsTimer();
+    this.resetRemoteSpeechWatch();
     this.callbacks.onState('failed');
     this.callbacks.onError('The visual rehearsal could not connect.');
     debugBeyond('session_failed', {
