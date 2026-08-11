@@ -5,6 +5,7 @@ import {
 } from '@/features/auth/backend-guest-session';
 import type { SkillDimension, SituationInterpretation } from '@/features/situation/model';
 import type { RehearsalHighlight, RehearsalTurn } from '@/features/rehearsal/model';
+import { env } from '@/config/env';
 import { ForefeltApiError, forefeltRequest } from '@/services/forefelt-http';
 
 export type SituationInterpretationResponse = Omit<SituationInterpretation, 'source'> & {
@@ -88,10 +89,16 @@ async function protectedAuthorization(): Promise<ProtectedAuthorization> {
 async function protectedRequest<T>(
   path: `/v1/${string}`,
   body: unknown,
+  baseUrl?: string,
 ): Promise<T> {
   const authorization = await protectedAuthorization();
   const request = (value: string) =>
-    forefeltRequest<T>(path, { method: 'POST', authorization: value, body });
+    forefeltRequest<T>(path, {
+      method: 'POST',
+      authorization: value,
+      body,
+      baseUrl,
+    });
 
   try {
     return await request(authorization.value);
@@ -122,8 +129,15 @@ export const forefeltApi = {
   },
 
   async issueLiveToken(input: LiveTokenRequest) {
+    const developmentLiveApiBaseUrl =
+      __DEV__ ? env.developmentLiveApiBaseUrl : undefined;
+
     try {
-      return await protectedRequest<LiveTokenResponse>('/v1/gemini/live-token', input);
+      return await protectedRequest<LiveTokenResponse>(
+        '/v1/gemini/live-token',
+        input,
+        developmentLiveApiBaseUrl,
+      );
     } catch (error) {
       /*
        * A development client can temporarily be ahead of the deployed
@@ -154,6 +168,7 @@ export const forefeltApi = {
       return protectedRequest<LiveTokenResponse>(
         '/v1/gemini/live-token',
         compatibleInput,
+        developmentLiveApiBaseUrl,
       );
     }
   },

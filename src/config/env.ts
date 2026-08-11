@@ -7,6 +7,9 @@ function normalizedUrl(value: string | undefined) {
 
 export const env = {
   apiBaseUrl: normalizedUrl(process.env.EXPO_PUBLIC_API_BASE_URL),
+  developmentLiveApiBaseUrl: normalizedUrl(
+    process.env.EXPO_PUBLIC_DEVELOPMENT_LIVE_API_BASE_URL,
+  ),
   supabaseUrl: normalizedUrl(process.env.EXPO_PUBLIC_SUPABASE_URL),
   supabasePublishableKey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() || undefined,
   appleAuthEnabled: process.env.EXPO_PUBLIC_AUTH_APPLE_ENABLED === 'true',
