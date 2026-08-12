@@ -179,6 +179,14 @@ export class GeminiLiveSession {
 
   private setupComplete = false;
 
+  private microphoneReady = false;
+
+  private initialReadyStateDelivered = false;
+
+  private openingPromptSent = false;
+
+  private openingResponseStarted = false;
+
   private connectionTimer:
     | ReturnType<typeof setTimeout>
     | null = null;
@@ -792,6 +800,8 @@ export class GeminiLiveSession {
 
       this.setupComplete = true;
 
+      this.maybeCompleteInitialReadiness();
+
       this.clearConnectionTimer();
 
       console.log(
@@ -801,6 +811,10 @@ export class GeminiLiveSession {
       this.callbacks.onStageTrace?.(
         'native_audio_starting',
       );
+
+      this.microphoneReady = false;
+      this.openingPromptSent = false;
+      this.openingResponseStarted = false;
 
       this.audioSubscription =
         ForefeltSpeech.addListener(
@@ -820,6 +834,15 @@ export class GeminiLiveSession {
               socket.bufferedAmount >
                 512_000
             ) {
+              return;
+            }
+
+            const waitingForOpeningResponse =
+              Boolean(this.callbacks.openingPrompt?.trim()) &&
+              this.openingPromptSent &&
+              !this.openingResponseStarted;
+
+            if (waitingForOpeningResponse) {
               return;
             }
 
@@ -859,28 +882,7 @@ export class GeminiLiveSession {
 
           this.microphoneMuted = false;
 
-          this.callbacks.onState(
-            'listening',
-          );
-
-          const openingPrompt = this.callbacks.openingPrompt?.trim();
-          if (openingPrompt && this.socket?.readyState === WebSocket.OPEN) {
-            /*
-             * Gemini 3.1 uses realtimeInput.text for conversational text
-             * after setup. Send the debrief opener only after native duplex
-             * audio is ready so the first response is audible, not merely a
-             * transient Speaking state.
-             */
-            this.userActivityObserved = true;
-            this.socket.send(JSON.stringify({
-              realtimeInput: {
-                text: openingPrompt,
-              },
-            }));
-            console.log('[GeminiLive] opening_prompt_sent');
-            this.callbacks.onStageTrace?.('opening_prompt_sent');
-            this.callbacks.onState('thinking');
-          }
+          this.maybeCompleteInitialReadiness();
         })
         .catch((err) => {
           console.error(
@@ -945,7 +947,14 @@ export class GeminiLiveSession {
       content.outputTranscription
         ?.text?.trim();
 
-    if (actorText && this.userActivityObserved) {
+    if (
+      actorText &&
+      (this.userActivityObserved || this.openingPromptSent)
+    ) {
+      if (this.openingPromptSent) {
+        this.openingResponseStarted = true;
+      }
+
       /*
        * Once Gemini starts answering,
        * the user's pending turn is complete.
@@ -974,13 +983,20 @@ export class GeminiLiveSession {
         continue;
       }
 
-      if (!this.userActivityObserved) {
+      if (
+        !this.userActivityObserved &&
+        !this.openingPromptSent
+      ) {
         if (!this.ignoredPreUserActorOutput) {
           this.ignoredPreUserActorOutput = true;
           console.warn('[GeminiLive] pre_user_actor_audio_ignored');
           this.callbacks.onStageTrace?.('pre_user_actor_audio_ignored');
         }
         continue;
+      }
+
+      if (this.openingPromptSent) {
+        this.openingResponseStarted = true;
       }
 
       /*
@@ -1213,6 +1229,11 @@ export class GeminiLiveSession {
       });
       this.callbacks.onStageTrace?.('microphone_first_chunk');
       this.microphoneLastDiagnosticAt = Date.now();
+
+      if (!this.microphoneReady) {
+        this.microphoneReady = true;
+        this.maybeCompleteInitialReadiness();
+      }
     }
 
     const now = Date.now();
@@ -1280,6 +1301,42 @@ export class GeminiLiveSession {
     this.microphoneWatchdog = null;
     this.localSpeechEndTimer = null;
     this.localSpeechActive = false;
+  }
+
+  private maybeCompleteInitialReadiness() {
+    if (
+      !this.setupComplete ||
+      !this.microphoneReady ||
+      this.initialReadyStateDelivered ||
+      this.closed ||
+      this.socket?.readyState !== WebSocket.OPEN
+    ) {
+      return;
+    }
+
+    this.initialReadyStateDelivered = true;
+
+    const openingPrompt = this.callbacks.openingPrompt?.trim();
+
+    if (openingPrompt && !this.openingPromptSent) {
+      this.openingPromptSent = true;
+
+      this.socket.send(
+        JSON.stringify({
+          realtimeInput: {
+            text: openingPrompt,
+          },
+        }),
+      );
+
+      console.log('[GeminiLive] opening_prompt_sent');
+      this.callbacks.onStageTrace?.('opening_prompt_sent');
+      this.callbacks.onState('thinking');
+      return;
+    }
+
+    this.microphoneMuted = false;
+    this.callbacks.onState('listening');
   }
 
   private pushTurn(
