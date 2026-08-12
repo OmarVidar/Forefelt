@@ -148,12 +148,12 @@ export async function sendEmailLink({
   }
 
   const { error } = await client.auth.signInWithOtp({
-    email: email.trim().toLowerCase(),
-    options: {
-      emailRedirectTo: authRedirectUri,
-      shouldCreateUser: Boolean(profile),
-    },
-  });
+      email: email.trim().toLowerCase(),
+      options: {
+        emailRedirectTo: authRedirectUri,
+        shouldCreateUser: Boolean(profile),
+      },
+    });
   if (error) {
     if (profile) await clearPendingEmailProfile();
     throw error;

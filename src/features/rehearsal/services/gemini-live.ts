@@ -26,17 +26,7 @@ type LiveCallbacks = {
   onActorInterrupted?: () => void;
   onActorTurnComplete?: () => void;
   openingPrompt?: string;
-  excludeDevelopmentOpeningFromTurns?: boolean;
 };
-
-function isBriefDevelopmentIntroReaction(text: string) {
-  const normalized = text.trim().toLowerCase();
-  if (!normalized || normalized.length > 90) return false;
-
-  return /(?:\b(?:ha(?:ha)+|heh|lol|lmao|funny|fair|okay|alright|true|finally)\b|\[?laugh(?:s|ing)?\]?|you got me|that(?:'s| is) (?:good|wild|funny)|nice one)/u.test(
-    normalized,
-  );
-}
 
 function pcmAudioLevel(base64: string) {
   try {
@@ -201,22 +191,6 @@ export class GeminiLiveSession {
   private pendingActor = '';
 
   /*
-   * Development creator-intro turns are intentionally kept out of the
-   * persisted rehearsal transcript. This makes reports, highlights, timing
-   * evidence, and Progress start with the real role-play rather than Omar's
-   * optional reaction to the easter egg.
-   */
-  private developmentOpeningActive = false;
-
-  private developmentOpeningDelivered = false;
-
-  private developmentReactionObserved = false;
-
-  private pendingUserExcluded = false;
-
-  private pendingActorExcluded = false;
-
-  /*
    * Diagnostic counters for the current Gemini actor turn.
    *
    * These do NOT affect playback.
@@ -283,10 +257,7 @@ export class GeminiLiveSession {
 
     private readonly callbacks:
       LiveCallbacks,
-  ) {
-    this.developmentOpeningActive =
-      callbacks.excludeDevelopmentOpeningFromTurns === true;
-  }
+  ) {}
 
   start() {
     console.log(
@@ -944,34 +915,6 @@ export class GeminiLiveSession {
     if (userText) {
       this.userActivityObserved = true;
 
-      if (
-        this.developmentOpeningActive &&
-        this.developmentOpeningDelivered
-      ) {
-        const candidate = mergeTranscript(
-          this.pendingUser,
-          userText,
-        );
-
-        if (isBriefDevelopmentIntroReaction(candidate)) {
-          this.developmentReactionObserved = true;
-          this.pendingUserExcluded = true;
-        } else {
-          /*
-           * The first substantive response is rehearsal evidence. Drop any
-           * short meta fragment accumulated before it, then begin the real
-           * transcript with this utterance.
-           */
-          this.developmentOpeningActive = false;
-          this.pendingUser = '';
-          this.pendingUserExcluded = false;
-          console.log('[GeminiLive] development_intro_complete');
-          this.callbacks.onStageTrace?.('development_intro_complete');
-        }
-      } else if (this.developmentOpeningActive) {
-        this.pendingUserExcluded = true;
-      }
-
       if (!this.userTurnObserved) {
         this.userTurnObserved = true;
         console.log(
@@ -1014,10 +957,6 @@ export class GeminiLiveSession {
           this.pendingActor,
           actorText,
         );
-
-      if (this.developmentOpeningActive) {
-        this.pendingActorExcluded = true;
-      }
     }
 
     /*
@@ -1164,7 +1103,6 @@ export class GeminiLiveSession {
       void ForefeltSpeech.stopLivePlaybackAsync();
 
       this.flushActor();
-      this.advanceDevelopmentOpeningAfterActorTurn();
 
       this.resetActorAudioMetrics();
 
@@ -1215,8 +1153,6 @@ export class GeminiLiveSession {
 
       this.flushActor();
 
-      this.advanceDevelopmentOpeningAfterActorTurn();
-
       this.resetActorAudioMetrics();
 
       this.userTurnObserved = false;
@@ -1237,23 +1173,6 @@ export class GeminiLiveSession {
       null;
 
     this.actorSpeaking = false;
-  }
-
-  private advanceDevelopmentOpeningAfterActorTurn() {
-    if (!this.developmentOpeningActive) return;
-
-    if (!this.developmentOpeningDelivered) {
-      this.developmentOpeningDelivered = true;
-      console.log('[GeminiLive] development_intro_delivered');
-      this.callbacks.onStageTrace?.('development_intro_delivered');
-      return;
-    }
-
-    if (this.developmentReactionObserved) {
-      this.developmentOpeningActive = false;
-      console.log('[GeminiLive] development_intro_complete');
-      this.callbacks.onStageTrace?.('development_intro_complete');
-    }
   }
 
   private recordMicrophoneChunk(
@@ -1405,27 +1324,21 @@ export class GeminiLiveSession {
   }
 
   private flushUser() {
-    if (!this.pendingUserExcluded) {
-      this.pushTurn(
-        'user',
-        this.pendingUser,
-      );
-    }
+    this.pushTurn(
+      'user',
+      this.pendingUser,
+    );
 
     this.pendingUser = '';
-    this.pendingUserExcluded = false;
   }
 
   private flushActor() {
-    if (!this.pendingActorExcluded) {
-      this.pushTurn(
-        'actor',
-        this.pendingActor,
-      );
-    }
+    this.pushTurn(
+      'actor',
+      this.pendingActor,
+    );
 
     this.pendingActor = '';
-    this.pendingActorExcluded = false;
   }
 
   private flushTurns() {

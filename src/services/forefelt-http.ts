@@ -16,7 +16,6 @@ type RequestOptions = {
   body?: unknown;
   authorization?: string;
   timeoutMs?: number;
-  baseUrl?: string;
 };
 
 function isApiErrorBody(value: unknown): value is { code: string; message: string; requestId: string } {
@@ -30,8 +29,12 @@ function isApiErrorBody(value: unknown): value is { code: string; message: strin
 }
 
 export async function forefeltRequest<T>(path: `/v1/${string}`, options: RequestOptions = {}) {
-  const baseUrl = options.baseUrl ?? env.apiBaseUrl;
-  if (!baseUrl) throw new ForefeltApiError('The Forefelt service is not configured.', 'not_configured');
+  if (!env.apiBaseUrl) {
+    throw new ForefeltApiError(
+      'The Forefelt service is not configured.',
+      'not_configured',
+    );
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
@@ -40,7 +43,7 @@ export async function forefeltRequest<T>(path: `/v1/${string}`, options: Request
     if (options.body !== undefined) headers.set('Content-Type', 'application/json');
     if (options.authorization) headers.set('Authorization', options.authorization);
 
-    const response = await fetch(`${baseUrl}${path}`, {
+    const response = await fetch(`${env.apiBaseUrl}${path}`, {
       method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),

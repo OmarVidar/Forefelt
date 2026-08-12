@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
-import { creatorIntroOpeningPrompt } from '@/features/rehearsal/development-creator-intro';
 import { GeminiLiveSession } from '@/features/rehearsal/services/gemini-live';
 import type { RehearsalTurn } from '@/features/rehearsal/model';
 import type { RehearsalMode } from '@/features/visual-rehearsal/types';
@@ -79,13 +78,7 @@ export function useLiveRehearsalSession({
   useEffect(() => {
     if (!provisioning || !enabled) return;
 
-    const creatorIntroPrompt = creatorIntroOpeningPrompt(
-      provisioning.developmentCreatorIntroEnabled,
-    );
-
     const session = new GeminiLiveSession(provisioning, {
-      openingPrompt: creatorIntroPrompt,
-      excludeDevelopmentOpeningFromTurns: Boolean(creatorIntroPrompt),
       onState: (state) => {
         setSessionState(state);
         visualCallbacks.current.onStateChange?.(state);

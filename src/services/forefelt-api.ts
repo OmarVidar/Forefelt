@@ -5,7 +5,6 @@ import {
 } from '@/features/auth/backend-guest-session';
 import type { SkillDimension, SituationInterpretation } from '@/features/situation/model';
 import type { RehearsalHighlight, RehearsalTurn } from '@/features/rehearsal/model';
-import { env } from '@/config/env';
 import { ForefeltApiError, forefeltRequest } from '@/services/forefelt-http';
 
 export type SituationInterpretationResponse = Omit<SituationInterpretation, 'source'> & {
@@ -39,7 +38,6 @@ export type LiveTokenRequest = {
   simulationToken: string;
   locale?: string;
   difficulty?: 'gentle' | 'standard' | 'challenging';
-  developmentCreatorIntroRequested?: boolean;
 };
 
 export type LiveTokenResponse = {
@@ -49,7 +47,6 @@ export type LiveTokenResponse = {
   newSessionExpiresAt: string;
   expiresAt: string;
   setup: { responseModalities: ['AUDIO'] };
-  developmentCreatorIntroEnabled?: boolean;
 };
 
 export type BeyondPresenceSessionResponse = {
@@ -89,7 +86,6 @@ async function protectedAuthorization(): Promise<ProtectedAuthorization> {
 async function protectedRequest<T>(
   path: `/v1/${string}`,
   body: unknown,
-  baseUrl?: string,
 ): Promise<T> {
   const authorization = await protectedAuthorization();
   const request = (value: string) =>
@@ -97,7 +93,6 @@ async function protectedRequest<T>(
       method: 'POST',
       authorization: value,
       body,
-      baseUrl,
     });
 
   try {
@@ -129,48 +124,7 @@ export const forefeltApi = {
   },
 
   async issueLiveToken(input: LiveTokenRequest) {
-    const developmentLiveApiBaseUrl =
-      __DEV__ ? env.developmentLiveApiBaseUrl : undefined;
-
-    try {
-      return await protectedRequest<LiveTokenResponse>(
-        '/v1/gemini/live-token',
-        input,
-        developmentLiveApiBaseUrl,
-      );
-    } catch (error) {
-      /*
-       * A development client can temporarily be ahead of the deployed
-       * Worker. Older strict schemas reject the optional easter-egg flag.
-       * Retry once with the stable production payload so rehearsal startup
-       * never depends on that nonessential development behavior.
-       */
-      if (
-        input.developmentCreatorIntroRequested !== true ||
-        !(error instanceof ForefeltApiError) ||
-        error.status !== 400 ||
-        error.code !== 'invalid_request'
-      ) {
-        throw error;
-      }
-
-      const {
-        developmentCreatorIntroRequested: _developmentOnly,
-        ...compatibleInput
-      } = input;
-
-      if (__DEV__) {
-        console.warn(
-          '[GeminiLive] development intro unavailable on current backend; starting rehearsal normally',
-        );
-      }
-
-      return protectedRequest<LiveTokenResponse>(
-        '/v1/gemini/live-token',
-        compatibleInput,
-        developmentLiveApiBaseUrl,
-      );
-    }
+    return protectedRequest<LiveTokenResponse>('/v1/gemini/live-token', input);
   },
 
   async issueDebriefLiveToken(input: {

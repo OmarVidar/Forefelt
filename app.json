@@ -33,7 +33,10 @@
         "backgroundColor": "#050505",
         "foregroundImage": "./assets/brand/forefelt-mark.png",
         "monochromeImage": "./assets/brand/forefelt-mark.png"
-      }
+      },
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "output": "static",
@@ -77,6 +80,13 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "023d1239-5d01-4e85-a6a4-2f9fec791a0f"
+      }
+    },
+    "owner": "forefelt"
   }
 }

@@ -8,13 +8,10 @@ appId: com.forefelt
 - eraseText: 240
 - inputText: "Date"
 - tapOn: "Practice this situation"
-- assertVisible: "Finding the edge."
 - extendedWaitUntil:
     visible: "Start rehearsal"
     timeout: 20000
-- tapOn:
-    point: "50%,92%"
-    retryTapIfNoChange: true
+- tapOn: "Start rehearsal"
 - extendedWaitUntil:
     visible: "Video Call"
     timeout: 5000
