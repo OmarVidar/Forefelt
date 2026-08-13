@@ -46,6 +46,7 @@ export function PerceptionMediaGrid({
 }: Props) {
   const { colors } = useForefeltTheme();
   const comparing = items.length === 2 || showCompareSlot;
+  const twoChoices = items.length === 2;
   const editable = Boolean(onRemove || onReplace || onRetake);
   const canSwap = Boolean(onSwap && items.length === 2);
 
@@ -58,7 +59,7 @@ export function PerceptionMediaGrid({
         const result = optionId ? resultByOption?.[optionId] : null;
         const selected = optionId !== null && selectedOption === optionId;
         const source = item.uri ?? item.url;
-        const presentationLabel = labelForOption(item.option, labelStyle);
+        const presentationLabel = twoChoices ? labelForOption(item.option, labelStyle) : null;
         const openActions = () =>
           openPhotoActions({
             index,
@@ -78,8 +79,8 @@ export function PerceptionMediaGrid({
         return (
           <Pressable
             accessibilityLabel={presentationLabel ? `${presentationLabel} photo` : 'Photo'}
-            accessibilityRole={onPressOption && optionId ? 'button' : 'image'}
-            accessibilityHint={editable ? 'Long press for editing actions.' : undefined}
+            accessibilityRole={onPressOption && optionId ? 'button' : editable ? 'button' : 'image'}
+            accessibilityHint={editable ? 'Tap or long press for editing actions.' : undefined}
             accessibilityState={selected ? { selected: true } : undefined}
             accessibilityActions={accessibilityActions}
             disabled={!editable && (!onPressOption || !optionId)}
@@ -104,7 +105,11 @@ export function PerceptionMediaGrid({
             }}
             onLongPress={editable ? openActions : undefined}
             onPress={() => {
-              if (optionId) onPressOption?.(optionId);
+              if (onPressOption && optionId) {
+                onPressOption(optionId);
+                return;
+              }
+              if (editable) openActions();
             }}
             style={({ pressed }) => [
               comparing ? styles.compareItem : styles.singleItem,
@@ -151,8 +156,8 @@ export function PerceptionMediaGrid({
             compact && styles.compareItemCompact,
             styles.compareSlot,
             {
-              borderColor: colors.border,
-              backgroundColor: colors.surface,
+              borderColor: colors.hairline,
+              backgroundColor: 'transparent',
               opacity: pressed ? 0.78 : 1,
             },
           ]}>
@@ -162,7 +167,7 @@ export function PerceptionMediaGrid({
           <Text style={[styles.compareSlotTitle, { color: colors.text }]}>Compare</Text>
         </Pressable>
       ) : null}
-      {comparing && canSwap ? (
+      {twoChoices && canSwap ? (
         <Pressable
           accessibilityHint="Swaps THIS and THAT."
           accessibilityLabel="Swap choices"
@@ -175,7 +180,7 @@ export function PerceptionMediaGrid({
           <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
           <ForefeltIcon color={colors.text} name={icons.swap} size={12} />
         </Pressable>
-      ) : comparing ? (
+      ) : twoChoices ? (
         <View
           accessibilityLabel="or"
           accessible
@@ -241,16 +246,16 @@ const styles = StyleSheet.create({
   },
   compareItem: {
     flex: 1,
-    minHeight: 260,
+    minHeight: 272,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.lg,
     overflow: 'hidden',
   },
   primaryCompareItem: {
-    flex: 1.45,
+    flex: 2.7,
   },
   ghostCompareItem: {
-    flex: 0.82,
+    flex: 1,
   },
   singleItemCompact: {
     minHeight: 112,
@@ -306,18 +311,21 @@ const styles = StyleSheet.create({
     fontSize: 9,
     lineHeight: 11,
   },
-  compareSlot: { alignItems: 'center', justifyContent: 'center', borderStyle: 'dashed' },
+  compareSlot: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   comparePlus: {
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: space.sm,
+    marginBottom: space.xs,
   },
-  comparePlusText: { ...type.title, fontSize: 26, lineHeight: 30 },
-  compareSlotTitle: { ...type.bodyStrong },
+  comparePlusText: { ...type.title, fontSize: 25, lineHeight: 28 },
+  compareSlotTitle: { ...type.caption },
   result: {
     position: 'absolute',
     left: space.md,

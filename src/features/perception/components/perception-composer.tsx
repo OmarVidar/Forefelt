@@ -54,13 +54,18 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     const firstInput = useRef<TextInput>(null);
     const mediaComparison = media.length === 2;
     const hasMedia = media.length > 0;
-    const effectiveContentA = mediaComparison && !contentA.trim() ? 'Which one?' : contentA.trim();
+    const defaultQuestion = mediaComparison
+      ? 'Which one?'
+      : media.length === 1
+        ? 'Does this look good?'
+        : '';
+    const effectiveContentA = contentA.trim() || defaultQuestion;
     const canSubmit = Boolean(effectiveContentA);
     const [placeholderIndex, setPlaceholderIndex] = useState(0);
     const placeholderOptions = mediaComparison
       ? ['Which one?']
       : media.length === 1
-        ? ['Does this look good?', 'Should I go with this?', 'Would you pick this?']
+        ? ['Does this look good?']
         : ['Which one should I wear?', 'Should I send this?', 'New kicks or the old ones?'];
     const placeholder = placeholderOptions[placeholderIndex % placeholderOptions.length] ?? 'What do you want to ask?';
 
@@ -88,6 +93,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     };
 
     const addComparison = () => {
+      transitionHaptic();
       if (onCamera && onPhotos) {
         Alert.alert('Compare another', undefined, [
           { text: 'Take another', onPress: onCamera },
@@ -103,7 +109,12 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     return (
       <View
         accessibilityLabel="Ask people composer"
-        style={[styles.root, hasMedia ? styles.mediaRoot : styles.emptyRoot]}>
+        style={[
+          styles.root,
+          focused && styles.rootFocused,
+          hasMedia ? styles.mediaRoot : styles.emptyRoot,
+          !hasMedia && focused && styles.emptyRootFocused,
+        ]}>
         {hasMedia ? (
           <PerceptionMediaGrid
             compact={compactMedia || focused}
@@ -124,28 +135,31 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
         ) : (
           <Pressable
             accessibilityHint="Opens the camera. Use the photo button inside this area to choose from your library."
-            accessibilityLabel="Show people"
+            accessibilityLabel="Show it"
             accessibilityRole="button"
             disabled={!onCamera}
             onPress={onCamera}
             style={({ pressed }) => [
               styles.photoWell,
               focused && styles.photoWellFocused,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              { backgroundColor: colors.elevated, borderColor: colors.hairline },
               pressed && styles.pressed,
             ]}>
-            <View style={[styles.wellIcon, { backgroundColor: colors.inverse }]}>
-              <ForefeltIcon color={colors.inverseText} name={icons.camera} size={focused ? 18 : 24} />
+            <View pointerEvents="none" style={styles.frameLayer}>
+              <View style={[styles.frameCorner, styles.frameTopLeft, { borderColor: colors.border }]} />
+              <View style={[styles.frameCorner, styles.frameTopRight, { borderColor: colors.border }]} />
+              <View style={[styles.frameCorner, styles.frameBottomLeft, { borderColor: colors.border }]} />
+              <View style={[styles.frameCorner, styles.frameBottomRight, { borderColor: colors.border }]} />
+            </View>
+            <View style={[styles.wellIcon, { borderColor: colors.border }]}>
+              <ForefeltIcon color={colors.text} name={icons.camera} size={focused ? 18 : 24} />
             </View>
             <View style={styles.wellCopy}>
-              <Text style={[styles.wellTitle, { color: colors.text }]}>Show people</Text>
-              {!focused ? (
-                <Text style={[styles.wellHint, { color: colors.textSecondary }]}>Take a picture</Text>
-              ) : null}
+              <Text style={[styles.wellTitle, { color: colors.text }]}>Show it</Text>
             </View>
             {onPhotos ? (
               <Pressable
-                accessibilityLabel="Choose from library"
+                accessibilityLabel="Choose from photos"
                 accessibilityRole="button"
                 onPress={(event) => {
                   event.stopPropagation();
@@ -153,7 +167,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
                 }}
                 style={({ pressed }) => [
                   styles.libraryAction,
-                  { backgroundColor: colors.canvas, borderColor: colors.border },
+                  { backgroundColor: colors.surface, borderColor: colors.border },
                   pressed && styles.pressed,
                 ]}>
                 <ForefeltIcon color={colors.text} name={icons.photo} size={18} />
@@ -164,13 +178,14 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
 
         <View
           style={[
-            styles.questionPanel,
-            focused && styles.questionPanelFocused,
+            styles.questionComposer,
+            focused && styles.questionComposerFocused,
+            hasMedia && styles.mediaQuestionComposer,
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}>
           <TextInput
             ref={firstInput}
-            accessibilityHint={mediaComparison && !contentA.trim() ? 'If left blank, Forefelt will ask Which one?' : undefined}
+            accessibilityHint={!contentA.trim() && defaultQuestion ? `If left blank, Forefelt will ask ${defaultQuestion}` : undefined}
             accessibilityLabel="What you want to ask people"
             autoCapitalize="sentences"
             enablesReturnKeyAutomatically
@@ -188,25 +203,27 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             style={[styles.input, focused && styles.inputFocused, { color: colors.text }]}
             submitBehavior="submit"
             testID="perception-input-a"
-            textAlignVertical="top"
+            textAlignVertical="center"
             value={contentA}
           />
+          {canSubmit ? (
+            <Pressable
+              accessibilityLabel="Ask real people"
+              accessibilityRole="button"
+              onPress={submit}
+              style={({ pressed }) => [
+                styles.submit,
+                focused && styles.submitFocused,
+                { backgroundColor: colors.inverse },
+                pressed && styles.pressed,
+              ]}>
+              {!focused ? (
+                <Text style={[styles.submitLabel, { color: colors.inverseText }]}>Ask people</Text>
+              ) : null}
+              <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={16} />
+            </Pressable>
+          ) : null}
         </View>
-
-        {canSubmit ? (
-          <Pressable
-            accessibilityLabel="Ask real people"
-            accessibilityRole="button"
-            onPress={submit}
-            style={({ pressed }) => [
-              styles.submit,
-              { backgroundColor: colors.inverse },
-              pressed && styles.pressed,
-            ]}>
-            <Text style={[styles.submitLabel, { color: colors.inverseText }]}>Ask people</Text>
-            <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={16} />
-          </Pressable>
-        ) : null}
       </View>
     );
   },
@@ -214,35 +231,77 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
 
 const styles = StyleSheet.create({
   root: {
-    gap: space.sm,
+    gap: space.md,
+  },
+  rootFocused: {
+    flex: 1,
   },
   emptyRoot: {
-    minHeight: 248,
+    minHeight: 238,
+  },
+  emptyRootFocused: {
+    minHeight: 0,
   },
   mediaRoot: {
     minHeight: 0,
   },
   photoWell: {
-    minHeight: 172,
+    minHeight: 196,
     borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
-    borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: space.sm,
+    gap: space.md,
     overflow: 'hidden',
-    padding: space.lg,
+    padding: space.xl,
   },
   photoWellFocused: {
-    minHeight: 74,
+    minHeight: 92,
     flexDirection: 'row',
     justifyContent: 'flex-start',
-    paddingRight: 64,
+    paddingRight: 72,
+  },
+  frameLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  frameCorner: {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+  },
+  frameTopLeft: {
+    left: space.md,
+    top: space.md,
+    borderLeftWidth: 1,
+    borderTopWidth: 1,
+  },
+  frameTopRight: {
+    right: space.md,
+    top: space.md,
+    borderRightWidth: 1,
+    borderTopWidth: 1,
+  },
+  frameBottomLeft: {
+    left: space.md,
+    bottom: space.md,
+    borderLeftWidth: 1,
+    borderBottomWidth: 1,
+  },
+  frameBottomRight: {
+    right: space.md,
+    bottom: space.md,
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
   },
   wellIcon: {
     width: 56,
     height: 56,
     borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -258,8 +317,8 @@ const styles = StyleSheet.create({
   },
   libraryAction: {
     position: 'absolute',
-    right: space.md,
-    bottom: space.md,
+    right: space.lg,
+    bottom: space.lg,
     width: layout.minimumTouchTarget,
     height: layout.minimumTouchTarget,
     borderRadius: radius.pill,
@@ -267,37 +326,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  questionPanel: {
-    borderRadius: radius.lg,
+  questionComposer: {
+    minHeight: 58,
+    borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: space.lg,
-    paddingTop: space.md,
-    paddingBottom: space.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingLeft: space.lg,
+    paddingRight: space.xs,
+    paddingVertical: space.xs,
   },
-  questionPanelFocused: {
-    paddingTop: space.sm,
+  questionComposerFocused: {
+    marginTop: 'auto',
+  },
+  mediaQuestionComposer: {
+    marginHorizontal: space.sm,
   },
   input: {
     ...type.body,
-    minHeight: 62,
-    maxHeight: 130,
+    flex: 1,
+    minHeight: 34,
+    maxHeight: 88,
     padding: 0,
-    paddingBottom: space.sm,
+    paddingVertical: 0,
   },
   inputFocused: {
-    minHeight: 72,
-    maxHeight: 150,
+    minHeight: 34,
+    maxHeight: 96,
   },
   submit: {
-    alignSelf: 'flex-end',
-    minWidth: 132,
-    height: 44,
+    minWidth: 128,
+    height: 46,
     borderRadius: radius.pill,
     flexDirection: 'row',
     gap: space.xs,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: space.md,
+  },
+  submitFocused: {
+    minWidth: layout.minimumTouchTarget,
+    width: layout.minimumTouchTarget,
+    paddingHorizontal: 0,
   },
   submitLabel: { ...type.caption },
   pressed: {

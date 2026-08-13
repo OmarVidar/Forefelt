@@ -1,28 +1,19 @@
 import { router, useFocusEffect } from 'expo-router';
-import { BlurView } from 'expo-blur';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
   Linking,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
-  type ViewStyle,
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
-  type AnimatedStyle,
-  Easing,
-  interpolate,
   useAnimatedKeyboard,
   useAnimatedStyle,
-  useSharedValue,
-  withTiming,
 } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, type CameraCapturedPicture } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -42,16 +33,13 @@ import {
 } from '@/features/perception/media';
 import type { LocalPerceptionMedia } from '@/features/perception/model';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { transitionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
 
-const FOCUSED_SUPPORT_HEIGHT = 40;
-
 export default function HomeScreen() {
-  const { colors, isDark } = useForefeltTheme();
+  const { colors } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const { status } = useEntrySession();
   const { begin } = usePerceptionDraft();
   const [contentA, setContentA] = useState('');
@@ -62,29 +50,14 @@ export default function HomeScreen() {
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusedRef = useRef(false);
   const pickingPhotosRef = useRef(false);
-  const reducedMotion = useReducedMotion();
   const keyboard = useAnimatedKeyboard();
-  const focusProgress = useSharedValue(0);
-  const containerHeight = useSharedValue(0);
-  const composerY = useSharedValue(0);
-  const composerHeight = useSharedValue(248);
   const compact = width < 380 || height < 720;
   const mediaMode = media.length > 0;
   const compactMedia = mediaMode && (composerFocused || compact || height < 780);
-  const composerSpacerHeight = media.length === 0
-    ? 286
-    : Math.round(Math.min(
-      height * (composerFocused ? 0.44 : media.length === 1 ? 0.56 : 0.5),
-      media.length === 1 ? 520 : 410,
-    ));
 
   useEffect(() => {
     focusedRef.current = composerFocused;
-    focusProgress.set(withTiming(composerFocused ? 1 : 0, {
-      duration: reducedMotion ? 130 : 320,
-      easing: Easing.bezier(0.22, 0.72, 0.2, 1),
-    }));
-  }, [composerFocused, focusProgress, reducedMotion]);
+  }, [composerFocused]);
 
   useEffect(() => {
     const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -96,26 +69,11 @@ export default function HomeScreen() {
     return () => subscription.remove();
   }, []);
 
-  const backgroundStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.68]),
-    transform: [{ scale: interpolate(focusProgress.value, [0, 1], [1, 0.985]) }],
+  const canvasInsetStyle = useAnimatedStyle(() => ({
+    paddingBottom: keyboard.height.value > 0
+      ? keyboard.height.value + space.sm
+      : layout.tabBarHeight + space.md,
   }));
-  const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
-  const composerStyle = useAnimatedStyle(() => {
-    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
-    const compositionHeight = composerHeight.value + FOCUSED_SUPPORT_HEIGHT * focusProgress.value;
-    const centeredTop = (availableHeight - compositionHeight) / 2;
-    const targetTop = Math.max(
-      insets.top + space.lg,
-      Math.min(centeredTop, availableHeight - compositionHeight - space.lg),
-    );
-    return {
-      transform: [
-        { translateY: (targetTop - composerY.value) * focusProgress.value },
-        { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.015]) },
-      ],
-    };
-  }, [insets.top, reducedMotion]);
   useFocusEffect(
     useCallback(() => {
       return () => {
@@ -128,7 +86,11 @@ export default function HomeScreen() {
 
   const submit = () => {
     const first = contentA.trim();
-    const effectiveFirst = media.length === 2 && !first ? 'Which one?' : first;
+    const effectiveFirst = !first && media.length === 2
+      ? 'Which one?'
+      : !first && media.length === 1
+        ? 'Does this look good?'
+        : first;
     if (!effectiveFirst) return;
     if (status !== 'authenticated') {
       router.push('/(tabs)/you');
@@ -174,6 +136,7 @@ export default function HomeScreen() {
         }
         return applyStableMediaOptions([...next, nextItem].slice(0, 2));
       });
+      transitionHaptic();
     } catch {
       Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
     }
@@ -252,6 +215,7 @@ export default function HomeScreen() {
       if (!first || !second) return current;
       return applyStableMediaOptions([second, first]);
     });
+    transitionHaptic();
   };
 
   const capturePhoto = (photo: CameraCapturedPicture) => {
@@ -269,70 +233,62 @@ export default function HomeScreen() {
   };
 
   return (
-    <View
-      onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
-      style={[styles.root, { backgroundColor: colors.canvas }]}>
+    <View style={[styles.root, { backgroundColor: colors.canvas }]}>
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-        <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
-          <View style={[styles.thresholdLine, { backgroundColor: colors.hairline }]} />
-          <Reveal style={[styles.prompt, mediaMode && styles.mediaPrompt]}>
+        <Animated.View
+          style={[
+            styles.canvas,
+            composerFocused && styles.canvasFocused,
+            canvasInsetStyle,
+          ]}>
+          <Reveal
+            style={[
+              styles.identity,
+              mediaMode && styles.mediaIdentity,
+              composerFocused && styles.focusedIdentity,
+            ]}>
             <View style={[styles.promptTopLine, mediaMode && styles.mediaPromptTopLine]}>
               <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
             </View>
-            {!mediaMode ? (
-              <>
-                <Text
-                  maxFontSizeMultiplier={1.12}
-                  style={[
-                    styles.title,
-                    compact && styles.compactTitle,
-                    { color: colors.text },
-                  ]}>
-                  What you gonna do?
-                </Text>
-              </>
+            {!mediaMode && !composerFocused ? (
+              <Text
+                maxFontSizeMultiplier={1.12}
+                style={[
+                  styles.title,
+                  compact && styles.compactTitle,
+                  { color: colors.text },
+                ]}>
+                What you gonna do?
+              </Text>
             ) : null}
           </Reveal>
+
+          <Reveal
+            delay={90}
+            style={[
+              styles.composerSlot,
+              mediaMode && styles.mediaComposerSlot,
+              composerFocused && styles.composerSlotFocused,
+            ]}>
+            <PerceptionComposer
+              ref={composerRef}
+              contentA={contentA}
+              focused={composerFocused}
+              media={media}
+              compactMedia={compactMedia}
+              onChangeA={setContentA}
+              onCamera={media.length < 2 ? () => void openCamera() : undefined}
+              onFocusChange={setComposerFocused}
+              onPhotos={media.length < 2 ? () => void pickPhotos() : undefined}
+              onRemoveMedia={removeMedia}
+              onReplaceMedia={(index) => void pickPhotos(index)}
+              onRetakeMedia={(index) => void openCamera(index)}
+              onSwapMedia={swapMedia}
+              onSubmit={submit}
+            />
+          </Reveal>
         </Animated.View>
-        <View style={{ height: composerSpacerHeight }} />
       </Screen>
-
-      <FocusBackdrop
-        active={composerFocused}
-        isDark={isDark}
-        animatedStyle={backdropStyle}
-        onDismiss={() => {
-          Keyboard.dismiss();
-          composerRef.current?.blur();
-          setComposerFocused(false);
-        }}
-      />
-
-      <Animated.View
-        onLayout={(event) => {
-          composerY.set(event.nativeEvent.layout.y);
-          composerHeight.set(event.nativeEvent.layout.height);
-        }}
-        style={[styles.composerWrap, mediaMode && styles.mediaComposerWrap, composerStyle]}>
-        <Reveal delay={110}>
-          <PerceptionComposer
-            ref={composerRef}
-            contentA={contentA}
-            focused={composerFocused}
-            media={media}
-            compactMedia={compactMedia}
-            onChangeA={setContentA}
-            onCamera={media.length < 2 ? () => void openCamera() : undefined}
-            onFocusChange={setComposerFocused}
-            onPhotos={media.length < 2 ? () => void pickPhotos() : undefined}
-            onRemoveMedia={removeMedia}
-            onReplaceMedia={(index) => void pickPhotos(index)}
-            onRetakeMedia={(index) => void openCamera(index)}
-            onSwapMedia={swapMedia}
-            onSubmit={submit}
-          />
-        </Reveal>
-      </Animated.View>
       {cameraOpen ? (
         <AskCameraCapture
           onCancel={() => {
@@ -352,61 +308,37 @@ export default function HomeScreen() {
   );
 }
 
-function FocusBackdrop({
-  active,
-  animatedStyle,
-  isDark,
-  onDismiss,
-}: {
-  active: boolean;
-  animatedStyle: AnimatedStyle<ViewStyle>;
-  isDark: boolean;
-  onDismiss: () => void;
-}) {
-  return (
-    <Animated.View pointerEvents={active ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
-      <BlurView
-        blurMethod="dimezisBlurViewSdk31Plus"
-        intensity={68}
-        pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-      />
-      <View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(0,0,0,0.12)' : 'rgba(244,243,239,0.1)' }]}
-      />
-      <Pressable accessibilityLabel="Close preview editor" accessibilityRole="button" onPress={onDismiss} style={StyleSheet.absoluteFill} />
-    </Animated.View>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.sm },
-  homeContent: { flex: 1 },
-  thresholdLine: { width: 34, height: 1, marginTop: space.xl },
-  prompt: { flex: 1, justifyContent: 'flex-end', paddingTop: space.xl, paddingBottom: space.xl },
-  mediaPrompt: { justifyContent: 'flex-start', paddingTop: space.lg },
-  promptTopLine: { minHeight: 28, marginBottom: space.md, justifyContent: 'center' },
+  screen: { paddingHorizontal: layout.gutter },
+  canvas: {
+    flex: 1,
+    paddingTop: space.lg,
+  },
+  canvasFocused: {
+    paddingTop: space.md,
+  },
+  identity: {
+    marginBottom: space.lg,
+  },
+  mediaIdentity: {
+    marginBottom: space.sm,
+  },
+  focusedIdentity: {
+    marginBottom: space.xs,
+  },
+  promptTopLine: { minHeight: 22, marginBottom: space.sm, justifyContent: 'center' },
   mediaPromptTopLine: { marginBottom: 0 },
   eyebrow: { ...type.eyebrow },
-  title: { ...type.display, marginBottom: 0, maxWidth: 520, flexShrink: 1 },
-  compactTitle: { fontSize: 43, lineHeight: 46 },
-  composerWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: layout.tabBarHeight + space.sm,
+  title: { ...type.display, lineHeight: 51, marginBottom: 0, maxWidth: 520, flexShrink: 1 },
+  compactTitle: { fontSize: 42, lineHeight: 43 },
+  composerSlot: {
     width: '100%',
-    maxWidth: layout.maxContentWidth,
-    alignSelf: 'center',
-    paddingHorizontal: layout.gutter,
-    paddingBottom: space.sm,
-    zIndex: 2,
   },
-  mediaComposerWrap: {
-    paddingHorizontal: space.sm,
+  mediaComposerSlot: {
+    marginHorizontal: -space.sm,
   },
-  backdrop: { zIndex: 1 },
+  composerSlotFocused: {
+    flex: 1,
+  },
 });
