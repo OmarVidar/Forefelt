@@ -25,40 +25,37 @@ export default function TabLayout() {
       shadowColor={colors.hairline}
       tintColor={colors.text}>
       <NativeTabs.Trigger
-        accessibilityLabel="Home"
+        accessibilityLabel="Ask people"
         contentStyle={{ backgroundColor: colors.canvas }}
         disableAutomaticContentInsets
         name="index">
         <NativeTabs.Trigger.Icon
-          md={{ default: 'radio_button_unchecked', selected: 'adjust' }}
-          sf={{ default: 'circle', selected: 'circle.inset.filled' }}
+          md={{ default: 'group', selected: 'group' }}
+          sf={{ default: 'person.2', selected: 'person.2.fill' }}
         />
-        <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Ask</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger
-        accessibilityLabel="Judge"
+        accessibilityLabel="Practice"
         contentStyle={{ backgroundColor: colors.canvas }}
         disableAutomaticContentInsets
-        name="judge">
+        name="practice">
         <NativeTabs.Trigger.Icon
-          md={{ default: 'how_to_vote', selected: 'how_to_vote' }}
-          sf={{ default: 'hand.tap', selected: 'hand.tap.fill' }}
+          md={{ default: 'graphic_eq', selected: 'graphic_eq' }}
+          sf={{ default: 'waveform.circle', selected: 'waveform.circle.fill' }}
         />
-        <NativeTabs.Trigger.Label>Judge</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Practice</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger
-        accessibilityLabel="Progress"
+        accessibilityLabel="Activity"
         contentStyle={{ backgroundColor: colors.canvas }}
         disableAutomaticContentInsets
-        name="progress">
+        name="activity">
         <NativeTabs.Trigger.Icon
-          md={{ default: 'monitoring', selected: 'monitoring' }}
-          sf={{
-            default: 'waveform.path.ecg.rectangle',
-            selected: 'waveform.path.ecg.rectangle.fill',
-          }}
+          md={{ default: 'history', selected: 'history' }}
+          sf={{ default: 'clock', selected: 'clock.fill' }}
         />
-        <NativeTabs.Trigger.Label>Progress</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Activity</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger
         accessibilityLabel="You"
@@ -71,6 +68,8 @@ export default function TabLayout() {
         />
         <NativeTabs.Trigger.Label>You</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger hidden name="judge" />
+      <NativeTabs.Trigger hidden name="progress" />
     </NativeTabs>
   );
 }

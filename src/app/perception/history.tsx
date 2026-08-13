@@ -45,11 +45,11 @@ export default function PerceptionHistoryScreen() {
         </View>
         <View style={styles.header}>
           <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>YOUR SIGNAL</Text>
-          <Text style={[styles.title, { color: colors.text }]}>Human preview history</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Your asks</Text>
         </View>
 
         {loading && tests.length === 0 ? (
-          <View style={styles.center}><Text style={[styles.body, { color: colors.textSecondary }]}>Loading your tests</Text></View>
+          <View style={styles.center}><Text style={[styles.body, { color: colors.textSecondary }]}>Loading your asks</Text></View>
         ) : error && tests.length === 0 ? (
           <View style={styles.center}>
             <Text style={[styles.body, { color: colors.textSecondary }]}>{error}</Text>
@@ -57,8 +57,8 @@ export default function PerceptionHistoryScreen() {
           </View>
         ) : tests.length === 0 ? (
           <View style={styles.center}>
-            <Text style={[styles.stateTitle, { color: colors.text }]}>Nothing tested yet.</Text>
-            <Button label="Test something" onPress={() => router.replace('/(tabs)')} />
+            <Text style={[styles.stateTitle, { color: colors.text }]}>Nothing asked yet.</Text>
+            <Button label="Ask people" onPress={() => router.replace('/(tabs)')} />
           </View>
         ) : (
           <View style={styles.list}>
@@ -79,7 +79,7 @@ export default function PerceptionHistoryScreen() {
                   <Text style={[styles.version, { color: colors.textTertiary }]}>v{test.versionNumber}</Text>
                 </View>
                 <Text numberOfLines={2} style={[styles.question, { color: colors.textSecondary }]}>{test.question}</Text>
-                <Text style={[styles.meta, { color: colors.textTertiary }]}>{test.sampleSize} real {test.sampleSize === 1 ? 'response' : 'responses'} · {test.status}</Text>
+                <Text style={[styles.meta, { color: colors.textTertiary }]}>{test.sampleSize} real {test.sampleSize === 1 ? 'response' : 'responses'} · {readableStatus(test.status)}</Text>
               </Pressable>
             ))}
           </View>
@@ -87,6 +87,13 @@ export default function PerceptionHistoryScreen() {
       </ScrollView>
     </Screen>
   );
+}
+
+function readableStatus(status: string) {
+  if (status === 'collecting') return 'Waiting for people';
+  if (status === 'complete') return 'Complete';
+  if (status === 'cancelled') return 'Cancelled';
+  return 'Not active';
 }
 
 const styles = StyleSheet.create({

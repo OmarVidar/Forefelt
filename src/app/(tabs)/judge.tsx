@@ -1,7 +1,8 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
 import { Screen } from '@/components/core/screen';
 import { layout, radius, space, type } from '@/design/tokens';
@@ -104,7 +105,7 @@ export default function JudgeScreen() {
   };
 
   const openReport = () => {
-    Alert.alert('Report this test?', 'It will leave your Judge queue while Forefelt reviews it.', [
+    Alert.alert('Report this ask?', 'It will leave your queue while Forefelt reviews it.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Private information', onPress: () => report('private_information') },
       { text: 'Unsafe or harmful', onPress: () => report('other'), style: 'destructive' },
@@ -114,9 +115,10 @@ export default function JudgeScreen() {
   if (status !== 'authenticated') {
     return (
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
+        <BackButton onPress={() => router.navigate('/(tabs)')} />
         <View style={styles.center}>
           <Text style={[styles.title, { color: colors.text }]}>Your take matters.</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>Add an account to judge private, anonymous tests and earn human attention.</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>Add an account to answer private, anonymous asks and earn human attention.</Text>
           {providers.apple || providers.google || providers.email ? <AuthOptions includeGuest={false} /> : null}
         </View>
       </Screen>
@@ -131,29 +133,32 @@ export default function JudgeScreen() {
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}>
         <Reveal style={styles.header}>
-          <View>
-            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>HUMAN EXCHANGE</Text>
-            <Text style={[styles.title, { color: colors.text }]}>Give your take.</Text>
+          <View style={styles.headerTop}>
+            <BackButton onPress={() => router.navigate('/(tabs)')} />
+            <View style={[styles.balance, { borderColor: colors.border }]}>
+              <Text style={[styles.balanceValue, { color: colors.text }]}>{attentionBalance}</Text>
+              <Text style={[styles.balanceLabel, { color: colors.textTertiary }]}>attention</Text>
+            </View>
           </View>
-          <View style={[styles.balance, { borderColor: colors.border }]}>
-            <Text style={[styles.balanceValue, { color: colors.text }]}>{attentionBalance}</Text>
-            <Text style={[styles.balanceLabel, { color: colors.textTertiary }]}>attention</Text>
+          <View>
+            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>ASK PEOPLE</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Help someone decide.</Text>
           </View>
         </Reveal>
 
         {loadState === 'loading' ? (
           <View accessibilityLiveRegion="polite" style={styles.center}>
-            <Text style={[styles.stateTitle, { color: colors.text }]}>Finding the right test</Text>
+            <Text style={[styles.stateTitle, { color: colors.text }]}>Finding the next ask</Text>
           </View>
         ) : loadState === 'empty' ? (
           <View style={styles.center}>
             <Text style={[styles.stateTitle, { color: colors.text }]}>Nothing needs your take right now.</Text>
-            <Text style={[styles.body, { color: colors.textSecondary }]}>Real tests will appear here when you’re eligible to judge them.</Text>
+            <Text style={[styles.body, { color: colors.textSecondary }]}>Real asks will appear here when they match you.</Text>
             <Button label="Check again" onPress={() => void loadNext()} variant="secondary" showArrow={false} />
           </View>
         ) : loadState === 'error' ? (
           <View style={styles.center}>
-            <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load a test.</Text>
+            <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load an ask.</Text>
             <Text style={[styles.body, { color: colors.textSecondary }]}>{error}</Text>
             <Button label="Try again" onPress={() => void loadNext()} variant="secondary" showArrow={false} />
           </View>
@@ -209,7 +214,8 @@ function ContentCard({ label, text }: { label: string | null; text: string }) {
 const styles = StyleSheet.create({
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight },
   scrollContent: { minHeight: '100%', paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.xl },
-  header: { paddingTop: space.xl, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: space.md },
+  header: { paddingTop: space.sm, gap: space.lg },
+  headerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   eyebrow: { ...type.eyebrow, marginBottom: space.sm },
   title: { ...type.title },
   body: { ...type.body, textAlign: 'center', maxWidth: 390 },

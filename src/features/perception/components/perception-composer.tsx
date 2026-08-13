@@ -61,13 +61,13 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
 
     return (
       <ForefeltMaterial
-        accessibilityLabel="Human preview composer"
+        accessibilityLabel="Ask people composer"
         materialStyle="regular"
         style={[styles.editor, { borderColor: colors.border }]}>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]} />
         <TextInput
           ref={firstInput}
-          accessibilityLabel={comparing ? 'Version A' : 'What you want to test'}
+          accessibilityLabel={comparing ? 'Version A' : 'What you want help deciding'}
           autoCapitalize="sentences"
           enablesReturnKeyAutomatically
           keyboardAppearance={isDark ? 'dark' : 'light'}
@@ -77,7 +77,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
           onChangeText={onChangeA}
           onFocus={() => onFocusChange?.(true)}
           onSubmitEditing={submit}
-          placeholder={comparing ? 'Version A' : 'Paste a message, caption, or intro…'}
+          placeholder={comparing ? 'Version A' : 'Type what you’re choosing or about to do…'}
           placeholderTextColor={colors.textTertiary}
           returnKeyType="send"
           selectionColor={colors.text}
@@ -126,7 +126,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             </Text>
           </Pressable>
           <Pressable
-            accessibilityLabel="Preview with real people"
+            accessibilityLabel="Ask real people"
             accessibilityRole="button"
             disabled={!canSubmit}
             onPress={submit}

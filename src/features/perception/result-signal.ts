@@ -23,7 +23,7 @@ export function perceptionSignal(result: PerceptionResult): PerceptionSignal {
   }
 
   const spread = runnerUp ? leader.percentage - runnerUp.percentage : leader.percentage;
-  if (result.sampleSize >= 4 && runnerUp && spread <= 10) {
+  if (result.sampleSize >= 4 && runnerUp && spread <= 15) {
     return {
       headline: 'People are split.',
       detail: `${result.sampleSize} people reacted.`,

@@ -34,7 +34,7 @@ export default function EntryScreen() {
           <Text
             maxFontSizeMultiplier={1.14}
             style={[styles.title, compact && styles.compactTitle, { color: colors.text }]}>
-            Practice what’s going to happen before it happens.
+            Know what to do. Practice how to do it.
           </Text>
         </Reveal>
 

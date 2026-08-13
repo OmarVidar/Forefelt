@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { BackButton } from '@/components/core/back-button';
 import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
 import { layout, radius, space, type } from '@/design/tokens';
@@ -21,6 +22,9 @@ export default function ProgressScreen() {
   if (!snapshot) {
     return (
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
+        <View style={styles.topBar}>
+          <BackButton onPress={() => router.navigate('/(tabs)/activity')} />
+        </View>
         <View style={styles.headerPlaceholder} />
         <View style={[styles.heroPlaceholder, { backgroundColor: colors.surface }]} />
         <View style={[styles.modulePlaceholder, { backgroundColor: colors.surface }]} />
@@ -38,6 +42,9 @@ export default function ProgressScreen() {
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}>
+        <View style={styles.topBar}>
+          <BackButton onPress={() => router.navigate('/(tabs)/activity')} />
+        </View>
         <View style={styles.header}>
           <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>YOUR MAP</Text>
           <Text maxFontSizeMultiplier={1.2} style={[styles.title, { color: colors.text }]}>Progress happens out there.</Text>
@@ -61,7 +68,7 @@ export default function ProgressScreen() {
           <View style={styles.emptyState}>
             <Text style={[styles.moduleTitle, { color: colors.text }]}>Your first signal starts with a rep.</Text>
             <Text style={[styles.body, { color: colors.textSecondary }]}>Rehearse what’s coming, then tell Forefelt what happened in real life.</Text>
-            <PrimaryButton label="Practice what’s next" onPress={() => router.navigate('/(tabs)')} />
+            <PrimaryButton label="Practice what’s next" onPress={() => router.navigate('/(tabs)/practice')} />
           </View>
         ) : (
           <>
@@ -172,6 +179,7 @@ function Insight({ text }: { text: string }) {
 const styles = StyleSheet.create({
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight },
   content: { paddingTop: space['2xl'], paddingBottom: space['3xl'], gap: space['2xl'] },
+  topBar: { minHeight: layout.minimumTouchTarget, justifyContent: 'center' },
   header: { gap: space.md },
   eyebrow: { ...type.eyebrow },
   title: { ...type.title, maxWidth: 380 },

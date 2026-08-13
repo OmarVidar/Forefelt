@@ -8,6 +8,7 @@ import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
 import { layout, motion, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { summarizePerceptionRehearsalHandoff } from '@/features/perception/rehearsal-handoff';
 import {
   checkInPermissionState,
   dismissCheckInPrompt,
@@ -42,7 +43,7 @@ export default function GoLiveScreen() {
   const checkInContext = {
     scenarioTitle: interpretation.scenarioTitle,
     timing: interpretation.timing,
-    situationText: draft.text,
+    situationText: summarizePerceptionRehearsalHandoff(draft.text),
   };
 
   const finish = () => router.replace('/(tabs)');

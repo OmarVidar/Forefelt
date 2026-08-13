@@ -20,6 +20,7 @@ export type PerceptionInterpretation = {
   contentType: PerceptionContentType;
   inferredContext: string;
   displayContext: string;
+  userObjective: string;
   question: string;
   responseOptions: PerceptionResponseOption[];
   recommendedAudience: PerceptionAudience;
@@ -72,6 +73,8 @@ export type PerceptionResult = {
   contentA: string;
   contentB: string | null;
   displayContext: string;
+  inferredContext: string;
+  userObjective: string;
   question: string;
   audience: PerceptionAudience;
   status: string;

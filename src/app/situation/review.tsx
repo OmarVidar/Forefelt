@@ -10,6 +10,7 @@ import { capabilities } from '@/config/env';
 import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { summarizePerceptionRehearsalHandoff } from '@/features/perception/rehearsal-handoff';
 import { saveActiveMission } from '@/features/rehearsal/training-repository';
 import { SituationPreparation } from '@/features/situation/components/situation-preparation';
 import type { SituationInterpretation } from '@/features/situation/model';
@@ -66,7 +67,7 @@ export default function SituationReviewScreen() {
               timing:
                 nextResult.timing,
               situationText:
-                draft.text.trim(),
+                summarizePerceptionRehearsalHandoff(draft.text.trim()),
             },
           ).catch(() => undefined);
         }
@@ -91,12 +92,12 @@ export default function SituationReviewScreen() {
   if (!draft.text.trim()) {
     return (
       <Screen contentStyle={styles.screen}>
-        <BackButton onPress={() => router.replace('/(tabs)')} />
+        <BackButton onPress={() => router.replace('/(tabs)/practice')} />
         <View style={styles.centerState}>
           <Text style={[styles.stateTitle, { color: colors.text }]}>Your situation is still blank.</Text>
           <Text style={[styles.stateBody, { color: colors.textSecondary }]}>Tell Forefelt what is coming up first.</Text>
         </View>
-        <PrimaryButton label="Go home" onPress={() => router.replace('/(tabs)')} />
+        <PrimaryButton label="Back to Practice" onPress={() => router.replace('/(tabs)/practice')} />
       </Screen>
     );
   }
@@ -190,8 +191,8 @@ export default function SituationReviewScreen() {
               }}
             />
             <Button
-              label="Return home"
-              onPress={() => router.replace('/(tabs)')}
+              label="Go back"
+              onPress={() => router.back()}
               showArrow={false}
               variant="quiet"
             />
@@ -203,7 +204,7 @@ export default function SituationReviewScreen() {
             onPress={() => router.push('/rehearsal/ready')}
           />
         ) : (
-          <PrimaryButton disabled={!result} label="Done for now" onPress={() => router.replace('/(tabs)')} />
+          <PrimaryButton disabled={!result} label="Done for now" onPress={() => router.replace('/(tabs)/practice')} />
         )}
       </View>
     </Screen>

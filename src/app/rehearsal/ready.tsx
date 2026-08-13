@@ -87,12 +87,12 @@ export default function RehearsalReadyScreen() {
   if (!interpretation || !visualScenario) {
     return (
       <Screen contentStyle={styles.screen}>
-        <BackButton onPress={() => router.replace('/(tabs)')} />
+        <BackButton onPress={() => router.replace('/(tabs)/practice')} />
         <View style={styles.missingState}>
           <Text style={[styles.missingTitle, { color: colors.text }]}>That situation needs shaping first.</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>Your words are still safe. Start again from Home.</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>Your words are still safe. Start again from Practice.</Text>
         </View>
-        <Button label="Go home" onPress={() => router.replace('/(tabs)')} />
+        <Button label="Back to Practice" onPress={() => router.replace('/(tabs)/practice')} />
       </Screen>
     );
   }

@@ -9,6 +9,7 @@ import { layout, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import type { PerceptionResult } from '@/features/perception/model';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import { buildPerceptionRehearsalHandoff } from '@/features/perception/rehearsal-handoff';
 import { perceptionSignal } from '@/features/perception/result-signal';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { Reveal } from '@/motion/reveal';
@@ -29,7 +30,7 @@ export default function PerceptionResultsScreen() {
 
   const load = useCallback(async (quiet = false) => {
     if (!testId) {
-      setError('That test could not be found.');
+      setError('That ask could not be found.');
       setLoading(false);
       return;
     }
@@ -81,18 +82,7 @@ export default function PerceptionResultsScreen() {
 
   const rehearse = () => {
     if (!result || !signal) return;
-    const leader = result.options.find((option) => option.id === signal.leadingOptionId);
-    const chosenContent = result.testType === 'ab_choice'
-      ? signal.leadingOptionId === 'b' && result.contentB
-        ? result.contentB
-        : result.contentA
-      : result.contentA;
-    const evidence = result.sampleSize > 0 && leader
-      ? `${result.sampleSize} real people reacted; ${leader.label} was the leading perception at ${leader.percentage}%.`
-      : 'The human panel has not responded yet.';
-    setSituationText(
-      `I am about to use this in ${result.displayContext}: “${chosenContent}” ${evidence} Rehearse how the other person might respond so I can handle what happens next.`,
-    );
+    setSituationText(buildPerceptionRehearsalHandoff(result));
     analytics.track('rehearsal_started_from_result', { sample_size: result.sampleSize });
     router.push('/situation/review');
   };
@@ -126,7 +116,7 @@ export default function PerceptionResultsScreen() {
       <Screen contentStyle={styles.screen}>
         <BackButton onPress={() => router.back()} />
         <View style={styles.center}>
-          <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load this test.</Text>
+          <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load this result.</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>{error}</Text>
           <Button label="Try again" onPress={() => void load()} variant="secondary" showArrow={false} />
         </View>
@@ -174,7 +164,7 @@ export default function PerceptionResultsScreen() {
         ) : null}
 
         <View style={[styles.contentCard, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-          <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>{result.testType === 'ab_choice' ? 'VERSION A' : 'TESTED'}</Text>
+          <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>{result.testType === 'ab_choice' ? 'VERSION A' : 'YOU ASKED'}</Text>
           <Text style={[styles.content, { color: colors.text }]}>{result.contentA}</Text>
           {result.contentB ? (
             <>
@@ -188,7 +178,7 @@ export default function PerceptionResultsScreen() {
         {error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
 
         <View style={styles.actions}>
-          <Button label="Rehearse what happens next" onPress={rehearse} disabled={result.sampleSize === 0} />
+          <Button label="Practice what happens next" onPress={rehearse} disabled={result.sampleSize === 0} />
           <Button label="Try another version" onPress={revise} variant="secondary" showArrow={false} />
           {result.outcome ? (
             <Text style={[styles.savedOutcome, { color: colors.textSecondary }]}>What happened is saved.</Text>

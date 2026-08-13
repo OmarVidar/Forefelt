@@ -28,7 +28,7 @@ export default function AboutScreen() {
           <Text
             maxFontSizeMultiplier={1.35}
             style={[styles.statement, { color: colors.textSecondary }]}>
-            Practice what’s about to happen before it happens.
+            Know what to do. Practice how to do it.
           </Text>
         </Reveal>
 
@@ -37,7 +37,7 @@ export default function AboutScreen() {
           <Text
             maxFontSizeMultiplier={1.2}
             style={[styles.principleText, { color: colors.text }]}>
-            The AI steps out so you can step in.
+            People help you decide. Practice helps you act.
           </Text>
         </Reveal>
 

@@ -47,7 +47,7 @@ export default function PerceptionConfirmScreen() {
       })
       .catch(() => {
         if (sequence !== requestSequence.current) return;
-        setError('Couldn’t shape this test. Your words are still here.');
+        setError('Couldn’t prepare this. Your words are still here.');
       })
       .finally(() => {
         if (sequence === requestSequence.current) setLoading(false);
@@ -62,10 +62,10 @@ export default function PerceptionConfirmScreen() {
       <Screen contentStyle={styles.screen}>
         <BackButton onPress={() => router.replace('/(tabs)')} />
         <View style={styles.center}>
-          <Text style={[styles.stateTitle, { color: colors.text }]}>Nothing to test yet.</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>Start with the thing you’re about to send or say.</Text>
+          <Text style={[styles.stateTitle, { color: colors.text }]}>Nothing to ask yet.</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>Start with what you’re deciding.</Text>
         </View>
-        <PrimaryButton label="Test something" onPress={() => router.replace('/(tabs)')} />
+        <PrimaryButton label="Ask people" onPress={() => router.replace('/(tabs)')} />
       </Screen>
     );
   }
@@ -76,7 +76,7 @@ export default function PerceptionConfirmScreen() {
         <BackButton onPress={() => router.back()} />
         <View style={styles.center}>
           <Text style={[styles.stateTitle, { color: colors.text }]}>Real people need a real account.</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>Your test stays private and your identity stays hidden.</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>Your ask stays private and your identity stays hidden.</Text>
         </View>
         <PrimaryButton label="Add an account" onPress={() => router.replace('/(tabs)/you')} />
       </Screen>
@@ -125,12 +125,8 @@ export default function PerceptionConfirmScreen() {
     } catch (caught) {
       if (caught instanceof ForefeltApiError && caught.code === 'invalid_interpretation') {
         setLoading(true);
-        begin({
-          contentA: submission.contentA,
-          contentB: submission.contentB,
-          contextOverride: submission.contextOverride,
-          parentTestId: submission.parentTestId,
-        });
+        setInterpretation(null);
+        setAttempt((value) => value + 1);
         return;
       }
       const message = caught instanceof Error ? caught.message : '';
@@ -144,14 +140,14 @@ export default function PerceptionConfirmScreen() {
     <Screen contentStyle={styles.screen}>
       <View style={styles.topBar}>
         <BackButton onPress={() => router.back()} />
-        <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>HUMAN PREVIEW</Text>
+        <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>ASK PEOPLE</Text>
       </View>
 
       {loading ? (
         <View accessibilityLiveRegion="polite" style={styles.center}>
           <ForefeltMark size={54} />
           <Text style={[styles.stateTitle, { color: colors.text }]}>Finding what matters</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>Shaping the right human test.</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>Shaping the clearest question.</Text>
         </View>
       ) : error && !interpretation ? (
         <View style={styles.center}>
@@ -196,7 +192,7 @@ export default function PerceptionConfirmScreen() {
           </View>
           <View style={styles.audienceRow}>
             <View style={styles.audienceCopy}>
-              <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>TESTING WITH</Text>
+              <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>HEARING FROM</Text>
               <Text style={[styles.audience, { color: colors.text }]}>
                 {interpretation.interpretation.recommendedAudience.description}
               </Text>
@@ -210,6 +206,7 @@ export default function PerceptionConfirmScreen() {
               <TextInput
                 autoFocus
                 keyboardAppearance={isDark ? 'dark' : 'light'}
+                maxLength={80}
                 onChangeText={setContextText}
                 onSubmitEditing={changeContext}
                 placeholder="What’s the real context?"
@@ -230,7 +227,7 @@ export default function PerceptionConfirmScreen() {
       {interpretation && !interpretation.interpretation.requiresClarification ? (
         <View style={styles.footer}>
           {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
-          <PrimaryButton label="Launch test" loading={launching} onPress={() => void launch()} />
+          <PrimaryButton label="Ask people" loading={launching} onPress={() => void launch()} />
           <Text style={[styles.footnote, { color: colors.textTertiary }]}>Only the text shown above is shared anonymously.</Text>
         </View>
       ) : null}

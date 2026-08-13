@@ -31,8 +31,6 @@ import {
   type PerceptionComposerHandle,
 } from '@/features/perception/components/perception-composer';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
-import { type ActiveMission, readActiveMission } from '@/features/rehearsal/training-repository';
-import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
@@ -43,13 +41,11 @@ export default function HomeScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { ownerKey, status } = useEntrySession();
+  const { status } = useEntrySession();
   const { begin } = usePerceptionDraft();
-  const { setText: setSituationText } = useSituationDraft();
   const [contentA, setContentA] = useState('');
   const [contentB, setContentB] = useState('');
   const [comparing, setComparing] = useState(false);
-  const [activeMission, setActiveMission] = useState<ActiveMission | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusedRef = useRef(false);
@@ -106,21 +102,12 @@ export default function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      if (!ownerKey) {
-        setActiveMission(null);
-        return undefined;
-      }
-      void readActiveMission(ownerKey).then((mission) => {
-        if (active) setActiveMission(mission);
-      });
       return () => {
-        active = false;
         Keyboard.dismiss();
         focusedRef.current = false;
         setComposerFocused(false);
       };
-    }, [ownerKey]),
+    }, []),
   );
 
   const submit = () => {
@@ -146,16 +133,6 @@ export default function HomeScreen() {
     requestAnimationFrame(() => router.push('/perception/confirm'));
   };
 
-  const practiceInstead = () => {
-    const text = contentA.trim();
-    if (!text) {
-      composerRef.current?.focus();
-      return;
-    }
-    setSituationText(text);
-    router.push('/situation/review');
-  };
-
   return (
     <View
       onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
@@ -164,31 +141,24 @@ export default function HomeScreen() {
         <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
           <View style={[styles.thresholdLine, { backgroundColor: colors.hairline }]} />
           <Reveal style={styles.prompt}>
-            <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>HUMAN PREVIEW</Text>
+            <View style={styles.promptTopLine}>
+              <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
+              <Pressable
+                accessibilityHint="Answer one real decision from another Forefelt user"
+                accessibilityRole="button"
+                onPress={() => router.push('/(tabs)/judge')}
+                style={styles.giveTakeAction}>
+                <Text style={[styles.giveTakeLabel, { color: colors.textSecondary }]}>Give your take →</Text>
+              </Pressable>
+            </View>
             <Text
               maxFontSizeMultiplier={1.12}
               style={[styles.title, compact && styles.compactTitle, { color: colors.text }]}>
               What you gonna do?
             </Text>
             <Text maxFontSizeMultiplier={1.25} style={[styles.guidance, { color: colors.textSecondary }]}>
-              Drop in what you’re about to send or say.
+              Show us what you’re choosing or about to do.
             </Text>
-            <Pressable accessibilityRole="button" onPress={practiceInstead} style={styles.practiceAction}>
-              <Text style={[styles.practiceLabel, { color: colors.text }]}>Practice a situation instead →</Text>
-            </Pressable>
-            {activeMission ? (
-              <Pressable
-                accessibilityHint="Open your real-world debrief"
-                accessibilityRole="button"
-                onPress={() => router.push('/debrief')}
-                style={[styles.checkIn, { borderTopColor: colors.hairline }]}>
-                <View>
-                  <Text style={[styles.checkInLabel, { color: colors.textTertiary }]}>BACK FROM IT?</Text>
-                  <Text style={[styles.checkInTitle, { color: colors.text }]}>How did it go?</Text>
-                </View>
-                <Text style={[styles.checkInArrow, { color: colors.text }]}>→</Text>
-              </Pressable>
-            ) : null}
           </Reveal>
         </Animated.View>
         <View style={{ height: comparing ? 246 : 154 }} />
@@ -272,24 +242,20 @@ const styles = StyleSheet.create({
   homeContent: { flex: 1 },
   thresholdLine: { width: 34, height: 1, marginTop: space.xl },
   prompt: { flex: 1, justifyContent: 'center', paddingTop: space.xl, paddingBottom: space.md },
-  eyebrow: { ...type.eyebrow, marginBottom: space.lg },
-  title: { ...type.display, marginBottom: space.lg, maxWidth: 520 },
-  compactTitle: { fontSize: 43, lineHeight: 46 },
-  guidance: { ...type.body, maxWidth: 350 },
-  practiceAction: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginTop: space.sm },
-  practiceLabel: { ...type.caption },
-  checkIn: {
-    minHeight: 68,
-    marginTop: space.xl,
-    paddingTop: space.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
+  promptTopLine: {
+    minHeight: 44,
+    marginBottom: space.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: space.md,
   },
-  checkInLabel: { ...type.eyebrow, marginBottom: space.xxs },
-  checkInTitle: { ...type.bodyStrong },
-  checkInArrow: { fontSize: 22, lineHeight: 24 },
+  eyebrow: { ...type.eyebrow },
+  title: { ...type.display, marginBottom: space.lg, maxWidth: 520 },
+  compactTitle: { fontSize: 43, lineHeight: 46 },
+  guidance: { ...type.body, maxWidth: 350 },
+  giveTakeAction: { minHeight: 44, justifyContent: 'center' },
+  giveTakeLabel: { ...type.caption },
   composerWrap: {
     position: 'absolute',
     left: 0,
