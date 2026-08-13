@@ -43,6 +43,7 @@ import {
 import type { LocalPerceptionMedia } from '@/features/perception/model';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { transitionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
 
@@ -70,12 +71,12 @@ export default function HomeScreen() {
   const composerHeight = useSharedValue(248);
   const compact = width < 380 || height < 720;
   const mediaMode = media.length > 0;
-  const compactMedia = mediaMode && (composerFocused || compact || height < 780);
+  const compactMedia = mediaMode && composerFocused;
   const composerSpacerHeight = media.length === 0
-    ? 286
+    ? 338
     : Math.round(Math.min(
-      height * (composerFocused ? 0.44 : media.length === 1 ? 0.56 : 0.5),
-      media.length === 1 ? 520 : 410,
+      height * (composerFocused ? 0.39 : 0.64),
+      composerFocused ? 310 : 560,
     ));
 
   useEffect(() => {
@@ -174,6 +175,7 @@ export default function HomeScreen() {
         }
         return applyStableMediaOptions([...next, nextItem].slice(0, 2));
       });
+      transitionHaptic();
     } catch {
       Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
     }
@@ -252,6 +254,7 @@ export default function HomeScreen() {
       if (!first || !second) return current;
       return applyStableMediaOptions([second, first]);
     });
+    transitionHaptic();
   };
 
   const capturePhoto = (photo: CameraCapturedPicture) => {
@@ -274,7 +277,7 @@ export default function HomeScreen() {
       style={[styles.root, { backgroundColor: colors.canvas }]}>
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
         <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
-          <View style={[styles.thresholdLine, { backgroundColor: colors.hairline }]} />
+          <View style={[styles.thresholdLine, { backgroundColor: colors.textTertiary }]} />
           <Reveal style={[styles.prompt, mediaMode && styles.mediaPrompt]}>
             <View style={[styles.promptTopLine, mediaMode && styles.mediaPromptTopLine]}>
               <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
@@ -294,7 +297,7 @@ export default function HomeScreen() {
             ) : null}
           </Reveal>
         </Animated.View>
-        <View style={{ height: composerSpacerHeight }} />
+        <Animated.View style={{ height: composerSpacerHeight }} />
       </Screen>
 
       <FocusBackdrop
@@ -385,7 +388,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.sm },
   homeContent: { flex: 1 },
-  thresholdLine: { width: 34, height: 1, marginTop: space.xl },
+  thresholdLine: { width: 34, height: 2, marginTop: space.xl, borderRadius: 1 },
   prompt: { flex: 1, justifyContent: 'flex-end', paddingTop: space.xl, paddingBottom: space.xl },
   mediaPrompt: { justifyContent: 'flex-start', paddingTop: space.lg },
   promptTopLine: { minHeight: 28, marginBottom: space.md, justifyContent: 'center' },

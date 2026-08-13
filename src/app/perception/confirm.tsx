@@ -1,6 +1,13 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, {
+  Easing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
@@ -16,6 +23,9 @@ import {
   uploadAndRegisterPerceptionMedia,
 } from '@/features/perception/media';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import { audienceDisplayName } from '@/features/perception/presentation';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { goLiveHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
 import { ForefeltApiError } from '@/services/forefelt-http';
@@ -23,6 +33,7 @@ import { ForefeltApiError } from '@/services/forefelt-http';
 export default function PerceptionConfirmScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { status } = useEntrySession();
+  const reducedMotion = useReducedMotion();
   const {
     submission,
     interpretation,
@@ -38,6 +49,22 @@ export default function PerceptionConfirmScreen() {
   const [editingContext, setEditingContext] = useState(false);
   const [contextText, setContextText] = useState('');
   const requestSequence = useRef(0);
+  const sendProgress = useSharedValue(0);
+
+  useEffect(() => {
+    sendProgress.set(withTiming(launching ? 1 : 0, {
+      duration: reducedMotion ? 120 : 520,
+      easing: Easing.out(Easing.cubic),
+    }));
+  }, [launching, reducedMotion, sendProgress]);
+
+  const sendingStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(sendProgress.value, [0, 1], [1, 0.68]),
+    transform: [
+      { translateY: interpolate(sendProgress.value, [0, 1], [0, -10]) },
+      { scale: reducedMotion ? 1 : interpolate(sendProgress.value, [0, 1], [1, 0.982]) },
+    ],
+  }));
 
   useEffect(() => {
     if (!submission || interpretation || status !== 'authenticated') return;
@@ -155,6 +182,7 @@ export default function PerceptionConfirmScreen() {
     if (!interpretation || launching) return;
     setLaunching(true);
     setError(null);
+    goLiveHaptic();
     try {
       const result = await forefeltApi.launchPerceptionTest({
         idempotencyKey: submission.idempotencyKey,
@@ -176,6 +204,16 @@ export default function PerceptionConfirmScreen() {
       setLaunching(false);
     }
   };
+
+  const humanQuestion = interpretation
+    ? submission.media.length > 0
+      ? submission.contentA.trim() || interpretation.interpretation.question
+      : interpretation.interpretation.question.length > 90
+        ? interpretation.interpretation.testType === 'ab_choice'
+          ? 'Which one works better?'
+          : 'How does this land?'
+        : interpretation.interpretation.question
+    : '';
 
   return (
     <Screen contentStyle={styles.screen}>
@@ -217,18 +255,13 @@ export default function PerceptionConfirmScreen() {
           </View>
         </View>
       ) : interpretation ? (
-        <View style={styles.confirmation}>
-          <Text style={[styles.title, { color: colors.text }]}>Here’s the read.</Text>
-          <View style={[styles.contentCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>
-              {submission.media.length === 2
-                ? 'A / B'
-                : submission.media.length === 1
-                  ? 'PHOTO'
-                  : interpretation.interpretation.testType === 'ab_choice'
-                    ? 'A / B'
-                    : 'WHAT PEOPLE SEE'}
-            </Text>
+        <Animated.View style={[styles.ready, sendingStyle]}>
+          <ScrollView
+            contentContainerStyle={styles.confirmation}
+            contentInsetAdjustmentBehavior="never"
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <Text style={[styles.title, { color: colors.text }]}>Here’s the read.</Text>
             {submission.media.length > 0 ? (
               <PerceptionMediaGrid
                 items={submission.media.map((item) => ({
@@ -238,65 +271,70 @@ export default function PerceptionConfirmScreen() {
                   height: item.height,
                   option: item.option,
                 }))}
+                mode="review"
               />
             ) : (
-              <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentA}</Text>
+              <View style={[styles.contentCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentA}</Text>
+                {interpretation.sanitizedContentB ? (
+                  <>
+                    <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
+                    <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentB}</Text>
+                  </>
+                ) : null}
+              </View>
             )}
-            {interpretation.sanitizedContentB && submission.media.length === 0 ? (
-              <>
-                <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
-                <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentB}</Text>
-              </>
+            <View style={[styles.readBlock, { borderBottomColor: colors.hairline }]}>
+              <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>ASKING</Text>
+              <Text style={[styles.question, { color: colors.text }]}>{humanQuestion}</Text>
+            </View>
+            <View style={styles.audienceRow}>
+              <View style={styles.audienceCopy}>
+                <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>HEARING FROM</Text>
+                <Text style={[styles.audience, { color: colors.text }]}>
+                  {audienceDisplayName(interpretation.interpretation.recommendedAudience)}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityLabel="Change who this is for"
+                accessibilityRole="button"
+                onPress={() => setEditingContext((value) => !value)}
+                style={styles.changeAction}>
+                <Text style={[styles.change, { color: colors.textSecondary }]}>Change</Text>
+              </Pressable>
+            </View>
+            {editingContext ? (
+              <View style={[styles.contextEditor, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <TextInput
+                  autoFocus
+                  keyboardAppearance={isDark ? 'dark' : 'light'}
+                  maxLength={80}
+                  onChangeText={setContextText}
+                  onSubmitEditing={changeContext}
+                  placeholder="What’s the real context?"
+                  placeholderTextColor={colors.textTertiary}
+                  returnKeyType="done"
+                  style={[styles.contextInput, { color: colors.text }]}
+                  submitBehavior="submit"
+                  value={contextText}
+                />
+              </View>
             ) : null}
-          </View>
-          <View style={styles.readBlock}>
-            <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>ASKING</Text>
-            <Text style={[styles.question, { color: colors.text }]}>{interpretation.interpretation.question}</Text>
-          </View>
-          <View style={styles.audienceRow}>
-            <View style={styles.audienceCopy}>
-              <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>HEARING FROM</Text>
-              <Text style={[styles.audience, { color: colors.text }]}>
-                {interpretation.interpretation.recommendedAudience.description}
-              </Text>
-            </View>
-            <Pressable accessibilityRole="button" onPress={() => setEditingContext((value) => !value)}>
-              <Text style={[styles.change, { color: colors.textSecondary }]}>Change</Text>
-            </Pressable>
-          </View>
-          {editingContext ? (
-            <View style={[styles.contextEditor, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <TextInput
-                autoFocus
-                keyboardAppearance={isDark ? 'dark' : 'light'}
-                maxLength={80}
-                onChangeText={setContextText}
-                onSubmitEditing={changeContext}
-                placeholder="What’s the real context?"
-                placeholderTextColor={colors.textTertiary}
-                returnKeyType="done"
-                style={[styles.contextInput, { color: colors.text }]}
-                submitBehavior="submit"
-                value={contextText}
-              />
-            </View>
-          ) : null}
-          {interpretation.redactionsApplied ? (
-            <Text style={[styles.redaction, { color: colors.textSecondary }]}>Private details were removed before sharing.</Text>
-          ) : null}
-        </View>
-      ) : null}
+            {interpretation.redactionsApplied ? (
+              <Text style={[styles.redaction, { color: colors.textSecondary }]}>Private details were removed before sharing.</Text>
+            ) : null}
+          </ScrollView>
 
-      {interpretation && !interpretation.interpretation.requiresClarification ? (
-        <View style={styles.footer}>
-          {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
-          <PrimaryButton label="Ask people" loading={launching} onPress={() => void launch()} />
-          <Text style={[styles.footnote, { color: colors.textTertiary }]}>
-            {submission.media.length > 0
-              ? 'Matched people will see this anonymously to answer.'
-              : 'Only the text shown above is shared anonymously.'}
-          </Text>
-        </View>
+          <View style={styles.footer}>
+            {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+            <PrimaryButton label="Ask people" loading={launching} onPress={() => void launch()} />
+            <Text style={[styles.footnote, { color: colors.textTertiary }]}>
+              {submission.media.length > 0
+                ? 'Matched people see this. Your identity stays hidden.'
+                : 'Only the words above are shared. Your identity stays hidden.'}
+            </Text>
+          </View>
+        </Animated.View>
       ) : null}
     </Screen>
   );
@@ -310,22 +348,24 @@ const styles = StyleSheet.create({
   stateTitle: { ...type.title, textAlign: 'center' },
   body: { ...type.body, textAlign: 'center', maxWidth: 380 },
   optionStack: { width: '100%', gap: space.sm, marginTop: space.md },
-  confirmation: { flex: 1, justifyContent: 'center', paddingVertical: space.lg },
-  title: { ...type.title, marginBottom: space.xl },
+  ready: { flex: 1 },
+  confirmation: { paddingTop: space['2xl'], paddingBottom: space.xl },
+  title: { ...type.display, fontSize: 46, lineHeight: 49, marginBottom: space.xl },
   contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl },
   cardLabel: { ...type.eyebrow, marginBottom: space.sm },
   content: { ...type.body },
   divider: { height: StyleSheet.hairlineWidth, marginVertical: space.lg },
-  readBlock: { paddingVertical: space.xl },
-  question: { ...type.bodyStrong, fontSize: 21, lineHeight: 28 },
+  readBlock: { paddingVertical: space.xl, borderBottomWidth: StyleSheet.hairlineWidth },
+  question: { ...type.title, fontSize: 28, lineHeight: 34 },
   audienceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.lg },
   audienceCopy: { flex: 1 },
   audience: { ...type.bodyStrong },
+  changeAction: { minWidth: 56, minHeight: 48, alignItems: 'flex-end', justifyContent: 'center' },
   change: { ...type.caption },
   contextEditor: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, marginTop: space.md, paddingHorizontal: space.md },
   contextInput: { ...type.body, minHeight: 54 },
   redaction: { ...type.caption, marginTop: space.md },
-  footer: { gap: space.sm },
+  footer: { gap: space.sm, paddingTop: space.sm },
   error: { ...type.caption, textAlign: 'center' },
   footnote: { ...type.caption, textAlign: 'center' },
 });

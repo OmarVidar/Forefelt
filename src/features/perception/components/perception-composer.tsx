@@ -1,8 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Alert, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
-import { layout, opacity, radius, space, type } from '@/design/tokens';
+import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { transitionHaptic } from '@/lib/haptics';
@@ -101,26 +102,30 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     };
 
     return (
-      <View
+      <Animated.View
         accessibilityLabel="Ask people composer"
+        layout={reducedMotion ? undefined : LinearTransition.duration(motion.duration.standard)}
         style={[styles.root, hasMedia ? styles.mediaRoot : styles.emptyRoot]}>
         {hasMedia ? (
-          <PerceptionMediaGrid
-            compact={compactMedia || focused}
-            items={media.map((item) => ({
-              id: item.localId,
-              uri: item.uri,
-              width: item.width,
-              height: item.height,
-              option: item.option,
-            }))}
-            onAddComparison={media.length === 1 ? addComparison : undefined}
-            onRemove={onRemoveMedia}
-            onReplace={onReplaceMedia}
-            onRetake={onRetakeMedia}
-            onSwap={mediaComparison ? onSwapMedia : undefined}
-            showCompareSlot={media.length === 1}
-          />
+          <Animated.View entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}>
+            <PerceptionMediaGrid
+              compact={compactMedia || focused}
+              items={media.map((item) => ({
+                id: item.localId,
+                uri: item.uri,
+                width: item.width,
+                height: item.height,
+                option: item.option,
+              }))}
+              mode="compose"
+              onAddComparison={media.length === 1 ? addComparison : undefined}
+              onRemove={onRemoveMedia}
+              onReplace={onReplaceMedia}
+              onRetake={onRetakeMedia}
+              onSwap={mediaComparison ? onSwapMedia : undefined}
+              showCompareSlot={media.length === 1}
+            />
+          </Animated.View>
         ) : (
           <Pressable
             accessibilityHint="Opens the camera. Use the photo button inside this area to choose from your library."
@@ -157,6 +162,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
                   pressed && styles.pressed,
                 ]}>
                 <ForefeltIcon color={colors.text} name={icons.photo} size={18} />
+                {!focused ? <Text style={[styles.libraryLabel, { color: colors.text }]}>Photos</Text> : null}
               </Pressable>
             ) : null}
           </Pressable>
@@ -165,8 +171,12 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
         <View
           style={[
             styles.questionPanel,
+            hasMedia && styles.questionPanelWithMedia,
             focused && styles.questionPanelFocused,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            {
+              backgroundColor: hasMedia ? 'transparent' : colors.surface,
+              borderColor: hasMedia ? colors.hairline : colors.border,
+            },
           ]}>
           <TextInput
             ref={firstInput}
@@ -185,7 +195,12 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             placeholderTextColor={colors.textTertiary}
             returnKeyType="send"
             selectionColor={colors.text}
-            style={[styles.input, focused && styles.inputFocused, { color: colors.text }]}
+            style={[
+              styles.input,
+              hasMedia && styles.inputWithMedia,
+              focused && styles.inputFocused,
+              { color: colors.text },
+            ]}
             submitBehavior="submit"
             testID="perception-input-a"
             textAlignVertical="top"
@@ -207,7 +222,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={16} />
           </Pressable>
         ) : null}
-      </View>
+      </Animated.View>
     );
   },
 );
@@ -223,10 +238,9 @@ const styles = StyleSheet.create({
     minHeight: 0,
   },
   photoWell: {
-    minHeight: 172,
+    minHeight: 224,
     borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
-    borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
     gap: space.sm,
@@ -234,14 +248,14 @@ const styles = StyleSheet.create({
     padding: space.lg,
   },
   photoWellFocused: {
-    minHeight: 74,
+    minHeight: 82,
     flexDirection: 'row',
     justifyContent: 'flex-start',
     paddingRight: 64,
   },
   wellIcon: {
-    width: 56,
-    height: 56,
+    width: 62,
+    height: 62,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -260,19 +274,30 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: space.md,
     bottom: space.md,
-    width: layout.minimumTouchTarget,
+    minWidth: layout.minimumTouchTarget,
     height: layout.minimumTouchTarget,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
+    gap: space.xs,
+    paddingHorizontal: space.md,
   },
+  libraryLabel: { ...type.caption },
   questionPanel: {
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: space.lg,
     paddingTop: space.md,
     paddingBottom: space.xs,
+  },
+  questionPanelWithMedia: {
+    borderWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderRadius: 0,
+    paddingHorizontal: space.xs,
+    paddingTop: space.md,
   },
   questionPanelFocused: {
     paddingTop: space.sm,
@@ -283,6 +308,12 @@ const styles = StyleSheet.create({
     maxHeight: 130,
     padding: 0,
     paddingBottom: space.sm,
+  },
+  inputWithMedia: {
+    ...type.bodyStrong,
+    fontSize: 22,
+    lineHeight: 29,
+    minHeight: 56,
   },
   inputFocused: {
     minHeight: 72,

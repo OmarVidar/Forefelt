@@ -3,15 +3,16 @@ import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/core/button';
-import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
 import { layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { HumanSignalState } from '@/features/perception/components/human-signal-state';
 import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 import type { JudgeTest } from '@/features/perception/model';
 import { Reveal } from '@/motion/reveal';
+import { confirmationHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
 
@@ -79,6 +80,7 @@ export default function JudgeScreen() {
         exposureDurationMs: Math.min(600_000, currentTimeMs() - exposedAt.current),
       });
       setAttentionBalance(result.attentionBalance);
+      confirmationHaptic();
       analytics.track('response_submitted', { test_type: test.testType });
       await loadNext();
     } catch {
@@ -120,13 +122,18 @@ export default function JudgeScreen() {
       { text: 'Unsafe or harmful', onPress: () => report('other'), style: 'destructive' },
     ]);
   };
+  const visibleQuestion = test
+    ? test.media.length > 0
+      ? test.contentA
+      : test.question
+    : '';
 
   if (status !== 'authenticated') {
     return (
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
         <View style={styles.center}>
           <Text style={[styles.title, { color: colors.text }]}>Your take matters.</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>Add an account to answer private, anonymous asks and earn human attention.</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>Add an account to answer private, anonymous asks and help people decide.</Text>
           {providers.apple || providers.google || providers.email ? <AuthOptions includeGuest={false} /> : null}
         </View>
       </Screen>
@@ -151,8 +158,8 @@ export default function JudgeScreen() {
           <Reveal style={styles.header}>
             <View style={styles.headerTop}>
               <View>
-                <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>JUDGE</Text>
-                <Text style={[styles.title, { color: colors.text }]}>Give your take.</Text>
+                <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>SOMEONE NEEDS YOU</Text>
+                <Text style={[styles.title, { color: colors.text }]}>Your take.</Text>
               </View>
               <View style={[styles.balance, { borderColor: colors.hairline }]}>
                 <Text style={[styles.balanceValue, { color: colors.text }]}>{attentionBalance}</Text>
@@ -164,13 +171,14 @@ export default function JudgeScreen() {
 
         {loadState === 'loading' ? (
           <View accessibilityLiveRegion="polite" style={styles.center}>
-            <Text style={[styles.stateTitle, { color: colors.text }]}>Finding someone who needs your take</Text>
+            <HumanSignalState variant="waiting" />
+            <Text style={[styles.stateTitle, { color: colors.text }]}>Finding the next decision.</Text>
           </View>
         ) : loadState === 'empty' ? (
           <View style={styles.center}>
-            <CaughtUpMotif />
+            <HumanSignalState variant="caughtUp" />
             <Text style={[styles.stateTitle, { color: colors.text }]}>You’re caught up.</Text>
-            <Text style={[styles.body, { color: colors.textSecondary }]}>When another anonymous Ask matches you, it’ll appear here.</Text>
+            <Text style={[styles.body, { color: colors.textSecondary }]}>Nothing needs your take right now.</Text>
           </View>
         ) : loadState === 'error' ? (
           <View style={styles.center}>
@@ -191,6 +199,7 @@ export default function JudgeScreen() {
                     height: item.height,
                     option: item.option,
                   }))}
+                  mode="judge"
                   selectedOption={pendingOptionId}
                   onPressOption={
                     test.media.length === 2 && test.testType === 'ab_choice' && !submitting
@@ -210,7 +219,7 @@ export default function JudgeScreen() {
 
             <View style={styles.promptBlock}>
               <Text style={[styles.context, { color: colors.textSecondary }]}>{test.displayContext}</Text>
-              <Text style={[styles.question, { color: colors.text }]}>{test.question}</Text>
+              <Text style={[styles.question, { color: colors.text }]}>{visibleQuestion}</Text>
             </View>
 
             {test.media.length === 2 && test.testType === 'ab_choice' ? null : (
@@ -240,19 +249,6 @@ export default function JudgeScreen() {
         ) : null}
       </ScrollView>
     </Screen>
-  );
-}
-
-function CaughtUpMotif() {
-  const { colors } = useForefeltTheme();
-  return (
-    <View accessibilityLabel="Queue cleared" accessible style={styles.motif}>
-      <View style={[styles.motifCard, styles.motifBack, { borderColor: colors.hairline }]} />
-      <View style={[styles.motifCard, styles.motifMiddle, { borderColor: colors.border, backgroundColor: colors.surface }]} />
-      <View style={[styles.motifCard, styles.motifFront, { borderColor: colors.border, backgroundColor: colors.canvas }]}>
-        <ForefeltIcon color={colors.text} name={icons.check} size={18} />
-      </View>
-    </View>
   );
 }
 
@@ -302,22 +298,22 @@ function ContentCard({ label, text }: { label: string | null; text: string }) {
 const styles = StyleSheet.create({
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight },
   scrollContent: { minHeight: '100%', paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.xl },
-  header: { paddingTop: space.sm, paddingBottom: space.lg },
+  header: { paddingTop: space.sm, paddingBottom: space.sm },
   headerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   eyebrow: { ...type.eyebrow, marginBottom: space.sm },
-  title: { ...type.title },
+  title: { ...type.title, fontSize: 29, lineHeight: 33 },
   body: { ...type.body, textAlign: 'center', maxWidth: 390 },
   balance: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: space.xs, alignItems: 'center' },
   balanceValue: { ...type.bodyStrong, fontSize: 15 },
   balanceLabel: { ...type.eyebrow, fontSize: 8, lineHeight: 10 },
   center: { flex: 1, minHeight: 480, alignItems: 'center', justifyContent: 'center', gap: space.lg },
   stateTitle: { ...type.title, textAlign: 'center', maxWidth: 400 },
-  testWrap: { paddingTop: space.lg },
+  testWrap: { paddingTop: space.sm },
   feedCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, overflow: 'hidden', padding: space.md },
   visualDecision: { marginHorizontal: -space.sm },
-  promptBlock: { paddingHorizontal: space.xs, paddingTop: space.xl },
+  promptBlock: { paddingHorizontal: space.xs, paddingTop: space.lg },
   context: { ...type.caption, marginBottom: space.sm },
-  question: { ...type.title, fontSize: 30, lineHeight: 35 },
+  question: { ...type.title, fontSize: 28, lineHeight: 33 },
   contentStack: { gap: space.md },
   contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl, minHeight: 136, justifyContent: 'center' },
   cardLabel: { ...type.eyebrow, marginBottom: space.md },
@@ -336,28 +332,4 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', justifyContent: 'center', gap: space['2xl'], marginTop: space.lg },
   quietAction: { minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
   quietLabel: { ...type.caption },
-  motif: { width: 118, height: 86, marginBottom: space.sm },
-  motifCard: {
-    position: 'absolute',
-    width: 86,
-    height: 56,
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  motifBack: {
-    left: 4,
-    top: 2,
-    transform: [{ rotate: '-8deg' }],
-  },
-  motifMiddle: {
-    left: 17,
-    top: 12,
-    transform: [{ rotate: '3deg' }],
-  },
-  motifFront: {
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 });

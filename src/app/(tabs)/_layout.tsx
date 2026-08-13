@@ -5,7 +5,7 @@ import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 
 export default function TabLayout() {
-  const { colors } = useForefeltTheme();
+  const { colors, isDark } = useForefeltTheme();
   const { status } = useEntrySession();
 
   if (status === 'loading') return null;
@@ -13,13 +13,13 @@ export default function TabLayout() {
 
   return (
     <NativeTabs
-      backgroundColor={colors.canvas}
-      blurEffect="none"
+      backgroundColor={isDark ? 'rgba(5,5,5,0.82)' : 'rgba(243,241,236,0.84)'}
+      blurEffect={isDark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
       disableTransparentOnScrollEdge
       iconColor={{ default: colors.textTertiary, selected: colors.text }}
       labelStyle={{
         default: { color: colors.textTertiary, fontSize: 10, fontWeight: '500' },
-        selected: { color: colors.text, fontSize: 10, fontWeight: '600' },
+        selected: { color: colors.text, fontSize: 10, fontWeight: '700' },
       }}
       minimizeBehavior="never"
       shadowColor={colors.hairline}
