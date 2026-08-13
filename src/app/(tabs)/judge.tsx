@@ -1,16 +1,20 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { Button } from '@/components/core/button';
+import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { Screen } from '@/components/core/screen';
-import { layout, opacity, radius, space, type } from '@/design/tokens';
+import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { HumanSignalState } from '@/features/perception/components/human-signal-state';
 import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 import type { JudgeTest } from '@/features/perception/model';
+import { judgeContext, judgeQuestion } from '@/features/perception/presentation';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { Reveal } from '@/motion/reveal';
 import { confirmationHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
@@ -24,6 +28,7 @@ function currentTimeMs() {
 
 export default function JudgeScreen() {
   const { colors } = useForefeltTheme();
+  const reducedMotion = useReducedMotion();
   const { status, providers } = useEntrySession();
   const [test, setTest] = useState<JudgeTest | null>(null);
   const [attentionBalance, setAttentionBalance] = useState(0);
@@ -122,11 +127,8 @@ export default function JudgeScreen() {
       { text: 'Unsafe or harmful', onPress: () => report('other'), style: 'destructive' },
     ]);
   };
-  const visibleQuestion = test
-    ? test.media.length > 0
-      ? test.contentA
-      : test.question
-    : '';
+  const visibleQuestion = test ? judgeQuestion(test) : '';
+  const visibleContext = test ? judgeContext(test, visibleQuestion) : null;
 
   if (status !== 'authenticated') {
     return (
@@ -158,13 +160,18 @@ export default function JudgeScreen() {
           <Reveal style={styles.header}>
             <View style={styles.headerTop}>
               <View>
-                <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>SOMEONE NEEDS YOU</Text>
+                <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>SOMEONE NEEDS YOU</Text>
                 <Text style={[styles.title, { color: colors.text }]}>Your take.</Text>
               </View>
-              <View style={[styles.balance, { borderColor: colors.hairline }]}>
-                <Text style={[styles.balanceValue, { color: colors.text }]}>{attentionBalance}</Text>
+              <ForefeltMaterial materialStyle="regular" style={styles.balance}>
+                <Animated.Text
+                  entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
+                  key={attentionBalance}
+                  style={[styles.balanceValue, { color: colors.text }]}>
+                  {attentionBalance}
+                </Animated.Text>
                 <Text style={[styles.balanceLabel, { color: colors.textTertiary }]}>earned</Text>
-              </View>
+              </ForefeltMaterial>
             </View>
           </Reveal>
         ) : null}
@@ -217,10 +224,12 @@ export default function JudgeScreen() {
               </View>
             )}
 
-            <View style={styles.promptBlock}>
-              <Text style={[styles.context, { color: colors.textSecondary }]}>{test.displayContext}</Text>
+            <Reveal delay={90} distance={6} style={styles.promptBlock}>
               <Text style={[styles.question, { color: colors.text }]}>{visibleQuestion}</Text>
-            </View>
+              {visibleContext ? (
+                <Text style={[styles.context, { color: colors.textSecondary }]}>{visibleContext}</Text>
+              ) : null}
+            </Reveal>
 
             {test.media.length === 2 && test.testType === 'ab_choice' ? null : (
               <View style={styles.options}>
@@ -239,10 +248,10 @@ export default function JudgeScreen() {
             {error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
             <View style={styles.actions}>
               <Pressable accessibilityRole="button" disabled={submitting} onPress={() => void skip()} style={styles.quietAction}>
-                <Text style={[styles.quietLabel, { color: colors.textSecondary }]}>Skip</Text>
+                <Text style={[styles.skipLabel, { color: colors.text }]}>Skip</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" disabled={submitting} onPress={openReport} style={styles.quietAction}>
-                <Text style={[styles.quietLabel, { color: colors.textSecondary }]}>Report</Text>
+              <Pressable accessibilityRole="button" disabled={submitting} onPress={openReport} style={styles.reportAction}>
+                <Text style={[styles.reportLabel, { color: colors.textTertiary }]}>Report</Text>
               </Pressable>
             </View>
           </Reveal>
@@ -298,22 +307,30 @@ function ContentCard({ label, text }: { label: string | null; text: string }) {
 const styles = StyleSheet.create({
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight },
   scrollContent: { minHeight: '100%', paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.xl },
-  header: { paddingTop: space.sm, paddingBottom: space.sm },
+  header: { paddingTop: space.md, paddingBottom: space.lg },
   headerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  eyebrow: { ...type.eyebrow, marginBottom: space.sm },
-  title: { ...type.title, fontSize: 29, lineHeight: 33 },
+  eyebrow: { ...type.eyebrow, marginBottom: space.xs },
+  title: { ...type.title, fontSize: 31, lineHeight: 35 },
   body: { ...type.body, textAlign: 'center', maxWidth: 390 },
-  balance: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: space.xs, alignItems: 'center' },
-  balanceValue: { ...type.bodyStrong, fontSize: 15 },
-  balanceLabel: { ...type.eyebrow, fontSize: 8, lineHeight: 10 },
+  balance: {
+    minWidth: 64,
+    minHeight: 52,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  balanceValue: { ...type.bodyStrong, fontSize: 18, lineHeight: 20 },
+  balanceLabel: { ...type.eyebrow, fontSize: 8.5, lineHeight: 11, letterSpacing: 1.2 },
   center: { flex: 1, minHeight: 480, alignItems: 'center', justifyContent: 'center', gap: space.lg },
   stateTitle: { ...type.title, textAlign: 'center', maxWidth: 400 },
-  testWrap: { paddingTop: space.sm },
+  testWrap: { paddingTop: space.xs },
   feedCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, overflow: 'hidden', padding: space.md },
   visualDecision: { marginHorizontal: -space.sm },
-  promptBlock: { paddingHorizontal: space.xs, paddingTop: space.lg },
-  context: { ...type.caption, marginBottom: space.sm },
-  question: { ...type.title, fontSize: 28, lineHeight: 33 },
+  promptBlock: { paddingHorizontal: space.xs, paddingTop: space.xl, paddingBottom: space.xs },
+  context: { ...type.caption, marginTop: space.sm, maxWidth: 420 },
+  question: { ...type.title, fontSize: 28, lineHeight: 34, maxWidth: 520 },
   contentStack: { gap: space.md },
   contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl, minHeight: 136, justifyContent: 'center' },
   cardLabel: { ...type.eyebrow, marginBottom: space.md },
@@ -329,7 +346,15 @@ const styles = StyleSheet.create({
   },
   feedOptionLabel: { ...type.bodyStrong, fontSize: 17, lineHeight: 21 },
   error: { ...type.caption, textAlign: 'center', marginTop: space.md },
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: space['2xl'], marginTop: space.lg },
+  actions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: space.lg,
+    marginTop: space.xl,
+  },
   quietAction: { minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
-  quietLabel: { ...type.caption },
+  reportAction: { minHeight: 48, minWidth: 54, alignItems: 'center', justifyContent: 'center' },
+  skipLabel: { ...type.caption, fontWeight: '600' },
+  reportLabel: { ...type.caption, fontSize: 12 },
 });
