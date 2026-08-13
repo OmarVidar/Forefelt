@@ -19,6 +19,7 @@ export const icons = {
   chevronRight: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
   info: { ios: 'info.circle', android: 'info', web: 'info' },
+  more: { ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' },
   history: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
   lock: { ios: 'lock.fill', android: 'lock', web: 'lock' },
   photo: { ios: 'photo.on.rectangle', android: 'photo_library', web: 'photo_library' },
@@ -29,6 +30,7 @@ export const icons = {
   phoneDown: { ios: 'phone.down.fill', android: 'call_end', web: 'call_end' },
   privacy: { ios: 'hand.raised', android: 'privacy_tip', web: 'privacy_tip' },
   stop: { ios: 'stop.fill', android: 'stop', web: 'stop' },
+  swap: { ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' },
   waveform: { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' },
 } as const satisfies Record<string, SymbolViewProps['name']>;
 

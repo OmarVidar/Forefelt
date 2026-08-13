@@ -186,8 +186,8 @@ export default function JudgeScreen() {
               />
             ) : (
               <View style={styles.contentStack}>
-                <ContentCard label={test.contentB ? 'A' : null} text={test.contentA} />
-                {test.contentB ? <ContentCard label="B" text={test.contentB} /> : null}
+                <ContentCard label={test.contentB ? 'THIS' : null} text={test.contentA} />
+                {test.contentB ? <ContentCard label="THAT" text={test.contentB} /> : null}
               </View>
             )}
 

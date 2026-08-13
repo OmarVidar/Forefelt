@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import type { PerceptionMediaOption } from '@/features/perception/model';
@@ -17,8 +18,11 @@ export type PerceptionMediaGridItem = {
 type Props = {
   compact?: boolean;
   items: PerceptionMediaGridItem[];
+  labelStyle?: 'letters' | 'thisThat';
   selectedOption?: string | null;
   resultByOption?: Record<string, { count: number; percentage: number; label: string }>;
+  showCompareSlot?: boolean;
+  onAddComparison?: () => void;
   onPressOption?: (optionId: string) => void;
   onRemove?: (index: number) => void;
   onReplace?: (index: number) => void;
@@ -29,8 +33,11 @@ type Props = {
 export function PerceptionMediaGrid({
   compact = false,
   items,
+  labelStyle = 'thisThat',
   selectedOption,
   resultByOption,
+  showCompareSlot = false,
+  onAddComparison,
   onPressOption,
   onRemove,
   onReplace,
@@ -38,7 +45,8 @@ export function PerceptionMediaGrid({
   onSwap,
 }: Props) {
   const { colors } = useForefeltTheme();
-  const comparing = items.length === 2;
+  const comparing = items.length === 2 || showCompareSlot;
+  const editable = Boolean(onRemove || onReplace || onRetake);
 
   if (items.length === 0) return null;
 
@@ -49,13 +57,14 @@ export function PerceptionMediaGrid({
         const result = optionId ? resultByOption?.[optionId] : null;
         const selected = optionId !== null && selectedOption === optionId;
         const source = item.uri ?? item.url;
+        const presentationLabel = labelForOption(item.option, labelStyle);
 
         return (
           <Pressable
-            accessibilityLabel={item.option ? `Photo ${item.option}` : 'Photo'}
+            accessibilityLabel={presentationLabel ? `${presentationLabel} photo` : 'Photo'}
             accessibilityRole={onPressOption && optionId ? 'button' : 'image'}
             accessibilityState={selected ? { selected: true } : undefined}
-            disabled={!onPressOption || !optionId}
+            disabled={!editable && (!onPressOption || !optionId)}
             key={item.id}
             onPress={() => {
               if (optionId) onPressOption?.(optionId);
@@ -79,9 +88,9 @@ export function PerceptionMediaGrid({
               />
             ) : null}
             <View pointerEvents="none" style={styles.scrim} />
-            {item.option ? (
+            {presentationLabel ? (
               <View style={[styles.badge, { backgroundColor: colors.canvas }]}>
-                <Text style={[styles.badgeText, { color: colors.text }]}>{item.option}</Text>
+                <Text style={[styles.badgeText, { color: colors.text }]}>{presentationLabel}</Text>
               </View>
             ) : null}
             {result ? (
@@ -90,32 +99,84 @@ export function PerceptionMediaGrid({
                 <Text style={styles.resultCount}>{result.count} chose {result.label}</Text>
               </View>
             ) : null}
-            {(onRemove || onReplace || onRetake) ? (
-              <View style={styles.controls}>
-                {onRetake ? <MediaAction label="Retake" onPress={() => onRetake(index)} /> : null}
-                {onReplace ? <MediaAction label="Photos" onPress={() => onReplace(index)} /> : null}
-                {onRemove ? <MediaAction label="Remove" onPress={() => onRemove(index)} /> : null}
-              </View>
+            {editable ? (
+              <Pressable
+                accessibilityLabel={`Edit ${presentationLabel ? presentationLabel.toLowerCase() : 'photo'}`}
+                accessibilityRole="button"
+                onPress={() => openPhotoActions({
+                  index,
+                  label: presentationLabel,
+                  onRemove,
+                  onReplace,
+                  onRetake,
+                })}
+                style={[styles.editAction, { backgroundColor: colors.canvas }]}>
+                <ForefeltIcon color={colors.text} name={icons.more} size={17} />
+              </Pressable>
             ) : null}
           </Pressable>
         );
       })}
+      {showCompareSlot && onAddComparison ? (
+        <Pressable
+          accessibilityLabel="Compare another"
+          accessibilityRole="button"
+          onPress={onAddComparison}
+          style={({ pressed }) => [
+            styles.compareItem,
+            compact && styles.compareItemCompact,
+            styles.compareSlot,
+            {
+              borderColor: colors.border,
+              backgroundColor: colors.surface,
+              opacity: pressed ? 0.78 : 1,
+            },
+          ]}>
+          <View style={[styles.comparePlus, { borderColor: colors.border }]}>
+            <Text style={[styles.comparePlusText, { color: colors.text }]}>+</Text>
+          </View>
+          <Text style={[styles.compareSlotTitle, { color: colors.text }]}>Compare</Text>
+          <Text style={[styles.compareSlotHint, { color: colors.textSecondary }]}>another</Text>
+        </Pressable>
+      ) : null}
       {comparing && onSwap ? (
-        <Pressable accessibilityRole="button" onPress={onSwap} style={[styles.swap, { backgroundColor: colors.inverse }]}>
-          <Text style={[styles.swapLabel, { color: colors.inverseText }]}>Swap A/B</Text>
+        <Pressable
+          accessibilityLabel="Swap choices"
+          accessibilityRole="button"
+          onPress={onSwap}
+          style={[styles.swap, { backgroundColor: colors.inverse }]}>
+          <ForefeltIcon color={colors.inverseText} name={icons.swap} size={15} />
         </Pressable>
       ) : null}
     </View>
   );
 }
 
-function MediaAction({ label, onPress }: { label: string; onPress: () => void }) {
-  const { colors } = useForefeltTheme();
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={[styles.control, { backgroundColor: colors.canvas }]}>
-      <Text style={[styles.controlLabel, { color: colors.text }]}>{label}</Text>
-    </Pressable>
-  );
+function labelForOption(option: PerceptionMediaOption, labelStyle: 'letters' | 'thisThat') {
+  if (!option) return null;
+  if (labelStyle === 'letters') return option;
+  return option === 'A' ? 'THIS' : 'THAT';
+}
+
+function openPhotoActions({
+  index,
+  label,
+  onRemove,
+  onReplace,
+  onRetake,
+}: {
+  index: number;
+  label: string | null;
+  onRemove?: (index: number) => void;
+  onReplace?: (index: number) => void;
+  onRetake?: (index: number) => void;
+}) {
+  Alert.alert(label ? `Edit ${label.toLowerCase()}` : 'Edit photo', undefined, [
+    ...(onRetake ? [{ text: 'Retake', onPress: () => onRetake(index) }] : []),
+    ...(onReplace ? [{ text: 'Replace', onPress: () => onReplace(index) }] : []),
+    ...(onRemove ? [{ text: 'Remove', style: 'destructive' as const, onPress: () => onRemove(index) }] : []),
+    { text: 'Cancel', style: 'cancel' },
+  ]);
 }
 
 const styles = StyleSheet.create({
@@ -166,46 +227,44 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     ...type.bodyStrong,
-    fontSize: 14,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 15,
   },
-  controls: {
+  editAction: {
     position: 'absolute',
-    left: space.sm,
     right: space.sm,
-    bottom: space.sm,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: space.xs,
-    flexWrap: 'wrap',
-  },
-  control: {
-    minHeight: 34,
+    top: space.sm,
+    width: 36,
+    height: 36,
     borderRadius: radius.pill,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: space.sm,
-  },
-  controlLabel: {
-    ...type.caption,
-    fontSize: 11,
-    lineHeight: 13,
   },
   swap: {
     position: 'absolute',
     alignSelf: 'center',
     left: '50%',
     top: '50%',
-    minHeight: 36,
+    width: 36,
+    height: 36,
     borderRadius: radius.pill,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: space.md,
     transform: [{ translateX: -38 }, { translateY: -18 }],
   },
-  swapLabel: {
-    ...type.caption,
-    fontSize: 11,
-    lineHeight: 13,
+  compareSlot: { alignItems: 'center', justifyContent: 'center', borderStyle: 'dashed' },
+  comparePlus: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: space.sm,
   },
+  comparePlusText: { ...type.title, fontSize: 26, lineHeight: 30 },
+  compareSlotTitle: { ...type.bodyStrong },
+  compareSlotHint: { ...type.caption },
   result: {
     position: 'absolute',
     left: space.md,

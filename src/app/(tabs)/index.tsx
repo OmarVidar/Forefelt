@@ -138,7 +138,8 @@ export default function HomeScreen() {
   const submit = () => {
     const first = contentA.trim();
     const second = comparing && media.length === 0 ? contentB.trim() : '';
-    if (!first || (comparing && media.length === 0 && !second)) return;
+    const effectiveFirst = media.length === 2 && !first ? 'Which one?' : first;
+    if (!effectiveFirst || (comparing && media.length === 0 && !second)) return;
     if (status !== 'authenticated') {
       router.push('/(tabs)/you');
       return;
@@ -148,7 +149,7 @@ export default function HomeScreen() {
       content_type: media.length > 0 ? 'image' : 'text',
     });
     begin({
-      contentA: media.length === 2 ? first || 'Which one?' : first,
+      contentA: effectiveFirst,
       contentB: second || null,
       contextOverride: null,
       parentTestId: null,
@@ -290,19 +291,22 @@ export default function HomeScreen() {
             <View style={styles.promptTopLine}>
               <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
             </View>
-            <Text
-              maxFontSizeMultiplier={1.12}
-              style={[
-                styles.title,
-                compact && styles.compactTitle,
-                mediaMode && styles.mediaTitle,
-                { color: colors.text },
-              ]}>
-              What you gonna do?
-            </Text>
-            <Text maxFontSizeMultiplier={1.25} style={[styles.guidance, { color: colors.textSecondary }]}>
-              Show us what you’re choosing or about to do.
-            </Text>
+            {!mediaMode ? (
+              <>
+                <Text
+                  maxFontSizeMultiplier={1.12}
+                  style={[
+                    styles.title,
+                    compact && styles.compactTitle,
+                    { color: colors.text },
+                  ]}>
+                  What you gonna do?
+                </Text>
+                <Text maxFontSizeMultiplier={1.25} style={[styles.guidance, { color: colors.textSecondary }]}>
+                  Show it or type it.
+                </Text>
+              </>
+            ) : null}
           </Reveal>
         </Animated.View>
         <View style={{ height: composerSpacerHeight }} />
