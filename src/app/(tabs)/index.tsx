@@ -54,6 +54,7 @@ export default function HomeScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const compact = width < 380 || height < 720;
   const { status } = useEntrySession();
   const { begin } = usePerceptionDraft();
   const [contentA, setContentA] = useState('');
@@ -61,6 +62,7 @@ export default function HomeScreen() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
+  const [restingComposerHeight, setRestingComposerHeight] = useState(compact ? 310 : 374);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusedRef = useRef(false);
   const pickingPhotosRef = useRef(false);
@@ -72,10 +74,9 @@ export default function HomeScreen() {
   const composerHeight = useSharedValue(248);
   const questionY = useSharedValue(0);
   const questionHeight = useSharedValue(126);
-  const compact = width < 380 || height < 720;
   const mediaMode = media.length > 0;
   const composerSpacerHeight = media.length === 0
-    ? 338
+    ? restingComposerHeight + space.lg
     : Math.round(Math.min(
       height * 0.64,
       560,
@@ -320,8 +321,14 @@ export default function HomeScreen() {
 
       <Animated.View
         onLayout={(event) => {
+          const measuredHeight = event.nativeEvent.layout.height;
           composerY.set(event.nativeEvent.layout.y);
-          composerHeight.set(event.nativeEvent.layout.height);
+          composerHeight.set(measuredHeight);
+          if (!composerFocused && !mediaMode) {
+            setRestingComposerHeight((current) => (
+              Math.abs(current - measuredHeight) > 0.5 ? measuredHeight : current
+            ));
+          }
         }}
         style={[
           styles.composerWrap,
@@ -331,6 +338,7 @@ export default function HomeScreen() {
         <Reveal delay={110}>
           <PerceptionComposer
             ref={composerRef}
+            compactEmpty={compact}
             contentA={contentA}
             focused={composerFocused}
             focusBackdropStyle={backdropStyle}

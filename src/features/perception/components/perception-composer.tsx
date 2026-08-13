@@ -28,6 +28,7 @@ import type { LocalPerceptionMedia } from '@/features/perception/model';
 import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 
 type Props = {
+  compactEmpty?: boolean;
   contentA: string;
   focusBackdropStyle?: AnimatedStyle<ViewStyle>;
   focused?: boolean;
@@ -53,6 +54,7 @@ export type PerceptionComposerHandle = {
 export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
   function PerceptionComposer(
     {
+      compactEmpty = false,
       contentA,
       focusBackdropStyle,
       focused = false,
@@ -127,7 +129,11 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
       <Animated.View
         accessibilityLabel="Ask people composer"
         layout={reducedMotion ? undefined : LinearTransition.duration(motion.duration.standard)}
-        style={[styles.root, hasMedia ? styles.mediaRoot : styles.emptyRoot]}>
+        style={[
+          styles.root,
+          hasMedia ? styles.mediaRoot : styles.emptyRoot,
+          !hasMedia && compactEmpty && styles.emptyRootCompact,
+        ]}>
         {hasMedia ? (
           <Animated.View entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}>
             <PerceptionMediaGrid
@@ -155,11 +161,17 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             onPress={onCamera}
             style={({ pressed }) => [
               styles.photoWell,
+              compactEmpty && styles.photoWellCompact,
               focused && styles.photoWellFocused,
               { backgroundColor: colors.surface, borderColor: colors.border },
               pressed && styles.pressed,
             ]}>
-            <View style={[styles.wellIcon, { backgroundColor: colors.inverse }]}>
+            <View
+              style={[
+                styles.wellIcon,
+                compactEmpty && styles.wellIconCompact,
+                { backgroundColor: colors.inverse },
+              ]}>
               <ForefeltIcon color={colors.inverseText} name={icons.camera} size={focused ? 18 : 24} />
             </View>
             <View style={styles.wellCopy}>
@@ -235,6 +247,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             materialStyle="regular"
             style={[
               styles.questionPanel,
+              !hasMedia && compactEmpty && styles.questionPanelCompact,
               focused && styles.questionPanelFocused,
               { borderColor: focused ? colors.textSecondary : colors.border },
             ]}>
@@ -259,7 +272,11 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
               placeholderTextColor={colors.textTertiary}
               returnKeyType="send"
               selectionColor={colors.text}
-              style={[styles.input, { color: colors.text }]}
+              style={[
+                styles.input,
+                !hasMedia && compactEmpty && styles.inputCompact,
+                { color: colors.text },
+              ]}
               submitBehavior="submit"
               testID="perception-input-a"
               textAlignVertical="top"
@@ -297,6 +314,9 @@ const styles = StyleSheet.create({
   emptyRoot: {
     minHeight: 248,
   },
+  emptyRootCompact: {
+    gap: space.xs,
+  },
   mediaRoot: {
     minHeight: 0,
   },
@@ -313,6 +333,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     padding: space.lg,
   },
+  photoWellCompact: {
+    minHeight: 176,
+    padding: space.md,
+  },
   photoWellFocused: {
     minHeight: 82,
     flexDirection: 'row',
@@ -325,6 +349,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  wellIconCompact: {
+    width: 52,
+    height: 52,
   },
   wellCopy: {
     alignItems: 'center',
@@ -369,6 +397,10 @@ const styles = StyleSheet.create({
     paddingTop: space.lg,
     paddingBottom: space.xs,
   },
+  questionPanelCompact: {
+    minHeight: 112,
+    paddingTop: space.md,
+  },
   questionPanelFocused: {
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -378,6 +410,9 @@ const styles = StyleSheet.create({
     maxHeight: 128,
     padding: 0,
     paddingBottom: space.sm,
+  },
+  inputCompact: {
+    minHeight: 46,
   },
   toolbar: {
     minHeight: layout.minimumTouchTarget,
