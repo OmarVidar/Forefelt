@@ -247,11 +247,29 @@ export default function JudgeScreen() {
 
             {error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
             <View style={styles.actions}>
-              <Pressable accessibilityRole="button" disabled={submitting} onPress={() => void skip()} style={styles.quietAction}>
-                <Text style={[styles.skipLabel, { color: colors.text }]}>Skip</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: submitting }}
+                disabled={submitting}
+                onPress={() => void skip()}
+                style={({ pressed }) => [
+                  styles.actionButton,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  pressed && styles.actionPressed,
+                ]}>
+                <Text style={[styles.actionLabel, { color: colors.text }]}>Skip</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" disabled={submitting} onPress={openReport} style={styles.reportAction}>
-                <Text style={[styles.reportLabel, { color: colors.textTertiary }]}>Report</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: submitting }}
+                disabled={submitting}
+                onPress={openReport}
+                style={({ pressed }) => [
+                  styles.actionButton,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  pressed && styles.actionPressed,
+                ]}>
+                <Text style={[styles.actionLabel, { color: colors.danger }]}>Report</Text>
               </Pressable>
             </View>
           </Reveal>
@@ -348,13 +366,20 @@ const styles = StyleSheet.create({
   error: { ...type.caption, textAlign: 'center', marginTop: space.md },
   actions: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
     alignItems: 'center',
-    gap: space.lg,
+    gap: space.sm,
     marginTop: space.xl,
   },
-  quietAction: { minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
-  reportAction: { minHeight: 48, minWidth: 54, alignItems: 'center', justifyContent: 'center' },
-  skipLabel: { ...type.caption, fontWeight: '600' },
-  reportLabel: { ...type.caption, fontSize: 12 },
+  actionButton: {
+    minHeight: 44,
+    minWidth: 88,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.lg,
+  },
+  actionLabel: { ...type.caption, fontWeight: '600' },
+  actionPressed: { opacity: opacity.pressed },
 });
