@@ -200,7 +200,7 @@ export function PerceptionMediaGrid({
             materialStyle="regular"
             style={[
               styles.hingeMaterialStatic,
-              { backgroundColor: colors.surfaceStrong, borderColor: colors.border },
+              { borderColor: colors.border },
             ]}>
             <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
           </ForefeltMaterial>
