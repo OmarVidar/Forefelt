@@ -137,6 +137,14 @@ export default function YouScreen() {
 
         <Reveal delay={145} style={styles.section}>
           <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>YOUR DATA</Text>
+          {!guest ? (
+            <SettingsRow
+              description="Tests, versions, and real results"
+              icon={icons.history}
+              label="Human preview history"
+              onPress={() => router.push('/perception/history')}
+            />
+          ) : null}
           <SettingsRow
             description="What stays on this device"
             icon={icons.privacy}

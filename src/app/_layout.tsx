@@ -11,6 +11,7 @@ import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overla
 import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
+import { PerceptionDraftProvider } from '@/features/perception/perception-draft-provider';
 import { loadNotifications } from '@/features/rehearsal/notifications-client';
 import { RehearsalProvider } from '@/features/rehearsal/rehearsal-provider';
 import { SituationDraftProvider } from '@/features/situation/situation-draft-provider';
@@ -57,6 +58,10 @@ function ForefeltNavigator() {
         <Stack.Screen name="index" options={{ animation: 'none' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
         <Stack.Screen name="situation/review" />
+        <Stack.Screen name="perception/confirm" />
+        <Stack.Screen name="perception/results" />
+        <Stack.Screen name="perception/revise" />
+        <Stack.Screen name="perception/history" />
         <Stack.Screen
           name="auth/email"
           options={{
@@ -137,9 +142,11 @@ function AppShell() {
   return (
     <View style={[styles.appCanvas, { backgroundColor: theme.colors.canvas }]}>
       <SituationDraftProvider key={ownerKey ?? 'entry'}>
-        <RehearsalProvider>
-          <ForefeltNavigator />
-        </RehearsalProvider>
+        <PerceptionDraftProvider>
+          <RehearsalProvider>
+            <ForefeltNavigator />
+          </RehearsalProvider>
+        </PerceptionDraftProvider>
       </SituationDraftProvider>
       <ForefeltLaunchOverlay appReady={theme.ready && status !== 'loading'} />
     </View>

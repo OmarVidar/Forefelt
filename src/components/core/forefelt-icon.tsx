@@ -17,6 +17,7 @@ export const icons = {
   chevronRight: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
   info: { ios: 'info.circle', android: 'info', web: 'info' },
+  history: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
   lock: { ios: 'lock.fill', android: 'lock', web: 'lock' },
   microphone: { ios: 'mic.fill', android: 'mic', web: 'mic' },
   microphoneOff: { ios: 'mic.slash.fill', android: 'mic_off', web: 'mic_off' },

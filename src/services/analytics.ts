@@ -24,6 +24,16 @@ export type AnalyticsEventName =
   | 'real_world_debrief_abandoned'
   | 'quick_note_added'
   | 'real_world_rep_logged'
+  | 'perception_submission_started'
+  | 'interpretation_completed'
+  | 'clarification_requested'
+  | 'test_launched'
+  | 'judge_opened'
+  | 'response_submitted'
+  | 'result_viewed'
+  | 'test_revised'
+  | 'rehearsal_started_from_result'
+  | 'real_world_action_completed'
   | 'shared_scenario_opened'
   | 'subscription_started';
 

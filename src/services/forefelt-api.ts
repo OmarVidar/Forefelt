@@ -5,6 +5,12 @@ import {
 } from '@/features/auth/backend-guest-session';
 import type { SkillDimension, SituationInterpretation } from '@/features/situation/model';
 import type { RehearsalHighlight, RehearsalTurn } from '@/features/rehearsal/model';
+import type {
+  JudgeTest,
+  PerceptionHistoryItem,
+  PerceptionInterpretationResponse,
+  PerceptionResult,
+} from '@/features/perception/model';
 import { ForefeltApiError, forefeltRequest } from '@/services/forefelt-http';
 
 export type SituationInterpretationResponse = Omit<SituationInterpretation, 'source'> & {
@@ -121,6 +127,88 @@ export const forefeltApi = {
 
   async interpretSituation(text: string) {
     return protectedRequest<SituationInterpretationResponse>('/v1/situations/interpret', { text });
+  },
+
+  async interpretPerception(input: {
+    idempotencyKey: string;
+    contentA: string;
+    contentB?: string | null;
+    contextOverride?: string | null;
+  }) {
+    return protectedRequest<PerceptionInterpretationResponse>('/v1/perception/interpret', {
+      idempotencyKey: input.idempotencyKey,
+      contentA: input.contentA,
+      contentB: input.contentB ?? null,
+      contextOverride: input.contextOverride ?? null,
+    });
+  },
+
+  async launchPerceptionTest(input: {
+    idempotencyKey: string;
+    interpretationToken: string;
+    parentTestId?: string | null;
+  }) {
+    return protectedRequest<{ testId: string; status: string; created: boolean }>(
+      '/v1/perception/tests/launch',
+      {
+        idempotencyKey: input.idempotencyKey,
+        interpretationToken: input.interpretationToken,
+        parentTestId: input.parentTestId ?? null,
+      },
+    );
+  },
+
+  async nextPerceptionTest() {
+    return protectedRequest<{ test: JudgeTest | null; attentionBalance: number }>(
+      '/v1/perception/tests/next',
+      {},
+    );
+  },
+
+  async submitPerceptionResponse(input: {
+    testId: string;
+    optionId: string;
+    exposureDurationMs?: number | null;
+  }) {
+    return protectedRequest<{
+      responseId: string;
+      accepted: boolean;
+      duplicate: boolean;
+      attentionBalance: number;
+    }>('/v1/perception/responses', {
+      testId: input.testId,
+      optionId: input.optionId,
+      exposureDurationMs: input.exposureDurationMs ?? null,
+    });
+  },
+
+  async perceptionResults(testId: string) {
+    return protectedRequest<PerceptionResult>('/v1/perception/tests/results', { testId });
+  },
+
+  async perceptionHistory(limit = 20) {
+    return protectedRequest<{ tests: PerceptionHistoryItem[]; attentionBalance: number }>(
+      '/v1/perception/tests/history',
+      { limit },
+    );
+  },
+
+  async reportPerceptionTest(testId: string, reason: 'private_information' | 'harassment' | 'sexual_content' | 'minor_safety' | 'hate' | 'threat' | 'other') {
+    return protectedRequest<{ reported: true }>('/v1/perception/tests/report', { testId, reason });
+  },
+
+  async skipPerceptionTest(testId: string) {
+    return protectedRequest<{ skipped: true }>('/v1/perception/tests/skip', { testId });
+  },
+
+  async recordPerceptionOutcome(
+    testId: string,
+    outcome: 'better_than_expected' | 'about_as_expected' | 'worse_than_expected',
+  ) {
+    return protectedRequest<{ saved: true; outcome: string }>('/v1/perception/tests/outcome', {
+      testId,
+      outcome,
+    });
   },
 
   async issueLiveToken(input: LiveTokenRequest) {

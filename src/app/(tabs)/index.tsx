@@ -27,13 +27,11 @@ import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import {
-  type ActiveMission,
-  readActiveMission,
-} from '@/features/rehearsal/training-repository';
-import {
-  SituationComposer,
-  type SituationComposerHandle,
-} from '@/features/situation/components/situation-composer';
+  PerceptionComposer,
+  type PerceptionComposerHandle,
+} from '@/features/perception/components/perception-composer';
+import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import { type ActiveMission, readActiveMission } from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { Reveal } from '@/motion/reveal';
@@ -45,18 +43,22 @@ export default function HomeScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { ownerKey } = useEntrySession();
-  const { draft, setText } = useSituationDraft();
+  const { ownerKey, status } = useEntrySession();
+  const { begin } = usePerceptionDraft();
+  const { setText: setSituationText } = useSituationDraft();
+  const [contentA, setContentA] = useState('');
+  const [contentB, setContentB] = useState('');
+  const [comparing, setComparing] = useState(false);
   const [activeMission, setActiveMission] = useState<ActiveMission | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
-  const composerRef = useRef<SituationComposerHandle>(null);
+  const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusedRef = useRef(false);
   const reducedMotion = useReducedMotion();
   const keyboard = useAnimatedKeyboard();
   const focusProgress = useSharedValue(0);
   const containerHeight = useSharedValue(0);
   const composerY = useSharedValue(0);
-  const composerHeight = useSharedValue(126);
+  const composerHeight = useSharedValue(142);
   const compact = width < 380 || height < 720;
 
   useEffect(() => {
@@ -81,43 +83,25 @@ export default function HomeScreen() {
     opacity: interpolate(focusProgress.value, [0, 1], [1, 0.68]),
     transform: [{ scale: interpolate(focusProgress.value, [0, 1], [1, 0.985]) }],
   }));
-
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: focusProgress.value,
-  }));
-
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
   const composerStyle = useAnimatedStyle(() => {
     const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
-    const compositionHeight =
-      composerHeight.value + FOCUSED_SUPPORT_HEIGHT * focusProgress.value;
+    const compositionHeight = composerHeight.value + FOCUSED_SUPPORT_HEIGHT * focusProgress.value;
     const centeredTop = (availableHeight - compositionHeight) / 2;
     const targetTop = Math.max(
       insets.top + space.lg,
       Math.min(centeredTop, availableHeight - compositionHeight - space.lg),
     );
-    const translation = targetTop - composerY.value;
-
     return {
       transform: [
-        { translateY: translation * focusProgress.value },
-        {
-          scale: reducedMotion
-            ? 1
-            : interpolate(focusProgress.value, [0, 1], [1, 1.015]),
-        },
+        { translateY: (targetTop - composerY.value) * focusProgress.value },
+        { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.015]) },
       ],
     };
   }, [insets.top, reducedMotion]);
-
   const supportingCopyStyle = useAnimatedStyle(() => ({
     opacity: focusProgress.value,
-    transform: [
-      {
-        translateY: reducedMotion
-          ? 0
-          : interpolate(focusProgress.value, [0, 1], [5, 0]),
-      },
-    ],
+    transform: [{ translateY: reducedMotion ? 0 : interpolate(focusProgress.value, [0, 1], [5, 0]) }],
   }), [reducedMotion]);
 
   useFocusEffect(
@@ -127,11 +111,9 @@ export default function HomeScreen() {
         setActiveMission(null);
         return undefined;
       }
-
       void readActiveMission(ownerKey).then((mission) => {
         if (active) setActiveMission(mission);
       });
-
       return () => {
         active = false;
         Keyboard.dismiss();
@@ -142,36 +124,58 @@ export default function HomeScreen() {
   );
 
   const submit = () => {
-    const characterCount = draft.text.trim().length;
-    if (!characterCount) return;
-    analytics.track('situation_created', { input_method: 'text', character_count: characterCount });
+    const first = contentA.trim();
+    const second = comparing ? contentB.trim() : '';
+    if (!first || (comparing && !second)) return;
+    if (status !== 'authenticated') {
+      router.push('/(tabs)/you');
+      return;
+    }
+    analytics.track('perception_submission_started', {
+      test_type: comparing ? 'ab_choice' : 'single_perception',
+      content_type: 'text',
+    });
+    begin({
+      contentA: first,
+      contentB: second || null,
+      contextOverride: null,
+      parentTestId: null,
+    });
     focusedRef.current = false;
     setComposerFocused(false);
-    requestAnimationFrame(() => router.push('/situation/review'));
+    requestAnimationFrame(() => router.push('/perception/confirm'));
+  };
+
+  const practiceInstead = () => {
+    const text = contentA.trim();
+    if (!text) {
+      composerRef.current?.focus();
+      return;
+    }
+    setSituationText(text);
+    router.push('/situation/review');
   };
 
   return (
     <View
-      onLayout={(event) => {
-        containerHeight.set(event.nativeEvent.layout.height);
-      }}
+      onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
       style={[styles.root, { backgroundColor: colors.canvas }]}>
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-        <Animated.View
-          pointerEvents={composerFocused ? 'none' : 'auto'}
-          style={[styles.homeContent, backgroundStyle]}>
+        <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
           <View style={[styles.thresholdLine, { backgroundColor: colors.hairline }]} />
-
           <Reveal style={styles.prompt}>
-            <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>WHAT’S NEXT</Text>
+            <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>HUMAN PREVIEW</Text>
             <Text
-              maxFontSizeMultiplier={1.16}
+              maxFontSizeMultiplier={1.12}
               style={[styles.title, compact && styles.compactTitle, { color: colors.text }]}>
-              What are you{`\n`}walking into?
+              What you gonna do?
             </Text>
-            <Text maxFontSizeMultiplier={1.3} style={[styles.guidance, { color: colors.textSecondary }]}>
-              Describe what’s coming. We’ll find the part worth practicing.
+            <Text maxFontSizeMultiplier={1.25} style={[styles.guidance, { color: colors.textSecondary }]}>
+              Drop in what you’re about to send or say.
             </Text>
+            <Pressable accessibilityRole="button" onPress={practiceInstead} style={styles.practiceAction}>
+              <Text style={[styles.practiceLabel, { color: colors.text }]}>Practice a situation instead →</Text>
+            </Pressable>
             {activeMission ? (
               <Pressable
                 accessibilityHint="Open your real-world debrief"
@@ -187,7 +191,7 @@ export default function HomeScreen() {
             ) : null}
           </Reveal>
         </Animated.View>
-        <View style={styles.composerSpace} />
+        <View style={{ height: comparing ? 246 : 154 }} />
       </Screen>
 
       <FocusBackdrop
@@ -208,21 +212,24 @@ export default function HomeScreen() {
         }}
         style={[styles.composerWrap, composerStyle]}>
         <Reveal delay={110}>
-          <SituationComposer
+          <PerceptionComposer
             ref={composerRef}
-            onChangeText={setText}
+            comparing={comparing}
+            contentA={contentA}
+            contentB={contentB}
+            onChangeA={setContentA}
+            onChangeB={setContentB}
+            onComparingChange={(value) => {
+              setComparing(value);
+              if (!value) setContentB('');
+            }}
             onFocusChange={setComposerFocused}
             onSubmit={submit}
-            value={draft.text}
           />
         </Reveal>
-        <Animated.View
-          accessibilityElementsHidden={!composerFocused}
-          importantForAccessibility={composerFocused ? 'auto' : 'no-hide-descendants'}
-          pointerEvents="none"
-          style={[styles.supportingCopyWrap, supportingCopyStyle]}>
+        <Animated.View pointerEvents="none" style={[styles.supportingCopyWrap, supportingCopyStyle]}>
           <Text style={[styles.supportingCopy, { color: colors.textSecondary }]}>
-            {"We'll find the part worth practicing"}
+            We’ll find the people whose take matters
           </Text>
         </Animated.View>
       </Animated.View>
@@ -242,9 +249,7 @@ function FocusBackdrop({
   onDismiss: () => void;
 }) {
   return (
-    <Animated.View
-      pointerEvents={active ? 'auto' : 'none'}
-      style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
+    <Animated.View pointerEvents={active ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
       <BlurView
         blurMethod="dimezisBlurViewSdk31Plus"
         intensity={68}
@@ -254,62 +259,25 @@ function FocusBackdrop({
       />
       <View
         pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { backgroundColor: isDark ? 'rgba(0,0,0,0.12)' : 'rgba(244,243,239,0.1)' },
-        ]}
+        style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(0,0,0,0.12)' : 'rgba(244,243,239,0.1)' }]}
       />
-      <Pressable
-        accessibilityLabel="Close situation editor"
-        accessibilityRole="button"
-        onPress={onDismiss}
-        style={StyleSheet.absoluteFill}
-      />
+      <Pressable accessibilityLabel="Close preview editor" accessibilityRole="button" onPress={onDismiss} style={StyleSheet.absoluteFill} />
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  screen: {
-    paddingHorizontal: layout.gutter,
-    paddingBottom: layout.tabBarHeight + space.sm,
-  },
-  homeContent: {
-    flex: 1,
-  },
-  composerSpace: {
-    height: 126 + space.sm,
-  },
-  thresholdLine: {
-    width: 34,
-    height: 1,
-    marginTop: space.xl,
-  },
-  prompt: {
-    flex: 1,
-    justifyContent: 'center',
-    paddingTop: space.xl,
-    paddingBottom: space.md,
-  },
-  eyebrow: {
-    ...type.eyebrow,
-    marginBottom: space.lg,
-  },
-  title: {
-    ...type.display,
-    marginBottom: space.lg,
-  },
-  compactTitle: {
-    fontSize: 45,
-    lineHeight: 48,
-  },
-  guidance: {
-    ...type.body,
-    maxWidth: 350,
-  },
+  root: { flex: 1 },
+  screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.sm },
+  homeContent: { flex: 1 },
+  thresholdLine: { width: 34, height: 1, marginTop: space.xl },
+  prompt: { flex: 1, justifyContent: 'center', paddingTop: space.xl, paddingBottom: space.md },
+  eyebrow: { ...type.eyebrow, marginBottom: space.lg },
+  title: { ...type.display, marginBottom: space.lg, maxWidth: 520 },
+  compactTitle: { fontSize: 43, lineHeight: 46 },
+  guidance: { ...type.body, maxWidth: 350 },
+  practiceAction: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginTop: space.sm },
+  practiceLabel: { ...type.caption },
   checkIn: {
     minHeight: 68,
     marginTop: space.xl,
@@ -319,17 +287,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  checkInLabel: {
-    ...type.eyebrow,
-    marginBottom: space.xxs,
-  },
-  checkInTitle: {
-    ...type.bodyStrong,
-  },
-  checkInArrow: {
-    fontSize: 22,
-    lineHeight: 24,
-  },
+  checkInLabel: { ...type.eyebrow, marginBottom: space.xxs },
+  checkInTitle: { ...type.bodyStrong },
+  checkInArrow: { fontSize: 22, lineHeight: 24 },
   composerWrap: {
     position: 'absolute',
     left: 0,
@@ -349,11 +309,6 @@ const styles = StyleSheet.create({
     right: layout.gutter,
     paddingTop: space.md,
   },
-  supportingCopy: {
-    ...type.caption,
-    textAlign: 'center',
-  },
-  backdrop: {
-    zIndex: 1,
-  },
+  supportingCopy: { ...type.caption, textAlign: 'center' },
+  backdrop: { zIndex: 1 },
 });

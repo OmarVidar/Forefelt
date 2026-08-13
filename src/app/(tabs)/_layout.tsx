@@ -36,6 +36,17 @@ export default function TabLayout() {
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger
+        accessibilityLabel="Judge"
+        contentStyle={{ backgroundColor: colors.canvas }}
+        disableAutomaticContentInsets
+        name="judge">
+        <NativeTabs.Trigger.Icon
+          md={{ default: 'how_to_vote', selected: 'how_to_vote' }}
+          sf={{ default: 'hand.tap', selected: 'hand.tap.fill' }}
+        />
+        <NativeTabs.Trigger.Label>Judge</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger
         accessibilityLabel="Progress"
         contentStyle={{ backgroundColor: colors.canvas }}
         disableAutomaticContentInsets
