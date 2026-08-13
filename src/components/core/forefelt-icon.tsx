@@ -14,6 +14,7 @@ export const icons = {
   arrowUp: { ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' },
   back: { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' },
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
+  cameraSwitch: { ios: 'arrow.triangle.2.circlepath.camera', android: 'flip_camera_ios', web: 'flip_camera_ios' },
   check: { ios: 'checkmark', android: 'check', web: 'check' },
   chevronRight: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
   close: { ios: 'xmark', android: 'close', web: 'close' },

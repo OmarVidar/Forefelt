@@ -63,6 +63,7 @@ export default function HomeScreen() {
   const [composerFocused, setComposerFocused] = useState(false);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusedRef = useRef(false);
+  const pickingPhotosRef = useRef(false);
   const reducedMotion = useReducedMotion();
   const keyboard = useAnimatedKeyboard();
   const focusProgress = useSharedValue(0);
@@ -70,13 +71,16 @@ export default function HomeScreen() {
   const composerY = useSharedValue(0);
   const composerHeight = useSharedValue(142);
   const compact = width < 380 || height < 720;
+  const mediaMode = media.length > 0;
+  const compactMedia = mediaMode && (composerFocused || compact || height < 780);
   const composerSpacerHeight = media.length === 0
     ? comparing
       ? 246
       : 154
-    : media.length === 1
-      ? 560
-      : 430;
+    : Math.round(Math.min(
+      height * (composerFocused ? 0.44 : media.length === 1 ? 0.56 : 0.5),
+      media.length === 1 ? 520 : 410,
+    ));
 
   useEffect(() => {
     focusedRef.current = composerFocused;
@@ -187,6 +191,10 @@ export default function HomeScreen() {
   };
 
   const openCamera = async (replaceIndex: number | null = null) => {
+    Keyboard.dismiss();
+    composerRef.current?.blur();
+    focusedRef.current = false;
+    setComposerFocused(false);
     const permission = await Camera.requestCameraPermissionsAsync();
     if (!permission.granted) {
       showPermissionDenied('camera');
@@ -197,30 +205,49 @@ export default function HomeScreen() {
   };
 
   const pickPhotos = async (replaceIndex: number | null = null) => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync(false);
-    if (!permission.granted) {
-      showPermissionDenied('photos');
-      return;
-    }
-    const remainingSlots = replaceIndex === null ? Math.max(0, 2 - media.length) : 1;
-    if (remainingSlots < 1) return;
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsMultipleSelection: remainingSlots > 1,
-      selectionLimit: remainingSlots,
-      quality: 1,
-    });
-    if (result.canceled) return;
-    const assets = result.assets.slice(0, remainingSlots);
-    for (const [offset, asset] of assets.entries()) {
-      await addPreparedMedia(
-        {
-          uri: asset.uri,
-          width: asset.width,
-          height: asset.height,
-        },
-        replaceIndex === null ? null : replaceIndex + offset,
-      );
+    if (pickingPhotosRef.current) return;
+    Keyboard.dismiss();
+    composerRef.current?.blur();
+    focusedRef.current = false;
+    setComposerFocused(false);
+    pickingPhotosRef.current = true;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync(false);
+      if (!permission.granted) {
+        showPermissionDenied('photos');
+        return;
+      }
+      const remainingSlots = replaceIndex === null ? Math.max(0, 2 - media.length) : 1;
+      if (remainingSlots < 1) return;
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: 'images',
+        allowsMultipleSelection: remainingSlots > 1,
+        selectionLimit: remainingSlots,
+        quality: 1,
+      });
+      if (result.canceled) return;
+      const assets = Array.isArray(result.assets) ? result.assets.slice(0, remainingSlots) : [];
+      if (assets.length === 0) return;
+      let preparedCount = 0;
+      for (const [offset, asset] of assets.entries()) {
+        if (!asset.uri) continue;
+        preparedCount += 1;
+        await addPreparedMedia(
+          {
+            uri: asset.uri,
+            width: Number.isFinite(asset.width) && asset.width > 0 ? asset.width : 1,
+            height: Number.isFinite(asset.height) && asset.height > 0 ? asset.height : 1,
+          },
+          replaceIndex === null ? null : replaceIndex + offset,
+        );
+      }
+      if (preparedCount === 0) {
+        Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
+      }
+    } catch {
+      Alert.alert('Couldn’t open Photos', 'Try again or keep asking with text.');
+    } finally {
+      pickingPhotosRef.current = false;
     }
   };
 
@@ -259,20 +286,18 @@ export default function HomeScreen() {
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
         <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
           <View style={[styles.thresholdLine, { backgroundColor: colors.hairline }]} />
-          <Reveal style={styles.prompt}>
+          <Reveal style={[styles.prompt, mediaMode && styles.mediaPrompt]}>
             <View style={styles.promptTopLine}>
               <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
-              <Pressable
-                accessibilityHint="Answer one real decision from another Forefelt user"
-                accessibilityRole="button"
-                onPress={() => router.push('/(tabs)/judge')}
-                style={styles.giveTakeAction}>
-                <Text style={[styles.giveTakeLabel, { color: colors.textSecondary }]}>Give your take →</Text>
-              </Pressable>
             </View>
             <Text
               maxFontSizeMultiplier={1.12}
-              style={[styles.title, compact && styles.compactTitle, { color: colors.text }]}>
+              style={[
+                styles.title,
+                compact && styles.compactTitle,
+                mediaMode && styles.mediaTitle,
+                { color: colors.text },
+              ]}>
               What you gonna do?
             </Text>
             <Text maxFontSizeMultiplier={1.25} style={[styles.guidance, { color: colors.textSecondary }]}>
@@ -307,6 +332,7 @@ export default function HomeScreen() {
             contentA={contentA}
             contentB={contentB}
             media={media}
+            compactMedia={compactMedia}
             onChangeA={setContentA}
             onChangeB={setContentB}
             onCamera={media.length < 2 ? () => void openCamera() : undefined}
@@ -383,20 +409,13 @@ const styles = StyleSheet.create({
   homeContent: { flex: 1 },
   thresholdLine: { width: 34, height: 1, marginTop: space.xl },
   prompt: { flex: 1, justifyContent: 'center', paddingTop: space.xl, paddingBottom: space.md },
-  promptTopLine: {
-    minHeight: 44,
-    marginBottom: space.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
-  },
+  mediaPrompt: { justifyContent: 'flex-start', paddingTop: space.lg },
+  promptTopLine: { minHeight: 28, marginBottom: space.md, justifyContent: 'center' },
   eyebrow: { ...type.eyebrow },
-  title: { ...type.display, marginBottom: space.lg, maxWidth: 520 },
+  title: { ...type.display, marginBottom: space.lg, maxWidth: 520, flexShrink: 1 },
   compactTitle: { fontSize: 43, lineHeight: 46 },
+  mediaTitle: { fontSize: 44, lineHeight: 47, maxWidth: 360 },
   guidance: { ...type.body, maxWidth: 350 },
-  giveTakeAction: { minHeight: 44, justifyContent: 'center' },
-  giveTakeLabel: { ...type.caption },
   composerWrap: {
     position: 'absolute',
     left: 0,

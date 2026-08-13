@@ -1,11 +1,10 @@
-import { router, useFocusEffect } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
 import { Screen } from '@/components/core/screen';
-import { layout, radius, space, type } from '@/design/tokens';
+import { layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
@@ -28,6 +27,7 @@ export default function JudgeScreen() {
   const [attentionBalance, setAttentionBalance] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [submitting, setSubmitting] = useState(false);
+  const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requestSequence = useRef(0);
   const exposedAt = useRef(0);
@@ -42,6 +42,7 @@ export default function JudgeScreen() {
       if (sequence !== requestSequence.current) return;
       setTest(value.test);
       setAttentionBalance(value.attentionBalance);
+      setPendingOptionId(null);
       exposedAt.current = currentTimeMs();
       setLoadState(value.test ? 'ready' : 'empty');
     } catch {
@@ -64,6 +65,7 @@ export default function JudgeScreen() {
   const respond = async (optionId: string) => {
     if (!test || submitting) return;
     setSubmitting(true);
+    setPendingOptionId(optionId);
     setError(null);
     try {
       const result = await forefeltApi.submitPerceptionResponse({
@@ -75,6 +77,7 @@ export default function JudgeScreen() {
       analytics.track('response_submitted', { test_type: test.testType });
       await loadNext();
     } catch {
+      setPendingOptionId(null);
       setError('That response didn’t save. Try again.');
     } finally {
       setSubmitting(false);
@@ -116,7 +119,6 @@ export default function JudgeScreen() {
   if (status !== 'authenticated') {
     return (
       <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-        <BackButton onPress={() => router.navigate('/(tabs)')} />
         <View style={styles.center}>
           <Text style={[styles.title, { color: colors.text }]}>Your take matters.</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>Add an account to answer private, anonymous asks and earn human attention.</Text>
@@ -135,26 +137,25 @@ export default function JudgeScreen() {
         showsVerticalScrollIndicator={false}>
         <Reveal style={styles.header}>
           <View style={styles.headerTop}>
-            <BackButton onPress={() => router.navigate('/(tabs)')} />
+            <View>
+              <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>JUDGE</Text>
+              <Text style={[styles.title, { color: colors.text }]}>Give your take.</Text>
+            </View>
             <View style={[styles.balance, { borderColor: colors.border }]}>
               <Text style={[styles.balanceValue, { color: colors.text }]}>{attentionBalance}</Text>
               <Text style={[styles.balanceLabel, { color: colors.textTertiary }]}>attention</Text>
             </View>
           </View>
-          <View>
-            <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>ASK PEOPLE</Text>
-            <Text style={[styles.title, { color: colors.text }]}>Help someone decide.</Text>
-          </View>
         </Reveal>
 
         {loadState === 'loading' ? (
           <View accessibilityLiveRegion="polite" style={styles.center}>
-            <Text style={[styles.stateTitle, { color: colors.text }]}>Finding the next ask</Text>
+            <Text style={[styles.stateTitle, { color: colors.text }]}>Finding someone who needs your take</Text>
           </View>
         ) : loadState === 'empty' ? (
           <View style={styles.center}>
-            <Text style={[styles.stateTitle, { color: colors.text }]}>Nothing needs your take right now.</Text>
-            <Text style={[styles.body, { color: colors.textSecondary }]}>Real asks will appear here when they match you.</Text>
+            <Text style={[styles.stateTitle, { color: colors.text }]}>You’re caught up.</Text>
+            <Text style={[styles.body, { color: colors.textSecondary }]}>When another anonymous Ask matches you, it’ll appear here.</Text>
             <Button label="Check again" onPress={() => void loadNext()} variant="secondary" showArrow={false} />
           </View>
         ) : loadState === 'error' ? (
@@ -165,11 +166,10 @@ export default function JudgeScreen() {
           </View>
         ) : test ? (
           <Reveal key={test.id} style={styles.testWrap}>
-            <Text style={[styles.context, { color: colors.textSecondary }]}>{test.displayContext}</Text>
-            <Text style={[styles.question, { color: colors.text }]}>{test.question}</Text>
-
+            <View style={[styles.feedCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             {test.media.length > 0 ? (
               <PerceptionMediaGrid
+                compact={false}
                 items={test.media.map((item) => ({
                   id: item.id,
                   url: item.url,
@@ -177,11 +177,12 @@ export default function JudgeScreen() {
                   height: item.height,
                   option: item.option,
                 }))}
+                selectedOption={pendingOptionId}
                 onPressOption={
                   test.media.length === 2 && test.testType === 'ab_choice' && !submitting
                     ? (optionId) => void respond(optionId)
                     : undefined
-                }
+                  }
               />
             ) : (
               <View style={styles.contentStack}>
@@ -190,22 +191,27 @@ export default function JudgeScreen() {
               </View>
             )}
 
+            <View style={styles.promptBlock}>
+              <Text style={[styles.context, { color: colors.textSecondary }]}>{test.displayContext}</Text>
+              <Text style={[styles.question, { color: colors.text }]}>{test.question}</Text>
+            </View>
+
             {test.media.length === 2 && test.testType === 'ab_choice' ? null : (
               <View style={styles.options}>
                 {test.responseOptions.map((option) => (
-                  <Button
+                  <FeedOption
                     key={option.id}
                     disabled={submitting}
                     label={option.label}
                     onPress={() => void respond(option.id)}
-                    showArrow={false}
-                    variant="secondary"
+                    selected={pendingOptionId === option.id}
                   />
                 ))}
               </View>
             )}
 
             {error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+            </View>
             <View style={styles.actions}>
               <Pressable accessibilityRole="button" disabled={submitting} onPress={() => void skip()} style={styles.quietAction}>
                 <Text style={[styles.quietLabel, { color: colors.textSecondary }]}>Skip</Text>
@@ -218,6 +224,39 @@ export default function JudgeScreen() {
         ) : null}
       </ScrollView>
     </Screen>
+  );
+}
+
+function FeedOption({
+  disabled,
+  label,
+  onPress,
+  selected,
+}: {
+  disabled: boolean;
+  label: string;
+  onPress: () => void;
+  selected: boolean;
+}) {
+  const { colors } = useForefeltTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled, selected }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.feedOption,
+        {
+          backgroundColor: selected ? colors.inverse : colors.canvas,
+          borderColor: selected ? colors.inverse : colors.border,
+          opacity: pressed ? opacity.pressed : 1,
+        },
+      ]}>
+      <Text style={[styles.feedOptionLabel, { color: selected ? colors.inverseText : colors.text }]}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -234,7 +273,7 @@ function ContentCard({ label, text }: { label: string | null; text: string }) {
 const styles = StyleSheet.create({
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight },
   scrollContent: { minHeight: '100%', paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.xl },
-  header: { paddingTop: space.sm, gap: space.lg },
+  header: { paddingTop: space.sm, paddingBottom: space.lg },
   headerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   eyebrow: { ...type.eyebrow, marginBottom: space.sm },
   title: { ...type.title },
@@ -244,14 +283,25 @@ const styles = StyleSheet.create({
   balanceLabel: { ...type.eyebrow, fontSize: 8, lineHeight: 10 },
   center: { flex: 1, minHeight: 480, alignItems: 'center', justifyContent: 'center', gap: space.lg },
   stateTitle: { ...type.title, textAlign: 'center', maxWidth: 400 },
-  testWrap: { paddingTop: space['4xl'] },
+  testWrap: { paddingTop: space.lg },
+  feedCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, overflow: 'hidden', padding: space.md },
+  promptBlock: { paddingHorizontal: space.xs, paddingTop: space.xl },
   context: { ...type.caption, marginBottom: space.sm },
-  question: { ...type.title, fontSize: 30, lineHeight: 35, marginBottom: space['3xl'] },
+  question: { ...type.title, fontSize: 30, lineHeight: 35 },
   contentStack: { gap: space.md },
-  contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl, minHeight: 110, justifyContent: 'center' },
+  contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl, minHeight: 136, justifyContent: 'center' },
   cardLabel: { ...type.eyebrow, marginBottom: space.md },
   content: { ...type.body, fontSize: 19, lineHeight: 28 },
-  options: { gap: space.sm, paddingTop: space['3xl'] },
+  options: { gap: space.sm, paddingTop: space.xl },
+  feedOption: {
+    minHeight: 58,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.lg,
+  },
+  feedOptionLabel: { ...type.bodyStrong, fontSize: 17, lineHeight: 21 },
   error: { ...type.caption, textAlign: 'center', marginTop: space.md },
   actions: { flexDirection: 'row', justifyContent: 'center', gap: space['2xl'], marginTop: space.lg },
   quietAction: { minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center' },

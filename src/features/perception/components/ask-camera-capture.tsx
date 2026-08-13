@@ -52,11 +52,6 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
             label={flash === 'off' ? 'Flash' : 'Auto'}
             onPress={() => setFlash((value) => (value === 'off' ? 'auto' : 'off'))}
           />
-          <CameraAction
-            accessibilityLabel="Switch camera"
-            label={facing === 'back' ? 'Flip' : 'Back'}
-            onPress={() => setFacing((value) => (value === 'back' ? 'front' : 'back'))}
-          />
         </View>
       </View>
       <View style={[styles.bottomControls, { paddingBottom: insets.bottom + space.lg }]}>
@@ -72,7 +67,11 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
           ]}>
           <View style={styles.shutterInner} />
         </Pressable>
-        <View style={styles.placeholder} />
+        <CameraAction
+          accessibilityLabel="Switch camera"
+          icon={icons.cameraSwitch}
+          onPress={() => setFacing((value) => (value === 'back' ? 'front' : 'back'))}
+        />
       </View>
     </View>
   );
@@ -86,7 +85,7 @@ function CameraAction({
 }: {
   accessibilityLabel: string;
   icon?: (typeof icons)[keyof typeof icons];
-  label: string;
+  label?: string;
   onPress: () => void;
 }) {
   return (
@@ -96,7 +95,7 @@ function CameraAction({
       onPress={onPress}
       style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
       {icon ? <ForefeltIcon color="#FFFFFF" name={icon} size={18} /> : null}
-      <Text style={styles.actionLabel}>{label}</Text>
+      {label ? <Text style={styles.actionLabel}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -132,6 +131,7 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   action: {
+    minWidth: 44,
     minHeight: 44,
     borderRadius: radius.pill,
     flexDirection: 'row',
@@ -168,9 +168,6 @@ const styles = StyleSheet.create({
     height: 58,
     borderRadius: radius.pill,
     backgroundColor: '#FFFFFF',
-  },
-  placeholder: {
-    width: 86,
   },
   pressed: {
     opacity: opacity.pressed,

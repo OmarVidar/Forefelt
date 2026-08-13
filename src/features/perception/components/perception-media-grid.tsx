@@ -15,6 +15,7 @@ export type PerceptionMediaGridItem = {
 };
 
 type Props = {
+  compact?: boolean;
   items: PerceptionMediaGridItem[];
   selectedOption?: string | null;
   resultByOption?: Record<string, { count: number; percentage: number; label: string }>;
@@ -26,6 +27,7 @@ type Props = {
 };
 
 export function PerceptionMediaGrid({
+  compact = false,
   items,
   selectedOption,
   resultByOption,
@@ -60,6 +62,7 @@ export function PerceptionMediaGrid({
             }}
             style={({ pressed }) => [
               comparing ? styles.compareItem : styles.singleItem,
+              compact && (comparing ? styles.compareItemCompact : styles.singleItemCompact),
               {
                 borderColor: selected ? colors.text : colors.border,
                 backgroundColor: colors.surface,
@@ -136,6 +139,12 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.xl,
     overflow: 'hidden',
+  },
+  singleItemCompact: {
+    minHeight: 190,
+  },
+  compareItemCompact: {
+    minHeight: 150,
   },
   scrim: {
     position: 'absolute',

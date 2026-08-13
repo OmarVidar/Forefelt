@@ -13,6 +13,7 @@ type Props = {
   contentA: string;
   contentB: string;
   comparing: boolean;
+  compactMedia?: boolean;
   media: LocalPerceptionMedia[];
   onChangeA: (value: string) => void;
   onChangeB: (value: string) => void;
@@ -38,6 +39,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
       contentA,
       contentB,
       comparing,
+      compactMedia = false,
       media,
       onChangeA,
       onChangeB,
@@ -84,6 +86,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
         style={[styles.editor, { borderColor: colors.border }]}>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]} />
         <PerceptionMediaGrid
+          compact={compactMedia}
           items={media.map((item) => ({
             id: item.localId,
             uri: item.uri,

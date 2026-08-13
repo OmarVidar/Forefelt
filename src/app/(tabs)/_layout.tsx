@@ -36,6 +36,17 @@ export default function TabLayout() {
         <NativeTabs.Trigger.Label>Ask</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger
+        accessibilityLabel="Judge"
+        contentStyle={{ backgroundColor: colors.canvas }}
+        disableAutomaticContentInsets
+        name="judge">
+        <NativeTabs.Trigger.Icon
+          md={{ default: 'how_to_vote', selected: 'how_to_vote' }}
+          sf={{ default: 'hand.tap', selected: 'hand.tap.fill' }}
+        />
+        <NativeTabs.Trigger.Label>Judge</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger
         accessibilityLabel="Practice"
         contentStyle={{ backgroundColor: colors.canvas }}
         disableAutomaticContentInsets
@@ -45,17 +56,6 @@ export default function TabLayout() {
           sf={{ default: 'waveform.circle', selected: 'waveform.circle.fill' }}
         />
         <NativeTabs.Trigger.Label>Practice</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger
-        accessibilityLabel="Activity"
-        contentStyle={{ backgroundColor: colors.canvas }}
-        disableAutomaticContentInsets
-        name="activity">
-        <NativeTabs.Trigger.Icon
-          md={{ default: 'history', selected: 'history' }}
-          sf={{ default: 'clock', selected: 'clock.fill' }}
-        />
-        <NativeTabs.Trigger.Label>Activity</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger
         accessibilityLabel="You"
@@ -68,7 +68,7 @@ export default function TabLayout() {
         />
         <NativeTabs.Trigger.Label>You</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger hidden name="judge" />
+      <NativeTabs.Trigger hidden name="activity" />
       <NativeTabs.Trigger hidden name="progress" />
     </NativeTabs>
   );
