@@ -47,30 +47,68 @@ export function PerceptionMediaGrid({
   const { colors } = useForefeltTheme();
   const comparing = items.length === 2 || showCompareSlot;
   const editable = Boolean(onRemove || onReplace || onRetake);
+  const canSwap = Boolean(onSwap && items.length === 2);
 
   if (items.length === 0) return null;
 
   return (
-    <View style={comparing ? styles.compareGrid : styles.singleGrid}>
+    <View style={[comparing ? styles.compareGrid : styles.singleGrid, compact && styles.gridCompact]}>
       {items.map((item, index) => {
         const optionId = item.option?.toLowerCase() ?? null;
         const result = optionId ? resultByOption?.[optionId] : null;
         const selected = optionId !== null && selectedOption === optionId;
         const source = item.uri ?? item.url;
         const presentationLabel = labelForOption(item.option, labelStyle);
+        const openActions = () =>
+          openPhotoActions({
+            index,
+            label: presentationLabel,
+            onRemove,
+            onReplace,
+            onRetake,
+            onSwap: canSwap ? onSwap : undefined,
+          });
+        const accessibilityActions = [
+          ...(onRetake ? [{ name: 'retake', label: 'Retake' }] : []),
+          ...(onReplace ? [{ name: 'replace', label: 'Replace' }] : []),
+          ...(onRemove ? [{ name: 'remove', label: 'Remove' }] : []),
+          ...(canSwap ? [{ name: 'swap', label: 'Swap choices' }] : []),
+        ];
 
         return (
           <Pressable
             accessibilityLabel={presentationLabel ? `${presentationLabel} photo` : 'Photo'}
             accessibilityRole={onPressOption && optionId ? 'button' : 'image'}
+            accessibilityHint={editable ? 'Long press for editing actions.' : undefined}
             accessibilityState={selected ? { selected: true } : undefined}
+            accessibilityActions={accessibilityActions}
             disabled={!editable && (!onPressOption || !optionId)}
             key={item.id}
+            onAccessibilityAction={(event) => {
+              switch (event.nativeEvent.actionName) {
+                case 'retake':
+                  onRetake?.(index);
+                  break;
+                case 'replace':
+                  onReplace?.(index);
+                  break;
+                case 'remove':
+                  onRemove?.(index);
+                  break;
+                case 'swap':
+                  onSwap?.();
+                  break;
+                default:
+                  break;
+              }
+            }}
+            onLongPress={editable ? openActions : undefined}
             onPress={() => {
               if (optionId) onPressOption?.(optionId);
             }}
             style={({ pressed }) => [
               comparing ? styles.compareItem : styles.singleItem,
+              showCompareSlot && items.length === 1 && styles.primaryCompareItem,
               compact && (comparing ? styles.compareItemCompact : styles.singleItemCompact),
               {
                 borderColor: selected ? colors.text : colors.border,
@@ -99,21 +137,6 @@ export function PerceptionMediaGrid({
                 <Text style={styles.resultCount}>{result.count} chose {result.label}</Text>
               </View>
             ) : null}
-            {editable ? (
-              <Pressable
-                accessibilityLabel={`Edit ${presentationLabel ? presentationLabel.toLowerCase() : 'photo'}`}
-                accessibilityRole="button"
-                onPress={() => openPhotoActions({
-                  index,
-                  label: presentationLabel,
-                  onRemove,
-                  onReplace,
-                  onRetake,
-                })}
-                style={[styles.editAction, { backgroundColor: colors.canvas }]}>
-                <ForefeltIcon color={colors.text} name={icons.more} size={17} />
-              </Pressable>
-            ) : null}
           </Pressable>
         );
       })}
@@ -124,6 +147,7 @@ export function PerceptionMediaGrid({
           onPress={onAddComparison}
           style={({ pressed }) => [
             styles.compareItem,
+            styles.ghostCompareItem,
             compact && styles.compareItemCompact,
             styles.compareSlot,
             {
@@ -136,17 +160,32 @@ export function PerceptionMediaGrid({
             <Text style={[styles.comparePlusText, { color: colors.text }]}>+</Text>
           </View>
           <Text style={[styles.compareSlotTitle, { color: colors.text }]}>Compare</Text>
-          <Text style={[styles.compareSlotHint, { color: colors.textSecondary }]}>another</Text>
         </Pressable>
       ) : null}
-      {comparing && onSwap ? (
+      {comparing && canSwap ? (
         <Pressable
+          accessibilityHint="Swaps THIS and THAT."
           accessibilityLabel="Swap choices"
           accessibilityRole="button"
           onPress={onSwap}
-          style={[styles.swap, { backgroundColor: colors.inverse }]}>
-          <ForefeltIcon color={colors.inverseText} name={icons.swap} size={15} />
+          style={[
+            styles.orBadge,
+            { backgroundColor: colors.canvas, borderColor: colors.border },
+          ]}>
+          <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
+          <ForefeltIcon color={colors.text} name={icons.swap} size={12} />
         </Pressable>
+      ) : comparing ? (
+        <View
+          accessibilityLabel="or"
+          accessible
+          style={[
+            styles.orBadge,
+            styles.orBadgeStatic,
+            { backgroundColor: colors.canvas, borderColor: colors.border },
+          ]}>
+          <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
+        </View>
       ) : null}
     </View>
   );
@@ -164,16 +203,19 @@ function openPhotoActions({
   onRemove,
   onReplace,
   onRetake,
+  onSwap,
 }: {
   index: number;
   label: string | null;
   onRemove?: (index: number) => void;
   onReplace?: (index: number) => void;
   onRetake?: (index: number) => void;
+  onSwap?: () => void;
 }) {
   Alert.alert(label ? `Edit ${label.toLowerCase()}` : 'Edit photo', undefined, [
     ...(onRetake ? [{ text: 'Retake', onPress: () => onRetake(index) }] : []),
     ...(onReplace ? [{ text: 'Replace', onPress: () => onReplace(index) }] : []),
+    ...(onSwap ? [{ text: 'Swap choices', onPress: onSwap }] : []),
     ...(onRemove ? [{ text: 'Remove', style: 'destructive' as const, onPress: () => onRemove(index) }] : []),
     { text: 'Cancel', style: 'cancel' },
   ]);
@@ -185,27 +227,36 @@ const styles = StyleSheet.create({
   },
   compareGrid: {
     flexDirection: 'row',
-    gap: space.sm,
+    gap: 10,
     position: 'relative',
   },
+  gridCompact: {
+    gap: space.xs,
+  },
   singleItem: {
-    minHeight: 330,
+    minHeight: 348,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     overflow: 'hidden',
   },
   compareItem: {
     flex: 1,
-    minHeight: 245,
+    minHeight: 260,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     overflow: 'hidden',
   },
+  primaryCompareItem: {
+    flex: 1.45,
+  },
+  ghostCompareItem: {
+    flex: 0.82,
+  },
   singleItemCompact: {
-    minHeight: 190,
+    minHeight: 112,
   },
   compareItemCompact: {
-    minHeight: 150,
+    minHeight: 112,
   },
   scrim: {
     position: 'absolute',
@@ -217,40 +268,43 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    left: space.md,
-    top: space.md,
-    minWidth: 32,
-    height: 32,
+    left: space.sm,
+    top: space.sm,
+    minWidth: 44,
+    height: 30,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: space.sm,
   },
   badgeText: {
     ...type.bodyStrong,
     fontSize: 12,
     lineHeight: 15,
   },
-  editAction: {
+  orBadge: {
     position: 'absolute',
-    right: space.sm,
-    top: space.sm,
-    width: 36,
-    height: 36,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  swap: {
-    position: 'absolute',
-    alignSelf: 'center',
     left: '50%',
     top: '50%',
-    width: 36,
-    height: 36,
+    minWidth: 42,
+    height: 32,
     borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    transform: [{ translateX: -38 }, { translateY: -18 }],
+    paddingHorizontal: space.xs,
+    transform: [{ translateX: -21 }, { translateY: -16 }],
+    zIndex: 2,
+  },
+  orBadgeStatic: {
+    opacity: 0.88,
+  },
+  orText: {
+    ...type.eyebrow,
+    fontSize: 9,
+    lineHeight: 11,
   },
   compareSlot: { alignItems: 'center', justifyContent: 'center', borderStyle: 'dashed' },
   comparePlus: {
@@ -264,7 +318,6 @@ const styles = StyleSheet.create({
   },
   comparePlusText: { ...type.title, fontSize: 26, lineHeight: 30 },
   compareSlotTitle: { ...type.bodyStrong },
-  compareSlotHint: { ...type.caption },
   result: {
     position: 'absolute',
     left: space.md,

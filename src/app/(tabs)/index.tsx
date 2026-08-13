@@ -55,8 +55,6 @@ export default function HomeScreen() {
   const { status } = useEntrySession();
   const { begin } = usePerceptionDraft();
   const [contentA, setContentA] = useState('');
-  const [contentB, setContentB] = useState('');
-  const [comparing, setComparing] = useState(false);
   const [media, setMedia] = useState<LocalPerceptionMedia[]>([]);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
@@ -69,14 +67,12 @@ export default function HomeScreen() {
   const focusProgress = useSharedValue(0);
   const containerHeight = useSharedValue(0);
   const composerY = useSharedValue(0);
-  const composerHeight = useSharedValue(142);
+  const composerHeight = useSharedValue(248);
   const compact = width < 380 || height < 720;
   const mediaMode = media.length > 0;
   const compactMedia = mediaMode && (composerFocused || compact || height < 780);
   const composerSpacerHeight = media.length === 0
-    ? comparing
-      ? 246
-      : 154
+    ? 286
     : Math.round(Math.min(
       height * (composerFocused ? 0.44 : media.length === 1 ? 0.56 : 0.5),
       media.length === 1 ? 520 : 410,
@@ -120,11 +116,6 @@ export default function HomeScreen() {
       ],
     };
   }, [insets.top, reducedMotion]);
-  const supportingCopyStyle = useAnimatedStyle(() => ({
-    opacity: focusProgress.value,
-    transform: [{ translateY: reducedMotion ? 0 : interpolate(focusProgress.value, [0, 1], [5, 0]) }],
-  }), [reducedMotion]);
-
   useFocusEffect(
     useCallback(() => {
       return () => {
@@ -137,20 +128,19 @@ export default function HomeScreen() {
 
   const submit = () => {
     const first = contentA.trim();
-    const second = comparing && media.length === 0 ? contentB.trim() : '';
     const effectiveFirst = media.length === 2 && !first ? 'Which one?' : first;
-    if (!effectiveFirst || (comparing && media.length === 0 && !second)) return;
+    if (!effectiveFirst) return;
     if (status !== 'authenticated') {
       router.push('/(tabs)/you');
       return;
     }
     analytics.track('perception_submission_started', {
-      test_type: media.length === 2 || comparing ? 'ab_choice' : 'single_perception',
+      test_type: media.length === 2 ? 'ab_choice' : 'single_perception',
       content_type: media.length > 0 ? 'image' : 'text',
     });
     begin({
       contentA: effectiveFirst,
-      contentB: second || null,
+      contentB: null,
       contextOverride: null,
       parentTestId: null,
       media: applyStableMediaOptions(media),
@@ -176,8 +166,6 @@ export default function HomeScreen() {
   const addPreparedMedia = async (source: SourceImage, replaceIndex: number | null) => {
     try {
       const nextItem = await createLocalPerceptionMedia(source);
-      setComparing(false);
-      setContentB('');
       setMedia((current) => {
         const next = [...current];
         if (replaceIndex !== null) {
@@ -288,7 +276,7 @@ export default function HomeScreen() {
         <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
           <View style={[styles.thresholdLine, { backgroundColor: colors.hairline }]} />
           <Reveal style={[styles.prompt, mediaMode && styles.mediaPrompt]}>
-            <View style={styles.promptTopLine}>
+            <View style={[styles.promptTopLine, mediaMode && styles.mediaPromptTopLine]}>
               <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
             </View>
             {!mediaMode ? (
@@ -301,9 +289,6 @@ export default function HomeScreen() {
                     { color: colors.text },
                   ]}>
                   What you gonna do?
-                </Text>
-                <Text maxFontSizeMultiplier={1.25} style={[styles.guidance, { color: colors.textSecondary }]}>
-                  Show it or type it.
                 </Text>
               </>
             ) : null}
@@ -328,22 +313,16 @@ export default function HomeScreen() {
           composerY.set(event.nativeEvent.layout.y);
           composerHeight.set(event.nativeEvent.layout.height);
         }}
-        style={[styles.composerWrap, composerStyle]}>
+        style={[styles.composerWrap, mediaMode && styles.mediaComposerWrap, composerStyle]}>
         <Reveal delay={110}>
           <PerceptionComposer
             ref={composerRef}
-            comparing={comparing}
             contentA={contentA}
-            contentB={contentB}
+            focused={composerFocused}
             media={media}
             compactMedia={compactMedia}
             onChangeA={setContentA}
-            onChangeB={setContentB}
             onCamera={media.length < 2 ? () => void openCamera() : undefined}
-            onComparingChange={(value) => {
-              setComparing(value);
-              if (!value) setContentB('');
-            }}
             onFocusChange={setComposerFocused}
             onPhotos={media.length < 2 ? () => void pickPhotos() : undefined}
             onRemoveMedia={removeMedia}
@@ -353,11 +332,6 @@ export default function HomeScreen() {
             onSubmit={submit}
           />
         </Reveal>
-        <Animated.View pointerEvents="none" style={[styles.supportingCopyWrap, supportingCopyStyle]}>
-          <Text style={[styles.supportingCopy, { color: colors.textSecondary }]}>
-            We’ll find the people whose take matters
-          </Text>
-        </Animated.View>
       </Animated.View>
       {cameraOpen ? (
         <AskCameraCapture
@@ -412,14 +386,13 @@ const styles = StyleSheet.create({
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.sm },
   homeContent: { flex: 1 },
   thresholdLine: { width: 34, height: 1, marginTop: space.xl },
-  prompt: { flex: 1, justifyContent: 'center', paddingTop: space.xl, paddingBottom: space.md },
+  prompt: { flex: 1, justifyContent: 'flex-end', paddingTop: space.xl, paddingBottom: space.xl },
   mediaPrompt: { justifyContent: 'flex-start', paddingTop: space.lg },
   promptTopLine: { minHeight: 28, marginBottom: space.md, justifyContent: 'center' },
+  mediaPromptTopLine: { marginBottom: 0 },
   eyebrow: { ...type.eyebrow },
-  title: { ...type.display, marginBottom: space.lg, maxWidth: 520, flexShrink: 1 },
+  title: { ...type.display, marginBottom: 0, maxWidth: 520, flexShrink: 1 },
   compactTitle: { fontSize: 43, lineHeight: 46 },
-  mediaTitle: { fontSize: 44, lineHeight: 47, maxWidth: 360 },
-  guidance: { ...type.body, maxWidth: 350 },
   composerWrap: {
     position: 'absolute',
     left: 0,
@@ -432,13 +405,8 @@ const styles = StyleSheet.create({
     paddingBottom: space.sm,
     zIndex: 2,
   },
-  supportingCopyWrap: {
-    position: 'absolute',
-    top: '100%',
-    left: layout.gutter,
-    right: layout.gutter,
-    paddingTop: space.md,
+  mediaComposerWrap: {
+    paddingHorizontal: space.sm,
   },
-  supportingCopy: { ...type.caption, textAlign: 'center' },
   backdrop: { zIndex: 1 },
 });
