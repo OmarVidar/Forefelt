@@ -1,4 +1,5 @@
 import { BlurView } from 'expo-blur';
+import { Image } from 'expo-image';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   Alert,
@@ -10,6 +11,7 @@ import {
   View,
   type LayoutChangeEvent,
   type ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   type AnimatedStyle,
@@ -74,6 +76,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     forwardedRef,
   ) {
     const { colors, isDark } = useForefeltTheme();
+    const { height: windowHeight, width: windowWidth } = useWindowDimensions();
     const reducedMotion = useReducedMotion();
     const reduceTransparency = useReduceTransparency();
     const firstInput = useRef<TextInput>(null);
@@ -203,11 +206,47 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
         {hasMedia ? (
           <Animated.View
             pointerEvents={focused ? 'auto' : 'none'}
-            style={[StyleSheet.absoluteFill, styles.mediaFocusBackdrop, focusBackdropStyle]}>
+            style={[
+              styles.mediaFocusBackdrop,
+              {
+                bottom: -(layout.tabBarHeight + windowHeight * 0.1),
+                height: windowHeight * 1.34,
+                left: -(windowWidth * 0.18 + space.sm),
+                width: windowWidth * 1.36,
+              },
+              focusBackdropStyle,
+            ]}>
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              pointerEvents="none"
+              style={StyleSheet.absoluteFill}>
+              {media.map((item, index) => (
+                <Image
+                  key={`focus-atmosphere-${item.localId}`}
+                  blurRadius={reduceTransparency ? 42 : 34}
+                  contentFit="cover"
+                  source={{ uri: item.uri }}
+                  style={[
+                    StyleSheet.absoluteFill,
+                    styles.atmosphereImage,
+                    {
+                      opacity: reduceTransparency
+                        ? media.length === 2 ? 0.16 : 0.22
+                        : media.length === 2 ? 0.32 : 0.48,
+                      transform: [
+                        { translateX: media.length === 2 ? (index === 0 ? -windowWidth * 0.1 : windowWidth * 0.1) : 0 },
+                        { scale: media.length === 2 ? 1.12 : 1.08 },
+                      ],
+                    },
+                  ]}
+                />
+              ))}
+            </View>
             {!reduceTransparency ? (
               <BlurView
                 blurMethod="dimezisBlurViewSdk31Plus"
-                intensity={68}
+                intensity={54}
                 pointerEvents="none"
                 style={StyleSheet.absoluteFill}
                 tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
@@ -218,11 +257,8 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
               style={[
                 StyleSheet.absoluteFill,
                 {
-                  backgroundColor: reduceTransparency
-                    ? colors.canvas
-                    : isDark
-                      ? 'rgba(0,0,0,0.18)'
-                      : 'rgba(244,243,239,0.16)',
+                  backgroundColor: colors.canvas,
+                  opacity: reduceTransparency ? 0.74 : isDark ? 0.56 : 0.6,
                 },
               ]}
             />
@@ -310,6 +346,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
 const styles = StyleSheet.create({
   root: {
     gap: space.sm,
+    overflow: 'visible',
   },
   emptyRoot: {
     minHeight: 248,
@@ -321,7 +358,12 @@ const styles = StyleSheet.create({
     minHeight: 0,
   },
   mediaFocusBackdrop: {
+    position: 'absolute',
+    overflow: 'hidden',
     zIndex: 1,
+  },
+  atmosphereImage: {
+    backfaceVisibility: 'hidden',
   },
   photoWell: {
     minHeight: 224,

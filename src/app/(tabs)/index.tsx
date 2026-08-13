@@ -105,6 +105,14 @@ export default function HomeScreen() {
     transform: [{ scale: interpolate(focusProgress.value, [0, 1], [1, 0.985]) }],
   }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
+  const mediaAtmosphereStyle = useAnimatedStyle(() => ({
+    opacity: focusProgress.value,
+    transform: [{
+      scale: reducedMotion
+        ? 1
+        : interpolate(focusProgress.value, [0, 1], [1.02, 1.075]),
+    }],
+  }), [reducedMotion]);
   const composerStyle = useAnimatedStyle(() => {
     const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
     const compositionHeight = composerHeight.value + FOCUSED_SUPPORT_HEIGHT * focusProgress.value;
@@ -341,7 +349,7 @@ export default function HomeScreen() {
             compactEmpty={compact}
             contentA={contentA}
             focused={composerFocused}
-            focusBackdropStyle={backdropStyle}
+            focusBackdropStyle={mediaAtmosphereStyle}
             media={media}
             onChangeA={setContentA}
             onCamera={media.length < 2 ? () => void openCamera() : undefined}
