@@ -7,6 +7,7 @@ import { Button } from '@/components/core/button';
 import { Screen } from '@/components/core/screen';
 import { layout, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 import type { PerceptionResult } from '@/features/perception/model';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { buildPerceptionRehearsalHandoff } from '@/features/perception/rehearsal-handoff';
@@ -67,6 +68,19 @@ export default function PerceptionResultsScreen() {
   }, [load, result]);
 
   const signal = useMemo(() => result ? perceptionSignal(result) : null, [result]);
+  const resultByOption = useMemo(() => {
+    if (!result) return {};
+    return Object.fromEntries(
+      result.options.map((option) => [
+        option.id,
+        {
+          count: option.count,
+          percentage: option.percentage,
+          label: option.label,
+        },
+      ]),
+    );
+  }, [result]);
 
   const revise = () => {
     if (!result) return;
@@ -75,6 +89,7 @@ export default function PerceptionResultsScreen() {
       contentB: result.contentB,
       contextOverride: result.displayContext,
       parentTestId: result.id,
+      media: [],
     });
     analytics.track('test_revised', { test_type: result.testType });
     router.push('/perception/revise');
@@ -141,6 +156,21 @@ export default function PerceptionResultsScreen() {
           <Text style={[styles.audience, { color: colors.textTertiary }]}>With {result.audience.description}</Text>
         </Reveal>
 
+        {result.media.length > 0 ? (
+          <View style={styles.mediaResult}>
+            <PerceptionMediaGrid
+              items={result.media.map((item) => ({
+                id: item.id,
+                url: item.url,
+                width: item.width,
+                height: item.height,
+                option: item.option,
+              }))}
+              resultByOption={result.media.length === 2 ? resultByOption : undefined}
+            />
+          </View>
+        ) : null}
+
         <View style={styles.breakdown}>
           {result.options.map((option) => (
             <View key={option.id} style={styles.resultRow}>
@@ -163,17 +193,19 @@ export default function PerceptionResultsScreen() {
           </View>
         ) : null}
 
-        <View style={[styles.contentCard, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-          <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>{result.testType === 'ab_choice' ? 'VERSION A' : 'YOU ASKED'}</Text>
-          <Text style={[styles.content, { color: colors.text }]}>{result.contentA}</Text>
-          {result.contentB ? (
-            <>
-              <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
-              <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>VERSION B</Text>
-              <Text style={[styles.content, { color: colors.text }]}>{result.contentB}</Text>
-            </>
-          ) : null}
-        </View>
+        {result.media.length === 0 ? (
+          <View style={[styles.contentCard, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+            <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>{result.testType === 'ab_choice' ? 'VERSION A' : 'YOU ASKED'}</Text>
+            <Text style={[styles.content, { color: colors.text }]}>{result.contentA}</Text>
+            {result.contentB ? (
+              <>
+                <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
+                <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>VERSION B</Text>
+                <Text style={[styles.content, { color: colors.text }]}>{result.contentB}</Text>
+              </>
+            ) : null}
+          </View>
+        ) : null}
 
         {error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
 
@@ -222,6 +254,7 @@ const styles = StyleSheet.create({
   sample: { ...type.body, marginTop: space.lg },
   audience: { ...type.caption, marginTop: space.xs },
   breakdown: { gap: space.xl, marginBottom: space['4xl'] },
+  mediaResult: { marginBottom: space['4xl'] },
   comparison: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: space.xl, marginBottom: space['4xl'], gap: space.lg },
   versionSignal: { gap: space.xxs },
   versionLabel: { ...type.caption },

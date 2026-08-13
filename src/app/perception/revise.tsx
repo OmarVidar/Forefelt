@@ -25,6 +25,7 @@ export default function PerceptionReviseScreen() {
       contentB: second || null,
       contextOverride: submission.contextOverride,
       parentTestId: submission.parentTestId,
+      media: [],
     });
     router.replace('/perception/confirm');
   };
@@ -42,6 +43,7 @@ export default function PerceptionReviseScreen() {
           comparing={comparing}
           contentA={contentA}
           contentB={contentB}
+          media={[]}
           onChangeA={setContentA}
           onChangeB={setContentB}
           onComparingChange={(value) => {

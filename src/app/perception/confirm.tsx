@@ -10,6 +10,11 @@ import { Screen } from '@/components/core/screen';
 import { layout, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
+import {
+  cleanupRegisteredPerceptionMedia,
+  uploadAndRegisterPerceptionMedia,
+} from '@/features/perception/media';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
@@ -18,7 +23,14 @@ import { ForefeltApiError } from '@/services/forefelt-http';
 export default function PerceptionConfirmScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { status } = useEntrySession();
-  const { submission, interpretation, begin, setInterpretation } = usePerceptionDraft();
+  const {
+    submission,
+    interpretation,
+    registeredMedia,
+    begin,
+    setInterpretation,
+    setRegisteredMedia,
+  } = usePerceptionDraft();
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(!interpretation);
   const [launching, setLaunching] = useState(false);
@@ -29,25 +41,42 @@ export default function PerceptionConfirmScreen() {
 
   useEffect(() => {
     if (!submission || interpretation || status !== 'authenticated') return;
+    const currentSubmission = submission;
     const sequence = ++requestSequence.current;
-    void forefeltApi
-      .interpretPerception({
-        idempotencyKey: submission.idempotencyKey,
-        contentA: submission.contentA,
-        contentB: submission.contentB,
-        contextOverride: submission.contextOverride,
-      })
-      .then((value) => {
-        if (sequence !== requestSequence.current) return;
-        setInterpretation(value);
-        analytics.track('interpretation_completed', {
-          test_type: value.interpretation.testType,
-          clarification: value.interpretation.requiresClarification,
+    async function prepare() {
+      const media =
+        registeredMedia ??
+        await uploadAndRegisterPerceptionMedia({
+          media: currentSubmission.media,
+          draftId: currentSubmission.idempotencyKey,
         });
+      if (sequence !== requestSequence.current) return;
+
+      const value = await forefeltApi.interpretPerception({
+        idempotencyKey: currentSubmission.idempotencyKey,
+        contentA: currentSubmission.contentA,
+        contentB: currentSubmission.contentB,
+        contextOverride: currentSubmission.contextOverride,
+        media,
+      });
+      if (sequence !== requestSequence.current) return;
+      setRegisteredMedia(media);
+      setInterpretation(value);
+      analytics.track('interpretation_completed', {
+        test_type: value.interpretation.testType,
+        clarification: value.interpretation.requiresClarification,
+      });
+    }
+
+    void prepare()
+      .then((value) => {
+        void value;
       })
       .catch(() => {
         if (sequence !== requestSequence.current) return;
-        setError('Couldn’t prepare this. Your words are still here.');
+        setError(currentSubmission.media.length > 0
+          ? 'Couldn’t prepare this. Your photo is still here.'
+          : 'Couldn’t prepare this. Your words are still here.');
       })
       .finally(() => {
         if (sequence === requestSequence.current) setLoading(false);
@@ -55,7 +84,15 @@ export default function PerceptionConfirmScreen() {
     return () => {
       requestSequence.current += 1;
     };
-  }, [attempt, interpretation, setInterpretation, status, submission]);
+  }, [
+    attempt,
+    interpretation,
+    registeredMedia,
+    setInterpretation,
+    setRegisteredMedia,
+    status,
+    submission,
+  ]);
 
   if (!submission) {
     return (
@@ -85,6 +122,7 @@ export default function PerceptionConfirmScreen() {
 
   const chooseClarification = (answer: string) => {
     analytics.track('clarification_requested', { answered: true });
+    void cleanupRegisteredPerceptionMedia(registeredMedia);
     setLoading(true);
     setError(null);
     begin({
@@ -92,6 +130,7 @@ export default function PerceptionConfirmScreen() {
       contentB: submission.contentB,
       contextOverride: answer,
       parentTestId: submission.parentTestId,
+      media: submission.media,
     });
   };
 
@@ -100,6 +139,7 @@ export default function PerceptionConfirmScreen() {
     if (!next) return;
     Keyboard.dismiss();
     setEditingContext(false);
+    void cleanupRegisteredPerceptionMedia(registeredMedia);
     setLoading(true);
     setError(null);
     begin({
@@ -107,6 +147,7 @@ export default function PerceptionConfirmScreen() {
       contentB: submission.contentB,
       contextOverride: next,
       parentTestId: submission.parentTestId,
+      media: submission.media,
     });
   };
 
@@ -139,7 +180,11 @@ export default function PerceptionConfirmScreen() {
   return (
     <Screen contentStyle={styles.screen}>
       <View style={styles.topBar}>
-        <BackButton onPress={() => router.back()} />
+        <BackButton onPress={() => {
+          void cleanupRegisteredPerceptionMedia(registeredMedia);
+          setRegisteredMedia(null);
+          router.back();
+        }} />
         <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>ASK PEOPLE</Text>
       </View>
 
@@ -176,10 +221,28 @@ export default function PerceptionConfirmScreen() {
           <Text style={[styles.title, { color: colors.text }]}>Here’s the read.</Text>
           <View style={[styles.contentCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>
-              {interpretation.interpretation.testType === 'ab_choice' ? 'A / B' : 'WHAT PEOPLE SEE'}
+              {submission.media.length === 2
+                ? 'A / B'
+                : submission.media.length === 1
+                  ? 'PHOTO'
+                  : interpretation.interpretation.testType === 'ab_choice'
+                    ? 'A / B'
+                    : 'WHAT PEOPLE SEE'}
             </Text>
-            <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentA}</Text>
-            {interpretation.sanitizedContentB ? (
+            {submission.media.length > 0 ? (
+              <PerceptionMediaGrid
+                items={submission.media.map((item) => ({
+                  id: item.localId,
+                  uri: item.uri,
+                  width: item.width,
+                  height: item.height,
+                  option: item.option,
+                }))}
+              />
+            ) : (
+              <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentA}</Text>
+            )}
+            {interpretation.sanitizedContentB && submission.media.length === 0 ? (
               <>
                 <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
                 <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentB}</Text>
@@ -228,7 +291,11 @@ export default function PerceptionConfirmScreen() {
         <View style={styles.footer}>
           {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
           <PrimaryButton label="Ask people" loading={launching} onPress={() => void launch()} />
-          <Text style={[styles.footnote, { color: colors.textTertiary }]}>Only the text shown above is shared anonymously.</Text>
+          <Text style={[styles.footnote, { color: colors.textTertiary }]}>
+            {submission.media.length > 0
+              ? 'Matched people will see this anonymously to answer.'
+              : 'Only the text shown above is shared anonymously.'}
+          </Text>
         </View>
       ) : null}
     </Screen>

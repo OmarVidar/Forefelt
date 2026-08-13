@@ -9,7 +9,9 @@ import type {
   JudgeTest,
   PerceptionHistoryItem,
   PerceptionInterpretationResponse,
+  PerceptionMedia,
   PerceptionResult,
+  RegisteredPerceptionMedia,
 } from '@/features/perception/model';
 import { ForefeltApiError, forefeltRequest } from '@/services/forefelt-http';
 
@@ -134,13 +136,30 @@ export const forefeltApi = {
     contentA: string;
     contentB?: string | null;
     contextOverride?: string | null;
+    media?: RegisteredPerceptionMedia[];
   }) {
     return protectedRequest<PerceptionInterpretationResponse>('/v1/perception/interpret', {
       idempotencyKey: input.idempotencyKey,
       contentA: input.contentA,
       contentB: input.contentB ?? null,
       contextOverride: input.contextOverride ?? null,
+      media: (input.media ?? []).map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        option: item.option,
+      })),
     });
+  },
+
+  async registerPerceptionMedia(input: {
+    objectPath: string;
+    width: number;
+    height: number;
+  }) {
+    return protectedRequest<{ media: PerceptionMedia & { status: string } }>(
+      '/v1/perception/media/register',
+      input,
+    );
   },
 
   async launchPerceptionTest(input: {

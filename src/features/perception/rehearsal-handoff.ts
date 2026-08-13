@@ -13,6 +13,17 @@ export function buildPerceptionRehearsalHandoff(result: PerceptionResult): strin
       originalSubmission: {
         versionA: result.contentA,
         versionB: result.contentB,
+        contentType: result.contentType,
+        question: result.question,
+        media:
+          result.media.length > 0
+            ? result.media.map((item) => ({
+                kind: item.kind,
+                option: item.option,
+                width: item.width,
+                height: item.height,
+              }))
+            : [],
       },
       inferredContext: result.inferredContext,
       userObjective: result.userObjective,
@@ -36,7 +47,12 @@ export function summarizePerceptionRehearsalHandoff(value: string): string {
 
   try {
     const parsed = JSON.parse(value.slice(PERCEPTION_REHEARSAL_HANDOFF_PREFIX.length)) as {
-      originalSubmission?: { versionA?: unknown; versionB?: unknown };
+      originalSubmission?: {
+        versionA?: unknown;
+        versionB?: unknown;
+        contentType?: unknown;
+        question?: unknown;
+      };
       inferredContext?: unknown;
       userObjective?: unknown;
     };
@@ -48,6 +64,9 @@ export function summarizePerceptionRehearsalHandoff(value: string): string {
         : null,
       typeof parsed.originalSubmission?.versionB === 'string'
         ? `Alternative: ${parsed.originalSubmission.versionB}`
+        : null,
+      parsed.originalSubmission?.contentType === 'image' && typeof parsed.originalSubmission.question === 'string'
+        ? `Ask: ${parsed.originalSubmission.question}`
         : null,
     ].filter((part): part is string => Boolean(part));
     return parts.join('. ').slice(0, 500);

@@ -21,8 +21,9 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "NSCameraUsageDescription": "Forefelt uses your front camera only for your local self-view during a Video Call rehearsal. It does not record or upload video.",
+        "NSCameraUsageDescription": "Forefelt uses your camera so you can quickly ask people about what you're seeing.",
         "NSMicrophoneUsageDescription": "Forefelt uses your microphone only when you choose to speak a situation, rehearsal, or debrief out loud.",
+        "NSPhotoLibraryUsageDescription": "Forefelt uses selected photos so people can help you decide.",
         "NSSpeechRecognitionUsageDescription": "Forefelt turns what you choose to say into editable text. Recognition stays on this device where supported."
       }
     },
@@ -70,9 +71,15 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Forefelt uses your front camera only for your local self-view during a Video Call rehearsal.",
+          "cameraPermission": "Forefelt uses your camera so you can quickly ask people about what you're seeing.",
           "microphonePermission": "Forefelt uses your microphone for spoken rehearsals.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Forefelt uses selected photos so people can help you decide."
         }
       ],
       "expo-font"

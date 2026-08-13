@@ -8,21 +8,28 @@ import {
   useState,
 } from 'react';
 
-import type { PerceptionInterpretationResponse } from '@/features/perception/model';
+import type {
+  LocalPerceptionMedia,
+  PerceptionInterpretationResponse,
+  RegisteredPerceptionMedia,
+} from '@/features/perception/model';
 
 type PerceptionSubmission = {
   contentA: string;
   contentB: string | null;
   contextOverride: string | null;
   parentTestId: string | null;
+  media: LocalPerceptionMedia[];
   idempotencyKey: string;
 };
 
 type PerceptionDraftContextValue = {
   submission: PerceptionSubmission | null;
   interpretation: PerceptionInterpretationResponse | null;
+  registeredMedia: RegisteredPerceptionMedia[] | null;
   begin: (input: Omit<PerceptionSubmission, 'idempotencyKey'>) => void;
   setInterpretation: (value: PerceptionInterpretationResponse | null) => void;
+  setRegisteredMedia: (value: RegisteredPerceptionMedia[] | null) => void;
   clear: () => void;
 };
 
@@ -31,20 +38,23 @@ const PerceptionDraftContext = createContext<PerceptionDraftContextValue | null>
 export function PerceptionDraftProvider({ children }: PropsWithChildren) {
   const [submission, setSubmission] = useState<PerceptionSubmission | null>(null);
   const [interpretation, setInterpretation] = useState<PerceptionInterpretationResponse | null>(null);
+  const [registeredMedia, setRegisteredMedia] = useState<RegisteredPerceptionMedia[] | null>(null);
 
   const begin = useCallback((input: Omit<PerceptionSubmission, 'idempotencyKey'>) => {
     setSubmission({ ...input, idempotencyKey: Crypto.randomUUID() });
     setInterpretation(null);
+    setRegisteredMedia(null);
   }, []);
 
   const clear = useCallback(() => {
     setSubmission(null);
     setInterpretation(null);
+    setRegisteredMedia(null);
   }, []);
 
   const value = useMemo(
-    () => ({ submission, interpretation, begin, setInterpretation, clear }),
-    [begin, clear, interpretation, submission],
+    () => ({ submission, interpretation, registeredMedia, begin, setInterpretation, setRegisteredMedia, clear }),
+    [begin, clear, interpretation, registeredMedia, submission],
   );
 
   return <PerceptionDraftContext.Provider value={value}>{children}</PerceptionDraftContext.Provider>;

@@ -9,6 +9,7 @@ import { layout, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 import type { JudgeTest } from '@/features/perception/model';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
@@ -167,23 +168,42 @@ export default function JudgeScreen() {
             <Text style={[styles.context, { color: colors.textSecondary }]}>{test.displayContext}</Text>
             <Text style={[styles.question, { color: colors.text }]}>{test.question}</Text>
 
-            <View style={styles.contentStack}>
-              <ContentCard label={test.contentB ? 'A' : null} text={test.contentA} />
-              {test.contentB ? <ContentCard label="B" text={test.contentB} /> : null}
-            </View>
+            {test.media.length > 0 ? (
+              <PerceptionMediaGrid
+                items={test.media.map((item) => ({
+                  id: item.id,
+                  url: item.url,
+                  width: item.width,
+                  height: item.height,
+                  option: item.option,
+                }))}
+                onPressOption={
+                  test.media.length === 2 && test.testType === 'ab_choice' && !submitting
+                    ? (optionId) => void respond(optionId)
+                    : undefined
+                }
+              />
+            ) : (
+              <View style={styles.contentStack}>
+                <ContentCard label={test.contentB ? 'A' : null} text={test.contentA} />
+                {test.contentB ? <ContentCard label="B" text={test.contentB} /> : null}
+              </View>
+            )}
 
-            <View style={styles.options}>
-              {test.responseOptions.map((option) => (
-                <Button
-                  key={option.id}
-                  disabled={submitting}
-                  label={option.label}
-                  onPress={() => void respond(option.id)}
-                  showArrow={false}
-                  variant="secondary"
-                />
-              ))}
-            </View>
+            {test.media.length === 2 && test.testType === 'ab_choice' ? null : (
+              <View style={styles.options}>
+                {test.responseOptions.map((option) => (
+                  <Button
+                    key={option.id}
+                    disabled={submitting}
+                    label={option.label}
+                    onPress={() => void respond(option.id)}
+                    showArrow={false}
+                    variant="secondary"
+                  />
+                ))}
+              </View>
+            )}
 
             {error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
             <View style={styles.actions}>

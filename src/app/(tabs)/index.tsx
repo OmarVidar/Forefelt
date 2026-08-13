@@ -2,7 +2,9 @@ import { router, useFocusEffect } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Keyboard,
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -21,6 +23,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Camera, type CameraCapturedPicture } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
 
 import { Screen } from '@/components/core/screen';
 import { layout, space, type } from '@/design/tokens';
@@ -30,6 +34,13 @@ import {
   PerceptionComposer,
   type PerceptionComposerHandle,
 } from '@/features/perception/components/perception-composer';
+import { AskCameraCapture } from '@/features/perception/components/ask-camera-capture';
+import {
+  applyStableMediaOptions,
+  createLocalPerceptionMedia,
+  type SourceImage,
+} from '@/features/perception/media';
+import type { LocalPerceptionMedia } from '@/features/perception/model';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { Reveal } from '@/motion/reveal';
@@ -46,6 +57,9 @@ export default function HomeScreen() {
   const [contentA, setContentA] = useState('');
   const [contentB, setContentB] = useState('');
   const [comparing, setComparing] = useState(false);
+  const [media, setMedia] = useState<LocalPerceptionMedia[]>([]);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusedRef = useRef(false);
@@ -56,6 +70,13 @@ export default function HomeScreen() {
   const composerY = useSharedValue(0);
   const composerHeight = useSharedValue(142);
   const compact = width < 380 || height < 720;
+  const composerSpacerHeight = media.length === 0
+    ? comparing
+      ? 246
+      : 154
+    : media.length === 1
+      ? 560
+      : 430;
 
   useEffect(() => {
     focusedRef.current = composerFocused;
@@ -112,25 +133,123 @@ export default function HomeScreen() {
 
   const submit = () => {
     const first = contentA.trim();
-    const second = comparing ? contentB.trim() : '';
-    if (!first || (comparing && !second)) return;
+    const second = comparing && media.length === 0 ? contentB.trim() : '';
+    if (!first || (comparing && media.length === 0 && !second)) return;
     if (status !== 'authenticated') {
       router.push('/(tabs)/you');
       return;
     }
     analytics.track('perception_submission_started', {
-      test_type: comparing ? 'ab_choice' : 'single_perception',
-      content_type: 'text',
+      test_type: media.length === 2 || comparing ? 'ab_choice' : 'single_perception',
+      content_type: media.length > 0 ? 'image' : 'text',
     });
     begin({
-      contentA: first,
+      contentA: media.length === 2 ? first || 'Which one?' : first,
       contentB: second || null,
       contextOverride: null,
       parentTestId: null,
+      media: applyStableMediaOptions(media),
     });
     focusedRef.current = false;
     setComposerFocused(false);
     requestAnimationFrame(() => router.push('/perception/confirm'));
+  };
+
+  const showPermissionDenied = (kind: 'camera' | 'photos') => {
+    Alert.alert(
+      kind === 'camera' ? 'Camera is off' : 'Photos are off',
+      kind === 'camera'
+        ? 'Turn on camera access to capture what you want people to judge.'
+        : 'Turn on photo access to choose images for your Ask.',
+      [
+        { text: 'Keep typing', style: 'cancel' },
+        { text: 'Settings', onPress: () => void Linking.openSettings() },
+      ],
+    );
+  };
+
+  const addPreparedMedia = async (source: SourceImage, replaceIndex: number | null) => {
+    try {
+      const nextItem = await createLocalPerceptionMedia(source);
+      setComparing(false);
+      setContentB('');
+      setMedia((current) => {
+        const next = [...current];
+        if (replaceIndex !== null) {
+          next[replaceIndex] = nextItem;
+          return applyStableMediaOptions(next.slice(0, 2));
+        }
+        return applyStableMediaOptions([...next, nextItem].slice(0, 2));
+      });
+    } catch {
+      Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
+    }
+  };
+
+  const openCamera = async (replaceIndex: number | null = null) => {
+    const permission = await Camera.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      showPermissionDenied('camera');
+      return;
+    }
+    setReplaceMediaIndex(replaceIndex);
+    setCameraOpen(true);
+  };
+
+  const pickPhotos = async (replaceIndex: number | null = null) => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync(false);
+    if (!permission.granted) {
+      showPermissionDenied('photos');
+      return;
+    }
+    const remainingSlots = replaceIndex === null ? Math.max(0, 2 - media.length) : 1;
+    if (remainingSlots < 1) return;
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: remainingSlots > 1,
+      selectionLimit: remainingSlots,
+      quality: 1,
+    });
+    if (result.canceled) return;
+    const assets = result.assets.slice(0, remainingSlots);
+    for (const [offset, asset] of assets.entries()) {
+      await addPreparedMedia(
+        {
+          uri: asset.uri,
+          width: asset.width,
+          height: asset.height,
+        },
+        replaceIndex === null ? null : replaceIndex + offset,
+      );
+    }
+  };
+
+  const removeMedia = (index: number) => {
+    setMedia((current) => applyStableMediaOptions(current.filter((_, itemIndex) => itemIndex !== index)));
+  };
+
+  const swapMedia = () => {
+    setMedia((current) => {
+      if (current.length !== 2) return current;
+      const first = current[0];
+      const second = current[1];
+      if (!first || !second) return current;
+      return applyStableMediaOptions([second, first]);
+    });
+  };
+
+  const capturePhoto = (photo: CameraCapturedPicture) => {
+    const index = replaceMediaIndex;
+    setCameraOpen(false);
+    setReplaceMediaIndex(null);
+    void addPreparedMedia(
+      {
+        uri: photo.uri,
+        width: photo.width,
+        height: photo.height,
+      },
+      index,
+    );
   };
 
   return (
@@ -161,7 +280,7 @@ export default function HomeScreen() {
             </Text>
           </Reveal>
         </Animated.View>
-        <View style={{ height: comparing ? 246 : 154 }} />
+        <View style={{ height: composerSpacerHeight }} />
       </Screen>
 
       <FocusBackdrop
@@ -187,13 +306,20 @@ export default function HomeScreen() {
             comparing={comparing}
             contentA={contentA}
             contentB={contentB}
+            media={media}
             onChangeA={setContentA}
             onChangeB={setContentB}
+            onCamera={media.length < 2 ? () => void openCamera() : undefined}
             onComparingChange={(value) => {
               setComparing(value);
               if (!value) setContentB('');
             }}
             onFocusChange={setComposerFocused}
+            onPhotos={media.length < 2 ? () => void pickPhotos() : undefined}
+            onRemoveMedia={removeMedia}
+            onReplaceMedia={(index) => void pickPhotos(index)}
+            onRetakeMedia={(index) => void openCamera(index)}
+            onSwapMedia={swapMedia}
             onSubmit={submit}
           />
         </Reveal>
@@ -203,6 +329,21 @@ export default function HomeScreen() {
           </Text>
         </Animated.View>
       </Animated.View>
+      {cameraOpen ? (
+        <AskCameraCapture
+          onCancel={() => {
+            setCameraOpen(false);
+            setReplaceMediaIndex(null);
+          }}
+          onCapture={capturePhoto}
+          onPhotos={() => {
+            const index = replaceMediaIndex;
+            setCameraOpen(false);
+            setReplaceMediaIndex(null);
+            void pickPhotos(index);
+          }}
+        />
+      ) : null}
     </View>
   );
 }

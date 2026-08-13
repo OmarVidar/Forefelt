@@ -6,15 +6,24 @@ import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { transitionHaptic } from '@/lib/haptics';
+import type { LocalPerceptionMedia } from '@/features/perception/model';
+import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 
 type Props = {
   contentA: string;
   contentB: string;
   comparing: boolean;
+  media: LocalPerceptionMedia[];
   onChangeA: (value: string) => void;
   onChangeB: (value: string) => void;
+  onCamera?: () => void;
   onComparingChange: (value: boolean) => void;
   onFocusChange?: (focused: boolean) => void;
+  onPhotos?: () => void;
+  onRemoveMedia?: (index: number) => void;
+  onReplaceMedia?: (index: number) => void;
+  onRetakeMedia?: (index: number) => void;
+  onSwapMedia?: () => void;
   onSubmit: () => void;
 };
 
@@ -29,10 +38,17 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
       contentA,
       contentB,
       comparing,
+      media,
       onChangeA,
       onChangeB,
+      onCamera,
       onComparingChange,
       onFocusChange,
+      onPhotos,
+      onRemoveMedia,
+      onReplaceMedia,
+      onRetakeMedia,
+      onSwapMedia,
       onSubmit,
     },
     forwardedRef,
@@ -40,7 +56,9 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     const { colors, isDark } = useForefeltTheme();
     const firstInput = useRef<TextInput>(null);
     const secondInput = useRef<TextInput>(null);
-    const canSubmit = Boolean(contentA.trim()) && (!comparing || Boolean(contentB.trim()));
+    const mediaComparison = media.length === 2;
+    const textComparison = comparing && media.length === 0;
+    const canSubmit = Boolean(contentA.trim()) && (!textComparison || Boolean(contentB.trim()));
 
     useImperativeHandle(forwardedRef, () => ({
       blur: () => {
@@ -65,9 +83,22 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
         materialStyle="regular"
         style={[styles.editor, { borderColor: colors.border }]}>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]} />
+        <PerceptionMediaGrid
+          items={media.map((item) => ({
+            id: item.localId,
+            uri: item.uri,
+            width: item.width,
+            height: item.height,
+            option: item.option,
+          }))}
+          onRemove={onRemoveMedia}
+          onReplace={onReplaceMedia}
+          onRetake={onRetakeMedia}
+          onSwap={mediaComparison ? onSwapMedia : undefined}
+        />
         <TextInput
           ref={firstInput}
-          accessibilityLabel={comparing ? 'Version A' : 'What you want help deciding'}
+          accessibilityLabel={textComparison ? 'Version A' : 'What you want help deciding'}
           autoCapitalize="sentences"
           enablesReturnKeyAutomatically
           keyboardAppearance={isDark ? 'dark' : 'light'}
@@ -77,7 +108,15 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
           onChangeText={onChangeA}
           onFocus={() => onFocusChange?.(true)}
           onSubmitEditing={submit}
-          placeholder={comparing ? 'Version A' : 'Type what you’re choosing or about to do…'}
+          placeholder={
+            media.length === 2
+              ? 'Which one?'
+              : media.length === 1
+                ? 'What do you want to know?'
+                : textComparison
+                  ? 'Version A'
+                  : 'Type what you’re choosing or about to do…'
+          }
           placeholderTextColor={colors.textTertiary}
           returnKeyType="send"
           selectionColor={colors.text}
@@ -88,7 +127,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
           value={contentA}
         />
 
-        {comparing ? (
+        {textComparison ? (
           <View style={[styles.second, { borderTopColor: colors.hairline }]}>
             <TextInput
               ref={secondInput}
@@ -116,15 +155,41 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
         ) : null}
 
         <View style={styles.toolbar}>
-          <Pressable
-            accessibilityLabel={comparing ? 'Use one version' : 'Compare two versions'}
-            accessibilityRole="button"
-            onPress={() => onComparingChange(!comparing)}
-            style={({ pressed }) => [styles.compare, pressed && styles.pressed]}>
-            <Text style={[styles.compareLabel, { color: colors.textSecondary }]}>
-              {comparing ? 'One version' : 'Compare A / B'}
-            </Text>
-          </Pressable>
+          <View style={styles.mediaActions}>
+            {onCamera ? (
+              <Pressable
+                accessibilityLabel="Open camera"
+                accessibilityRole="button"
+                onPress={onCamera}
+                style={({ pressed }) => [styles.mediaAction, { borderColor: colors.border }, pressed && styles.pressed]}>
+                <ForefeltIcon color={colors.textSecondary} name={icons.camera} size={17} />
+                <Text style={[styles.compareLabel, { color: colors.textSecondary }]}>
+                  {media.length === 1 ? 'Add B' : 'Camera'}
+                </Text>
+              </Pressable>
+            ) : null}
+            {onPhotos ? (
+              <Pressable
+                accessibilityLabel="Choose photos"
+                accessibilityRole="button"
+                onPress={onPhotos}
+                style={({ pressed }) => [styles.mediaAction, { borderColor: colors.border }, pressed && styles.pressed]}>
+                <ForefeltIcon color={colors.textSecondary} name={icons.photo} size={17} />
+                <Text style={[styles.compareLabel, { color: colors.textSecondary }]}>Photos</Text>
+              </Pressable>
+            ) : null}
+            {media.length === 0 ? (
+              <Pressable
+                accessibilityLabel={comparing ? 'Use one version' : 'Compare two versions'}
+                accessibilityRole="button"
+                onPress={() => onComparingChange(!comparing)}
+                style={({ pressed }) => [styles.compare, pressed && styles.pressed]}>
+                <Text style={[styles.compareLabel, { color: colors.textSecondary }]}>
+                  {comparing ? 'One version' : 'Compare A / B'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
           <Pressable
             accessibilityLabel="Ask real people"
             accessibilityRole="button"
@@ -159,6 +224,7 @@ const styles = StyleSheet.create({
     maxHeight: 128,
     padding: 0,
     paddingBottom: space.sm,
+    marginTop: space.sm,
   },
   second: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -169,6 +235,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  mediaActions: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    flexWrap: 'wrap',
+  },
+  mediaAction: {
+    minHeight: 38,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    paddingHorizontal: space.sm,
   },
   compare: {
     minHeight: layout.minimumTouchTarget,
