@@ -196,7 +196,12 @@ export function PerceptionMediaGrid({
             styles.hinge,
             showCompareSlot && items.length === 1 ? styles.hingeAsymmetric : styles.hingeCentered,
           ]}>
-          <ForefeltMaterial materialStyle="regular" style={styles.hingeMaterialStatic}>
+          <ForefeltMaterial
+            materialStyle="regular"
+            style={[
+              styles.hingeMaterialStatic,
+              { backgroundColor: colors.surfaceStrong, borderColor: colors.border },
+            ]}>
             <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
           </ForefeltMaterial>
         </View>
@@ -468,6 +473,11 @@ const styles = StyleSheet.create({
     marginLeft: -24,
     marginTop: -22,
     zIndex: 4,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 5,
   },
   hingeCentered: {
     left: '50%',
@@ -477,17 +487,20 @@ const styles = StyleSheet.create({
   },
   hingeMaterialStatic: {
     width: 44,
-    height: 36,
+    height: 38,
     marginLeft: 2,
-    marginTop: 4,
+    marginTop: 3,
     borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
   orText: {
     ...type.eyebrow,
-    fontSize: 9,
-    lineHeight: 11,
+    fontSize: 10,
+    lineHeight: 12,
+    letterSpacing: 1.8,
+    fontWeight: '700',
   },
   resultRead: {
     position: 'absolute',
