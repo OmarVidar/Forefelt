@@ -16,7 +16,6 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 
-import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { motion, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
@@ -47,7 +46,6 @@ type Props = {
   onRemove?: (index: number) => void;
   onReplace?: (index: number) => void;
   onRetake?: (index: number) => void;
-  onSwap?: () => void;
 };
 
 export function PerceptionMediaGrid({
@@ -63,14 +61,12 @@ export function PerceptionMediaGrid({
   onRemove,
   onReplace,
   onRetake,
-  onSwap,
 }: Props) {
   const { colors } = useForefeltTheme();
   const { height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const comparing = items.length === 2 || showCompareSlot;
   const editable = Boolean(onRemove || onReplace || onRetake);
-  const canSwap = Boolean(onSwap && items.length === 2);
   const hasResult = Boolean(resultByOption && Object.keys(resultByOption).length > 0);
   const topCount = hasResult
     ? Math.max(...Object.values(resultByOption ?? {}).map((result) => result.count))
@@ -114,13 +110,11 @@ export function PerceptionMediaGrid({
             onRemove,
             onReplace,
             onRetake,
-            onSwap: canSwap ? onSwap : undefined,
           });
         const accessibilityActions = [
           ...(onRetake ? [{ name: 'retake', label: 'Retake' }] : []),
           ...(onReplace ? [{ name: 'replace', label: 'Replace' }] : []),
           ...(onRemove ? [{ name: 'remove', label: 'Remove' }] : []),
-          ...(canSwap ? [{ name: 'swap', label: 'Swap choices' }] : []),
         ];
 
         return (
@@ -142,9 +136,6 @@ export function PerceptionMediaGrid({
                   break;
                 case 'remove':
                   onRemove?.(index);
-                  break;
-                case 'swap':
-                  onSwap?.();
                   break;
                 default:
                   break;
@@ -198,32 +189,16 @@ export function PerceptionMediaGrid({
 
       {comparing ? (
         <View
-          pointerEvents="box-none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
           style={[
             styles.hinge,
             showCompareSlot && items.length === 1 ? styles.hingeAsymmetric : styles.hingeCentered,
           ]}>
-          {canSwap ? (
-            <Pressable
-              accessibilityHint="Swaps THIS and THAT."
-              accessibilityLabel="Swap choices"
-              accessibilityRole="button"
-              onPress={onSwap}
-              style={styles.hingePressable}>
-              <ForefeltMaterial interactive materialStyle="regular" style={styles.hingeMaterial}>
-                <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
-                <ForefeltIcon color={colors.textSecondary} name={icons.swap} size={11} />
-              </ForefeltMaterial>
-            </Pressable>
-          ) : (
-            <ForefeltMaterial
-              accessibilityLabel="or"
-              accessible
-              materialStyle="regular"
-              style={styles.hingeMaterialStatic}>
-              <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
-            </ForefeltMaterial>
-          )}
+          <ForefeltMaterial materialStyle="regular" style={styles.hingeMaterialStatic}>
+            <Text style={[styles.orText, { color: colors.text }]}>OR</Text>
+          </ForefeltMaterial>
         </View>
       ) : null}
     </View>
@@ -363,19 +338,16 @@ function openPhotoActions({
   onRemove,
   onReplace,
   onRetake,
-  onSwap,
 }: {
   index: number;
   label: string | null;
   onRemove?: (index: number) => void;
   onReplace?: (index: number) => void;
   onRetake?: (index: number) => void;
-  onSwap?: () => void;
 }) {
   Alert.alert(label ? `Edit ${label.toLowerCase()}` : 'Edit photo', undefined, [
     ...(onRetake ? [{ text: 'Retake', onPress: () => onRetake(index) }] : []),
     ...(onReplace ? [{ text: 'Replace', onPress: () => onReplace(index) }] : []),
-    ...(onSwap ? [{ text: 'Swap choices', onPress: onSwap }] : []),
     ...(onRemove ? [{ text: 'Remove', style: 'destructive' as const, onPress: () => onRemove(index) }] : []),
     { text: 'Cancel', style: 'cancel' },
   ]);
@@ -502,18 +474,6 @@ const styles = StyleSheet.create({
   },
   hingeAsymmetric: {
     left: '69%',
-  },
-  hingePressable: {
-    width: 48,
-    height: 44,
-  },
-  hingeMaterial: {
-    width: 48,
-    height: 44,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
   },
   hingeMaterialStatic: {
     width: 44,

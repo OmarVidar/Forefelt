@@ -1,18 +1,35 @@
+import { BlurView } from 'expo-blur';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Alert, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import {
+  Alert,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type LayoutChangeEvent,
+  type ViewStyle,
+} from 'react-native';
+import Animated, {
+  type AnimatedStyle,
+  FadeIn,
+  LinearTransition,
+} from 'react-native-reanimated';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
+import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { transitionHaptic } from '@/lib/haptics';
 import type { LocalPerceptionMedia } from '@/features/perception/model';
 import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 
 type Props = {
   contentA: string;
-  compactMedia?: boolean;
+  focusBackdropStyle?: AnimatedStyle<ViewStyle>;
   focused?: boolean;
   media: LocalPerceptionMedia[];
   onChangeA: (value: string) => void;
@@ -22,8 +39,10 @@ type Props = {
   onRemoveMedia?: (index: number) => void;
   onReplaceMedia?: (index: number) => void;
   onRetakeMedia?: (index: number) => void;
-  onSwapMedia?: () => void;
+  onDismissFocus?: () => void;
+  onQuestionLayout?: (event: LayoutChangeEvent) => void;
   onSubmit: () => void;
+  questionAnimatedStyle?: AnimatedStyle<ViewStyle>;
 };
 
 export type PerceptionComposerHandle = {
@@ -35,7 +54,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
   function PerceptionComposer(
     {
       contentA,
-      compactMedia = false,
+      focusBackdropStyle,
       focused = false,
       media,
       onChangeA,
@@ -45,13 +64,16 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
       onRemoveMedia,
       onReplaceMedia,
       onRetakeMedia,
-      onSwapMedia,
+      onDismissFocus,
+      onQuestionLayout,
       onSubmit,
+      questionAnimatedStyle,
     },
     forwardedRef,
   ) {
     const { colors, isDark } = useForefeltTheme();
     const reducedMotion = useReducedMotion();
+    const reduceTransparency = useReduceTransparency();
     const firstInput = useRef<TextInput>(null);
     const mediaComparison = media.length === 2;
     const hasMedia = media.length > 0;
@@ -109,7 +131,6 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
         {hasMedia ? (
           <Animated.View entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}>
             <PerceptionMediaGrid
-              compact={compactMedia || focused}
               items={media.map((item) => ({
                 id: item.localId,
                 uri: item.uri,
@@ -122,7 +143,6 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
               onRemove={onRemoveMedia}
               onReplace={onReplaceMedia}
               onRetake={onRetakeMedia}
-              onSwap={mediaComparison ? onSwapMedia : undefined}
               showCompareSlot={media.length === 1}
             />
           </Animated.View>
@@ -168,60 +188,103 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
           </Pressable>
         )}
 
-        <View
-          style={[
-            styles.questionPanel,
-            hasMedia && styles.questionPanelWithMedia,
-            focused && styles.questionPanelFocused,
-            {
-              backgroundColor: hasMedia ? 'transparent' : colors.surface,
-              borderColor: hasMedia ? colors.hairline : colors.border,
-            },
-          ]}>
-          <TextInput
-            ref={firstInput}
-            accessibilityHint={mediaComparison && !contentA.trim() ? 'If left blank, Forefelt will ask Which one?' : undefined}
-            accessibilityLabel="What you want to ask people"
-            autoCapitalize="sentences"
-            enablesReturnKeyAutomatically
-            keyboardAppearance={isDark ? 'dark' : 'light'}
-            maxLength={2000}
-            multiline
-            onBlur={() => onFocusChange?.(false)}
-            onChangeText={onChangeA}
-            onFocus={() => onFocusChange?.(true)}
-            onSubmitEditing={submit}
-            placeholder={placeholder}
-            placeholderTextColor={colors.textTertiary}
-            returnKeyType="send"
-            selectionColor={colors.text}
-            style={[
-              styles.input,
-              hasMedia && styles.inputWithMedia,
-              focused && styles.inputFocused,
-              { color: colors.text },
-            ]}
-            submitBehavior="submit"
-            testID="perception-input-a"
-            textAlignVertical="top"
-            value={contentA}
-          />
-        </View>
-
-        {canSubmit ? (
-          <Pressable
-            accessibilityLabel="Ask real people"
-            accessibilityRole="button"
-            onPress={submit}
-            style={({ pressed }) => [
-              styles.submit,
-              { backgroundColor: colors.inverse },
-              pressed && styles.pressed,
-            ]}>
-            <Text style={[styles.submitLabel, { color: colors.inverseText }]}>Ask people</Text>
-            <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={16} />
-          </Pressable>
+        {hasMedia ? (
+          <Animated.View
+            pointerEvents={focused ? 'auto' : 'none'}
+            style={[StyleSheet.absoluteFill, styles.mediaFocusBackdrop, focusBackdropStyle]}>
+            {!reduceTransparency ? (
+              <BlurView
+                blurMethod="dimezisBlurViewSdk31Plus"
+                intensity={68}
+                pointerEvents="none"
+                style={StyleSheet.absoluteFill}
+                tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
+              />
+            ) : null}
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: reduceTransparency
+                    ? colors.canvas
+                    : isDark
+                      ? 'rgba(0,0,0,0.18)'
+                      : 'rgba(244,243,239,0.16)',
+                },
+              ]}
+            />
+            <Pressable
+              accessibilityLabel="Close question editor"
+              accessibilityRole="button"
+              onPress={onDismissFocus}
+              style={StyleSheet.absoluteFill}
+            />
+          </Animated.View>
         ) : null}
+
+        <Animated.View
+          onLayout={onQuestionLayout}
+          style={[
+            styles.questionComposition,
+            focused && styles.questionCompositionFocused,
+            questionAnimatedStyle,
+          ]}>
+          <ForefeltMaterial
+            accessibilityLabel="Ask people question composer"
+            materialStyle="regular"
+            style={[
+              styles.questionPanel,
+              focused && styles.questionPanelFocused,
+              { borderColor: focused ? colors.textSecondary : colors.border },
+            ]}>
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]}
+            />
+            <TextInput
+              ref={firstInput}
+              accessibilityHint={mediaComparison && !contentA.trim() ? 'If left blank, Forefelt will ask Which one?' : undefined}
+              accessibilityLabel="What you want to ask people"
+              autoCapitalize="sentences"
+              enablesReturnKeyAutomatically
+              keyboardAppearance={isDark ? 'dark' : 'light'}
+              maxLength={2000}
+              multiline
+              onBlur={() => onFocusChange?.(false)}
+              onChangeText={onChangeA}
+              onFocus={() => onFocusChange?.(true)}
+              onSubmitEditing={submit}
+              placeholder={placeholder}
+              placeholderTextColor={colors.textTertiary}
+              returnKeyType="send"
+              selectionColor={colors.text}
+              style={[styles.input, { color: colors.text }]}
+              submitBehavior="submit"
+              testID="perception-input-a"
+              textAlignVertical="top"
+              value={contentA}
+            />
+
+            <View style={styles.toolbar}>
+              <View />
+              {canSubmit ? (
+                <Pressable
+                  accessibilityLabel="Ask real people"
+                  accessibilityRole="button"
+                  onPress={submit}
+                  style={({ pressed }) => [
+                    styles.submit,
+                    { backgroundColor: colors.inverse },
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={[styles.submitLabel, { color: colors.inverseText }]}>Ask people</Text>
+                  <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={16} />
+                </Pressable>
+              ) : null}
+            </View>
+          </ForefeltMaterial>
+        </Animated.View>
       </Animated.View>
     );
   },
@@ -236,6 +299,9 @@ const styles = StyleSheet.create({
   },
   mediaRoot: {
     minHeight: 0,
+  },
+  mediaFocusBackdrop: {
+    zIndex: 1,
   },
   photoWell: {
     minHeight: 224,
@@ -285,44 +351,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
   },
   libraryLabel: { ...type.caption },
+  questionComposition: {
+    zIndex: 2,
+  },
+  questionCompositionFocused: {
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    elevation: 8,
+  },
   questionPanel: {
-    borderRadius: radius.lg,
+    minHeight: 126,
+    borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: space.lg,
-    paddingTop: space.md,
+    paddingTop: space.lg,
     paddingBottom: space.xs,
   },
-  questionPanelWithMedia: {
-    borderWidth: 0,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderRadius: 0,
-    paddingHorizontal: space.xs,
-    paddingTop: space.md,
-  },
   questionPanelFocused: {
-    paddingTop: space.sm,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   input: {
     ...type.body,
-    minHeight: 62,
-    maxHeight: 130,
+    minHeight: 54,
+    maxHeight: 128,
     padding: 0,
     paddingBottom: space.sm,
   },
-  inputWithMedia: {
-    ...type.bodyStrong,
-    fontSize: 22,
-    lineHeight: 29,
-    minHeight: 56,
-  },
-  inputFocused: {
-    minHeight: 72,
-    maxHeight: 150,
+  toolbar: {
+    minHeight: layout.minimumTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
   },
   submit: {
-    alignSelf: 'flex-end',
     minWidth: 132,
-    height: 44,
+    height: 40,
     borderRadius: radius.pill,
     flexDirection: 'row',
     gap: space.xs,

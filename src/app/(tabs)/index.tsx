@@ -43,6 +43,7 @@ import {
 import type { LocalPerceptionMedia } from '@/features/perception/model';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { transitionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
@@ -69,14 +70,15 @@ export default function HomeScreen() {
   const containerHeight = useSharedValue(0);
   const composerY = useSharedValue(0);
   const composerHeight = useSharedValue(248);
+  const questionY = useSharedValue(0);
+  const questionHeight = useSharedValue(126);
   const compact = width < 380 || height < 720;
   const mediaMode = media.length > 0;
-  const compactMedia = mediaMode && composerFocused;
   const composerSpacerHeight = media.length === 0
     ? 338
     : Math.round(Math.min(
-      height * (composerFocused ? 0.39 : 0.64),
-      composerFocused ? 310 : 560,
+      height * 0.64,
+      560,
     ));
 
   useEffect(() => {
@@ -117,10 +119,26 @@ export default function HomeScreen() {
       ],
     };
   }, [insets.top, reducedMotion]);
+  const questionComposerStyle = useAnimatedStyle(() => {
+    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
+    const centeredTop = (availableHeight - questionHeight.value) / 2;
+    const targetTop = Math.max(
+      insets.top + space.lg,
+      Math.min(centeredTop, availableHeight - questionHeight.value - space.lg),
+    );
+    const restingTop = composerY.value + questionY.value;
+    return {
+      transform: [
+        { translateY: (targetTop - restingTop) * focusProgress.value },
+        { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.015]) },
+      ],
+    };
+  }, [insets.top, reducedMotion]);
   useFocusEffect(
     useCallback(() => {
       return () => {
         Keyboard.dismiss();
+        composerRef.current?.blur();
         focusedRef.current = false;
         setComposerFocused(false);
       };
@@ -246,17 +264,6 @@ export default function HomeScreen() {
     setMedia((current) => applyStableMediaOptions(current.filter((_, itemIndex) => itemIndex !== index)));
   };
 
-  const swapMedia = () => {
-    setMedia((current) => {
-      if (current.length !== 2) return current;
-      const first = current[0];
-      const second = current[1];
-      if (!first || !second) return current;
-      return applyStableMediaOptions([second, first]);
-    });
-    transitionHaptic();
-  };
-
   const capturePhoto = (photo: CameraCapturedPicture) => {
     const index = replaceMediaIndex;
     setCameraOpen(false);
@@ -316,23 +323,36 @@ export default function HomeScreen() {
           composerY.set(event.nativeEvent.layout.y);
           composerHeight.set(event.nativeEvent.layout.height);
         }}
-        style={[styles.composerWrap, mediaMode && styles.mediaComposerWrap, composerStyle]}>
+        style={[
+          styles.composerWrap,
+          mediaMode && styles.mediaComposerWrap,
+          !mediaMode && composerStyle,
+        ]}>
         <Reveal delay={110}>
           <PerceptionComposer
             ref={composerRef}
             contentA={contentA}
             focused={composerFocused}
+            focusBackdropStyle={backdropStyle}
             media={media}
-            compactMedia={compactMedia}
             onChangeA={setContentA}
             onCamera={media.length < 2 ? () => void openCamera() : undefined}
+            onDismissFocus={() => {
+              Keyboard.dismiss();
+              composerRef.current?.blur();
+              setComposerFocused(false);
+            }}
             onFocusChange={setComposerFocused}
             onPhotos={media.length < 2 ? () => void pickPhotos() : undefined}
+            onQuestionLayout={(event) => {
+              questionY.set(event.nativeEvent.layout.y);
+              questionHeight.set(event.nativeEvent.layout.height);
+            }}
             onRemoveMedia={removeMedia}
             onReplaceMedia={(index) => void pickPhotos(index)}
             onRetakeMedia={(index) => void openCamera(index)}
-            onSwapMedia={swapMedia}
             onSubmit={submit}
+            questionAnimatedStyle={mediaMode ? questionComposerStyle : undefined}
           />
         </Reveal>
       </Animated.View>
@@ -366,18 +386,33 @@ function FocusBackdrop({
   isDark: boolean;
   onDismiss: () => void;
 }) {
+  const reduceTransparency = useReduceTransparency();
+
   return (
     <Animated.View pointerEvents={active ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
-      <BlurView
-        blurMethod="dimezisBlurViewSdk31Plus"
-        intensity={68}
-        pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-      />
+      {!reduceTransparency ? (
+        <BlurView
+          blurMethod="dimezisBlurViewSdk31Plus"
+          intensity={68}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+          tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
+        />
+      ) : null}
       <View
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(0,0,0,0.12)' : 'rgba(244,243,239,0.1)' }]}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: reduceTransparency
+              ? isDark
+                ? '#050505'
+                : '#F5F3EE'
+              : isDark
+                ? 'rgba(0,0,0,0.12)'
+                : 'rgba(244,243,239,0.1)',
+          },
+        ]}
       />
       <Pressable accessibilityLabel="Close preview editor" accessibilityRole="button" onPress={onDismiss} style={StyleSheet.absoluteFill} />
     </Animated.View>
