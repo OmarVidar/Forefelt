@@ -4,6 +4,10 @@ import { secureStorage } from '@/features/auth/secure-storage';
 import { supabase } from '@/features/auth/supabase';
 
 const PENDING_EMAIL_PROFILE_KEY = 'forefelt.auth.pending-email-profile.v1';
+const cachedProfiles = new Map<string, CachedUserProfile | null>();
+const profileListeners = new Set<
+  (userId: string, profile: CachedUserProfile | null) => void
+>();
 
 export type UserGender = 'male' | 'female' | 'prefer_not_to_say';
 
@@ -19,7 +23,81 @@ type PendingEmailProfile = {
   profile: UserProfileInput;
 };
 
+export type CachedUserProfile = {
+  version: 1;
+  userId: string;
+  firstName: string;
+  updatedAt: string;
+};
+
 const genders = new Set<UserGender>(['male', 'female', 'prefer_not_to_say']);
+
+function cachedProfileKey(userId: string) {
+  return `forefelt.auth.profile.${userId}.v1`;
+}
+
+function parseCachedUserProfile(value: string | null, userId: string): CachedUserProfile | null {
+  if (!value) return null;
+
+  try {
+    const parsed = JSON.parse(value) as Partial<CachedUserProfile>;
+    const firstName = typeof parsed.firstName === 'string' ? parsed.firstName.trim() : '';
+    if (
+      parsed.version !== 1 ||
+      parsed.userId !== userId ||
+      !firstName ||
+      typeof parsed.updatedAt !== 'string'
+    ) {
+      return null;
+    }
+    return { version: 1, userId, firstName, updatedAt: parsed.updatedAt };
+  } catch {
+    return null;
+  }
+}
+
+export function peekCachedUserProfile(userId: string) {
+  return cachedProfiles.get(userId);
+}
+
+export async function readCachedUserProfile(userId: string) {
+  if (cachedProfiles.has(userId)) return cachedProfiles.get(userId) ?? null;
+  const profile = parseCachedUserProfile(
+    await secureStorage.getItem(cachedProfileKey(userId)),
+    userId,
+  );
+  cachedProfiles.set(userId, profile);
+  return profile;
+}
+
+export async function cacheUserProfile(userId: string, firstName: string) {
+  const cleanName = firstName.trim();
+  if (!cleanName) return;
+  const profile: CachedUserProfile = {
+    version: 1,
+    userId,
+    firstName: cleanName,
+    updatedAt: new Date().toISOString(),
+  };
+  cachedProfiles.set(userId, profile);
+  profileListeners.forEach((listener) => listener(userId, profile));
+  await secureStorage.setItem(cachedProfileKey(userId), JSON.stringify(profile));
+}
+
+export async function clearCachedUserProfile(userId: string) {
+  cachedProfiles.set(userId, null);
+  profileListeners.forEach((listener) => listener(userId, null));
+  await secureStorage.removeItem(cachedProfileKey(userId));
+}
+
+export function subscribeToCachedUserProfile(
+  listener: (userId: string, profile: CachedUserProfile | null) => void,
+) {
+  profileListeners.add(listener);
+  return () => {
+    profileListeners.delete(listener);
+  };
+}
 
 export function normalizeUserProfile(input: UserProfileInput): UserProfileInput | null {
   const firstName = input.firstName.trim();
@@ -95,6 +173,7 @@ export async function persistPendingEmailProfile(session: Session) {
   const authenticatedEmail = session.user.email?.trim().toLowerCase();
   if (!authenticatedEmail || authenticatedEmail !== pending.email || !supabase) return false;
 
+  await cacheUserProfile(session.user.id, pending.profile.firstName).catch(() => undefined);
   const { error } = await supabase.from('profiles').upsert(
     {
       user_id: session.user.id,

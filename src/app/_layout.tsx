@@ -11,6 +11,10 @@ import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overla
 import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
+import {
+  UserProfileProvider,
+  useUserProfileState,
+} from '@/features/auth/user-profile-provider';
 import { PerceptionDraftProvider, usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import {
   ActiveMissionProvider,
@@ -145,15 +149,17 @@ function AppShell() {
 
   return (
     <View style={[styles.appCanvas, { backgroundColor: theme.colors.canvas }]}>
-      <SituationDraftProvider>
-        <PerceptionDraftProvider>
-          <ActiveMissionProvider>
-            <RehearsalProvider>
-              <ReadyApplication />
-            </RehearsalProvider>
-          </ActiveMissionProvider>
-        </PerceptionDraftProvider>
-      </SituationDraftProvider>
+      <UserProfileProvider>
+        <SituationDraftProvider>
+          <PerceptionDraftProvider>
+            <ActiveMissionProvider>
+              <RehearsalProvider>
+                <ReadyApplication />
+              </RehearsalProvider>
+            </ActiveMissionProvider>
+          </PerceptionDraftProvider>
+        </SituationDraftProvider>
+      </UserProfileProvider>
     </View>
   );
 }
@@ -164,6 +170,7 @@ function ReadyApplication() {
   const { clear: clearPerceptionDraft } = usePerceptionDraft();
   const { resetRehearsal } = useRehearsal();
   const { ready: activeMissionReady } = useActiveMissionState();
+  const { localReady: userProfileLocalReady } = useUserProfileState();
   const { ready: localExperienceReady } = useSituationDraft();
   const previousOwner = useRef(ownerKey);
 
@@ -179,7 +186,11 @@ function ReadyApplication() {
       <ForefeltNavigator />
       <ForefeltLaunchOverlay
         appReady={
-          theme.ready && status !== 'loading' && localExperienceReady && activeMissionReady
+          theme.ready &&
+          status !== 'loading' &&
+          localExperienceReady &&
+          activeMissionReady &&
+          userProfileLocalReady
         }
       />
     </>

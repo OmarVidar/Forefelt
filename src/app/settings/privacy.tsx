@@ -7,6 +7,7 @@ import { Screen } from '@/components/core/screen';
 import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { clearCachedUserProfile } from '@/features/auth/user-profile';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { clearLocalPreferences } from '@/lib/preferences';
 import { Reveal } from '@/motion/reveal';
@@ -29,7 +30,7 @@ function DataStatement({ title, body }: DataStatementProps) {
 export default function PrivacyScreen() {
   const { colors, setAppearance } = useForefeltTheme();
   const { clearDraft } = useSituationDraft();
-  const { signOut } = useEntrySession();
+  const { signOut, user } = useEntrySession();
 
   const confirmClear = () => {
     Alert.alert(
@@ -46,6 +47,7 @@ export default function PrivacyScreen() {
                 await clearDraft();
                 await clearLocalPreferences();
                 await setAppearance('system');
+                if (user) await clearCachedUserProfile(user.id);
                 await signOut();
                 router.replace('/');
               } catch {
