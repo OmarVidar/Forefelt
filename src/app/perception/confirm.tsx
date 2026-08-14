@@ -1,29 +1,51 @@
 import { router } from 'expo-router';
+import { BlurView } from 'expo-blur';
+import { Camera } from 'expo-camera';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  Alert,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import Animated, {
+  type AnimatedStyle,
   Easing,
   interpolate,
+  useAnimatedKeyboard,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
 import { ForefeltMark } from '@/components/core/forefelt-mark';
+import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
-import { layout, radius, space, type } from '@/design/tokens';
+import { layout, motion, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { AskCameraCapture } from '@/features/perception/components/ask-camera-capture';
 import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 import {
+  applyStableMediaOptions,
   cleanupRegisteredPerceptionMedia,
+  createLocalPerceptionMedia,
   uploadAndRegisterPerceptionMedia,
 } from '@/features/perception/media';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { audienceDisplayName } from '@/features/perception/presentation';
+import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { goLiveHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
@@ -32,6 +54,7 @@ import { ForefeltApiError } from '@/services/forefelt-http';
 
 export default function PerceptionConfirmScreen() {
   const { colors, isDark } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
   const { status } = useEntrySession();
   const reducedMotion = useReducedMotion();
   const {
@@ -47,9 +70,19 @@ export default function PerceptionConfirmScreen() {
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingContext, setEditingContext] = useState(false);
+  const [contextFocused, setContextFocused] = useState(false);
   const [contextText, setContextText] = useState('');
+  const [retakeMediaIndex, setRetakeMediaIndex] = useState<number | null>(null);
+  const contextInputRef = useRef<TextInput>(null);
+  const contextFocusedRef = useRef(false);
+  const retakeOpeningRef = useRef(false);
   const requestSequence = useRef(0);
   const sendProgress = useSharedValue(0);
+  const keyboard = useAnimatedKeyboard();
+  const focusProgress = useSharedValue(0);
+  const containerHeight = useSharedValue(0);
+  const contextComposerY = useSharedValue(0);
+  const contextComposerHeight = useSharedValue(62);
 
   useEffect(() => {
     sendProgress.set(withTiming(launching ? 1 : 0, {
@@ -65,6 +98,55 @@ export default function PerceptionConfirmScreen() {
       { scale: reducedMotion ? 1 : interpolate(sendProgress.value, [0, 1], [1, 0.982]) },
     ],
   }));
+
+  useEffect(() => {
+    contextFocusedRef.current = contextFocused;
+    focusProgress.set(withTiming(contextFocused ? 1 : 0, {
+      duration: reducedMotion ? motion.duration.response : motion.duration.standard,
+      easing: Easing.bezier(0.22, 0.72, 0.2, 1),
+    }));
+  }, [contextFocused, focusProgress, reducedMotion]);
+
+  useEffect(() => {
+    const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const subscription = Keyboard.addListener(eventName, () => {
+      if (!contextFocusedRef.current) return;
+      contextInputRef.current?.blur();
+      setContextFocused(false);
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const backgroundStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.62]),
+    transform: [{
+      scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 0.988]),
+    }],
+  }), [reducedMotion]);
+
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
+
+  const contextComposerStyle = useAnimatedStyle(() => {
+    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
+    const centeredTop = (availableHeight - contextComposerHeight.value) / 2;
+    const targetTop = Math.max(
+      insets.top + space.lg,
+      Math.min(
+        centeredTop,
+        availableHeight - contextComposerHeight.value - space.lg,
+      ),
+    );
+    return {
+      transform: [
+        { translateY: (targetTop - contextComposerY.value) * focusProgress.value },
+        {
+          scale: reducedMotion
+            ? 1
+            : interpolate(focusProgress.value, [0, 1], [1, 1.012]),
+        },
+      ],
+    };
+  }, [insets.top, reducedMotion]);
 
   useEffect(() => {
     if (!submission || interpretation || status !== 'authenticated') return;
@@ -178,6 +260,74 @@ export default function PerceptionConfirmScreen() {
     });
   };
 
+  const restartWithMedia = (media: typeof submission.media) => {
+    Keyboard.dismiss();
+    contextInputRef.current?.blur();
+    setContextFocused(false);
+    setEditingContext(false);
+    void cleanupRegisteredPerceptionMedia(registeredMedia);
+    setLoading(true);
+    setError(null);
+    begin({
+      contentA: submission.contentA,
+      contentB: submission.contentB,
+      contextOverride: submission.contextOverride,
+      parentTestId: submission.parentTestId,
+      media: applyStableMediaOptions(media),
+    });
+  };
+
+  const removeMedia = (index: number) => {
+    restartWithMedia(submission.media.filter((_, itemIndex) => itemIndex !== index));
+  };
+
+  const openRetakeCamera = async (index: number) => {
+    if (retakeOpeningRef.current) return;
+    retakeOpeningRef.current = true;
+    try {
+      const permission = await Camera.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        const actions: Parameters<typeof Alert.alert>[2] = [
+          { text: 'Not now', style: 'cancel' },
+        ];
+        if (!permission.canAskAgain) {
+          actions.push({ text: 'Settings', onPress: () => void Linking.openSettings() });
+        }
+        Alert.alert(
+          'Camera needs access.',
+          'Allow camera access to retake this photo.',
+          actions,
+        );
+        return;
+      }
+      setRetakeMediaIndex(index);
+    } catch {
+      setError('Couldn’t open the camera. Your original is still here.');
+    } finally {
+      retakeOpeningRef.current = false;
+    }
+  };
+
+  const captureReplacement = async (photo: {
+    uri: string;
+    width: number;
+    height: number;
+  }) => {
+    const index = retakeMediaIndex;
+    if (index === null) return;
+    try {
+      const replacement = await createLocalPerceptionMedia(photo);
+      const media = submission.media.map((item, itemIndex) => (
+        itemIndex === index ? replacement : item
+      ));
+      setRetakeMediaIndex(null);
+      restartWithMedia(media);
+    } catch {
+      setRetakeMediaIndex(null);
+      setError('Couldn’t use that photo. Your original is still here.');
+    }
+  };
+
   const launch = async () => {
     if (!interpretation || launching) return;
     setLaunching(true);
@@ -216,7 +366,13 @@ export default function PerceptionConfirmScreen() {
     : '';
 
   return (
-    <Screen contentStyle={styles.screen}>
+    <View
+      onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
+      style={[styles.root, { backgroundColor: colors.canvas }]}>
+      <Animated.View
+        pointerEvents={contextFocused ? 'none' : 'auto'}
+        style={[styles.background, backgroundStyle]}>
+        <Screen contentStyle={styles.screen}>
       <View style={styles.topBar}>
         <BackButton onPress={() => {
           void cleanupRegisteredPerceptionMedia(registeredMedia);
@@ -272,6 +428,8 @@ export default function PerceptionConfirmScreen() {
                   option: item.option,
                 }))}
                 mode="review"
+                onRemove={removeMedia}
+                onRetake={(index) => void openRetakeCamera(index)}
               />
             ) : (
               <View style={[styles.contentCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -284,7 +442,7 @@ export default function PerceptionConfirmScreen() {
                 ) : null}
               </View>
             )}
-            <View style={[styles.readBlock, { borderBottomColor: colors.hairline }]}>
+            <View style={styles.readBlock}>
               <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>ASKING</Text>
               <Text style={[styles.question, { color: colors.text }]}>{humanQuestion}</Text>
             </View>
@@ -296,30 +454,28 @@ export default function PerceptionConfirmScreen() {
                 </Text>
               </View>
               <Pressable
-                accessibilityLabel="Change who this is for"
+                accessibilityLabel="Change the real context"
                 accessibilityRole="button"
-                onPress={() => setEditingContext((value) => !value)}
+                onPress={() => {
+                  if (editingContext) {
+                    Keyboard.dismiss();
+                    contextInputRef.current?.blur();
+                    setContextFocused(false);
+                    setEditingContext(false);
+                    return;
+                  }
+                  setContextText(
+                    submission.contextOverride
+                    ?? interpretation.interpretation.displayContext
+                    ?? '',
+                  );
+                  setEditingContext(true);
+                }}
                 style={styles.changeAction}>
                 <Text style={[styles.change, { color: colors.textSecondary }]}>Change</Text>
               </Pressable>
             </View>
-            {editingContext ? (
-              <View style={[styles.contextEditor, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                <TextInput
-                  autoFocus
-                  keyboardAppearance={isDark ? 'dark' : 'light'}
-                  maxLength={80}
-                  onChangeText={setContextText}
-                  onSubmitEditing={changeContext}
-                  placeholder="What’s the real context?"
-                  placeholderTextColor={colors.textTertiary}
-                  returnKeyType="done"
-                  style={[styles.contextInput, { color: colors.text }]}
-                  submitBehavior="submit"
-                  value={contextText}
-                />
-              </View>
-            ) : null}
+            {editingContext ? <View style={styles.contextReserve} /> : null}
             {interpretation.redactionsApplied ? (
               <Text style={[styles.redaction, { color: colors.textSecondary }]}>Private details were removed before sharing.</Text>
             ) : null}
@@ -336,11 +492,129 @@ export default function PerceptionConfirmScreen() {
           </View>
         </Animated.View>
       ) : null}
-    </Screen>
+        </Screen>
+      </Animated.View>
+
+      <ConfirmFocusBackdrop
+        active={contextFocused}
+        animatedStyle={backdropStyle}
+        isDark={isDark}
+        onDismiss={() => {
+          Keyboard.dismiss();
+          contextInputRef.current?.blur();
+          setContextFocused(false);
+        }}
+      />
+
+      {editingContext ? (
+        <Animated.View
+          onLayout={(event) => {
+            contextComposerY.set(event.nativeEvent.layout.y);
+            contextComposerHeight.set(event.nativeEvent.layout.height);
+          }}
+          style={[
+            styles.contextComposer,
+            { bottom: insets.bottom + 112 },
+            contextComposerStyle,
+          ]}>
+          <Text style={[styles.contextLabel, { color: colors.textTertiary }]}>REAL CONTEXT</Text>
+          <ForefeltMaterial
+            materialStyle="regular"
+            style={[
+              styles.contextEditor,
+              { borderColor: contextFocused ? colors.textSecondary : colors.border },
+            ]}>
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]}
+            />
+            <TextInput
+              ref={contextInputRef}
+              accessibilityLabel="Real context"
+              autoFocus
+              blurOnSubmit
+              keyboardAppearance={isDark ? 'dark' : 'light'}
+              maxLength={80}
+              onBlur={() => setContextFocused(false)}
+              onChangeText={setContextText}
+              onFocus={() => setContextFocused(true)}
+              onSubmitEditing={changeContext}
+              placeholder="What’s the real context?"
+              placeholderTextColor={colors.textTertiary}
+              returnKeyType="done"
+              selectionColor={colors.text}
+              style={[styles.contextInput, { color: colors.text }]}
+              submitBehavior="submit"
+              value={contextText}
+            />
+          </ForefeltMaterial>
+        </Animated.View>
+      ) : null}
+
+      {retakeMediaIndex !== null ? (
+        <AskCameraCapture
+          onCancel={() => setRetakeMediaIndex(null)}
+          onCapture={(photo) => void captureReplacement(photo)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function ConfirmFocusBackdrop({
+  active,
+  animatedStyle,
+  isDark,
+  onDismiss,
+}: {
+  active: boolean;
+  animatedStyle: AnimatedStyle<ViewStyle>;
+  isDark: boolean;
+  onDismiss: () => void;
+}) {
+  const reduceTransparency = useReduceTransparency();
+
+  return (
+    <Animated.View
+      pointerEvents={active ? 'auto' : 'none'}
+      style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
+      {!reduceTransparency ? (
+        <BlurView
+          blurMethod="dimezisBlurViewSdk31Plus"
+          intensity={68}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+          tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
+        />
+      ) : null}
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: reduceTransparency
+              ? isDark
+                ? '#050505'
+                : '#F5F3EE'
+              : isDark
+                ? 'rgba(0,0,0,0.14)'
+                : 'rgba(244,243,239,0.12)',
+          },
+        ]}
+      />
+      <Pressable
+        accessibilityLabel="Close context editor"
+        accessibilityRole="button"
+        onPress={onDismiss}
+        style={StyleSheet.absoluteFill}
+      />
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
+  background: { flex: 1 },
   screen: { paddingHorizontal: layout.gutter, paddingTop: space.sm, paddingBottom: space.md },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   eyebrow: { ...type.eyebrow },
@@ -355,17 +629,37 @@ const styles = StyleSheet.create({
   cardLabel: { ...type.eyebrow, marginBottom: space.sm },
   content: { ...type.body },
   divider: { height: StyleSheet.hairlineWidth, marginVertical: space.lg },
-  readBlock: { paddingVertical: space.xl, borderBottomWidth: StyleSheet.hairlineWidth },
+  readBlock: { paddingVertical: space.xl },
   question: { ...type.title, fontSize: 28, lineHeight: 34 },
   audienceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.lg },
   audienceCopy: { flex: 1 },
   audience: { ...type.bodyStrong },
   changeAction: { minWidth: 56, minHeight: 48, alignItems: 'flex-end', justifyContent: 'center' },
   change: { ...type.caption },
-  contextEditor: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, marginTop: space.md, paddingHorizontal: space.md },
-  contextInput: { ...type.body, minHeight: 54 },
+  contextReserve: { height: 84 },
+  contextComposer: {
+    position: 'absolute',
+    left: layout.gutter,
+    right: layout.gutter,
+    zIndex: 6,
+    gap: space.xs,
+  },
+  contextLabel: { ...type.eyebrow, paddingHorizontal: space.xs },
+  contextEditor: {
+    minHeight: 62,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+  },
+  contextInput: {
+    ...type.body,
+    minHeight: 62,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.lg,
+  },
   redaction: { ...type.caption, marginTop: space.md },
   footer: { gap: space.sm, paddingTop: space.sm },
   error: { ...type.caption, textAlign: 'center' },
   footnote: { ...type.caption, textAlign: 'center' },
+  backdrop: { zIndex: 5 },
 });

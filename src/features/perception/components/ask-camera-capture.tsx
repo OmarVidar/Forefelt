@@ -9,7 +9,7 @@ import { opacity, radius, space, type } from '@/design/tokens';
 type Props = {
   onCancel: () => void;
   onCapture: (photo: CameraCapturedPicture) => void;
-  onPhotos: () => void;
+  onPhotos?: () => void;
 };
 
 export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
@@ -57,7 +57,11 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
         </View>
       </View>
       <View style={[styles.bottomControls, { paddingBottom: insets.bottom + space.lg }]}>
-        <CameraAction accessibilityLabel="Choose from photos" icon={icons.photo} label="Photos" onPress={onPhotos} />
+        {onPhotos ? (
+          <CameraAction accessibilityLabel="Choose from photos" icon={icons.photo} label="Photos" onPress={onPhotos} />
+        ) : (
+          <View style={styles.controlPlaceholder} />
+        )}
         <Pressable
           accessibilityLabel="Take photo"
           accessibilityRole="button"
@@ -155,6 +159,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  controlPlaceholder: {
+    width: 76,
+    height: 44,
   },
   shutter: {
     width: 78,

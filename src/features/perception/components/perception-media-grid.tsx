@@ -120,7 +120,11 @@ export function PerceptionMediaGrid({
         return (
           <ComparisonSurface
             accessibilityActions={accessibilityActions}
-            accessibilityHint={editable ? 'Long press for editing actions.' : undefined}
+            accessibilityHint={editable
+              ? mode === 'review'
+                ? 'Tap for photo actions.'
+                : 'Long press for photo actions.'
+              : undefined}
             accessibilityLabel={presentationLabel ? `${presentationLabel} photo` : 'Photo'}
             comparing={comparing}
             dimmed={dimmed}
@@ -142,7 +146,13 @@ export function PerceptionMediaGrid({
               }
             }}
             onLongPress={editable ? openActions : undefined}
-            onPress={optionId && onPressOption ? () => onPressOption(optionId) : undefined}
+            onPress={
+              optionId && onPressOption
+                ? () => onPressOption(optionId)
+                : mode === 'review' && editable
+                  ? openActions
+                  : undefined
+            }
             primaryComparison={showCompareSlot && items.length === 1}
             result={result}
             selected={selected}
@@ -353,7 +363,7 @@ function openPhotoActions({
   Alert.alert(label ? `Edit ${label.toLowerCase()}` : 'Edit photo', undefined, [
     ...(onRetake ? [{ text: 'Retake', onPress: () => onRetake(index) }] : []),
     ...(onReplace ? [{ text: 'Replace', onPress: () => onReplace(index) }] : []),
-    ...(onRemove ? [{ text: 'Remove', style: 'destructive' as const, onPress: () => onRemove(index) }] : []),
+    ...(onRemove ? [{ text: 'Delete photo', style: 'destructive' as const, onPress: () => onRemove(index) }] : []),
     { text: 'Cancel', style: 'cancel' },
   ]);
 }

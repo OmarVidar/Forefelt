@@ -195,6 +195,17 @@ export default function JudgeScreen() {
             <HumanSignalState variant="caughtUp" />
             <Text style={[styles.stateTitle, { color: colors.text }]}>You’re caught up.</Text>
             <Text style={[styles.body, { color: colors.textSecondary }]}>Nothing needs your take right now.</Text>
+            <ForefeltMaterial materialStyle="regular" style={styles.caughtUpBalance}>
+              <Animated.Text
+                entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
+                key={attentionBalance}
+                style={[styles.caughtUpBalanceValue, { color: colors.text }]}>
+                {attentionBalance}
+              </Animated.Text>
+              <Text style={[styles.caughtUpBalanceLabel, { color: colors.textTertiary }]}>
+                CREDITS EARNED
+              </Text>
+            </ForefeltMaterial>
           </View>
         ) : loadState === 'error' ? (
           <View style={styles.center}>
@@ -236,7 +247,10 @@ export default function JudgeScreen() {
             <Reveal delay={90} distance={6} style={styles.promptBlock}>
               <Text style={[styles.question, { color: colors.text }]}>{visibleQuestion}</Text>
               {visibleContext ? (
-                <Text style={[styles.context, { color: colors.textSecondary }]}>{visibleContext}</Text>
+                <View style={styles.contextRow}>
+                  <View style={[styles.contextSignal, { backgroundColor: colors.textTertiary }]} />
+                  <Text style={[styles.context, { color: colors.textSecondary }]}>{visibleContext}</Text>
+                </View>
               ) : null}
             </Reveal>
 
@@ -350,13 +364,39 @@ const styles = StyleSheet.create({
   },
   balanceValue: { ...type.bodyStrong, fontSize: 18, lineHeight: 20 },
   balanceLabel: { ...type.eyebrow, fontSize: 8.5, lineHeight: 11, letterSpacing: 1.2 },
+  caughtUpBalance: {
+    minWidth: 132,
+    minHeight: 72,
+    borderRadius: radius.xl,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: space.sm,
+  },
+  caughtUpBalanceValue: { ...type.title, fontSize: 27, lineHeight: 30, textAlign: 'center' },
+  caughtUpBalanceLabel: {
+    ...type.eyebrow,
+    fontSize: 8.5,
+    lineHeight: 11,
+    letterSpacing: 1.25,
+    textAlign: 'center',
+  },
   center: { flex: 1, minHeight: 480, alignItems: 'center', justifyContent: 'center', gap: space.lg },
   stateTitle: { ...type.title, textAlign: 'center', maxWidth: 400 },
   testWrap: { paddingTop: space.xs },
   feedCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, overflow: 'hidden', padding: space.md },
   visualDecision: { marginHorizontal: -space.sm },
   promptBlock: { paddingHorizontal: space.xs, paddingTop: space.xl, paddingBottom: space.xs },
-  context: { ...type.caption, marginTop: space.sm, maxWidth: 420 },
+  contextRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.sm,
+    marginTop: space.md,
+    maxWidth: 420,
+  },
+  contextSignal: { width: 2, minHeight: 22, borderRadius: radius.pill, marginTop: 1 },
+  context: { ...type.body, flex: 1, fontSize: 15, lineHeight: 22 },
   question: { ...type.title, fontSize: 28, lineHeight: 34, maxWidth: 520 },
   contentStack: { gap: space.md },
   contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl, minHeight: 136, justifyContent: 'center' },
