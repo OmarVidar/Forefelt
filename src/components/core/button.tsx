@@ -1,5 +1,10 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
@@ -7,7 +12,7 @@ import { useForefeltTheme } from '@/design/theme-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { transitionHaptic } from '@/lib/haptics';
 
-type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'destructive';
+type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'quiet' | 'destructive';
 
 type ButtonProps = {
   label: string;
@@ -33,6 +38,7 @@ export function Button({
   const { colors } = useForefeltTheme();
   const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
+  const outlineFill = useSharedValue(0);
   const unavailable = disabled || loading;
   const isPrimary = variant === 'primary';
   const isDestructive = variant === 'destructive';
@@ -50,6 +56,9 @@ export function Button({
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: reducedMotion ? 1 : scale.value }],
   }));
+  const outlineFillStyle = useAnimatedStyle(() => ({
+    opacity: outlineFill.value,
+  }));
 
   return (
     <AnimatedPressable
@@ -61,9 +70,19 @@ export function Button({
       onPress={onPress}
       onPressIn={() => {
         scale.set(withSpring(0.982, motion.spring.press));
+        if (variant === 'outline') {
+          outlineFill.set(
+            withTiming(1, { duration: reducedMotion ? 0 : motion.duration.fast }),
+          );
+        }
       }}
       onPressOut={() => {
         scale.set(withSpring(1, motion.spring.press));
+        if (variant === 'outline') {
+          outlineFill.set(
+            withTiming(0, { duration: reducedMotion ? 0 : motion.duration.standard }),
+          );
+        }
       }}
       onTouchEnd={() => {
         if (!unavailable && variant !== 'quiet') transitionHaptic();
@@ -73,11 +92,22 @@ export function Button({
         variant === 'quiet' && styles.quiet,
         {
           backgroundColor,
-          borderColor: variant === 'secondary' ? colors.border : 'transparent',
+          borderColor:
+            variant === 'secondary' || variant === 'outline' ? colors.border : 'transparent',
           opacity: unavailable ? opacity.disabled : 1,
         },
         animatedStyle,
       ]}>
+      {variant === 'outline' ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: colors.surface },
+            outlineFillStyle,
+          ]}
+        />
+      ) : null}
       {loading ? (
         <ActivityIndicator color={foregroundColor} />
       ) : (
@@ -104,6 +134,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xl,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   quiet: {
     minHeight: layout.minimumTouchTarget,
@@ -111,6 +142,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
   },
   labelRow: {
+    zIndex: 1,
     minHeight: layout.minimumTouchTarget,
     flexDirection: 'row',
     gap: space.sm,

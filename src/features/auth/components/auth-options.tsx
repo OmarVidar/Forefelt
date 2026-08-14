@@ -112,13 +112,13 @@ export function AuthOptions({ includeGuest = true, onComplete }: AuthOptionsProp
               showArrow={false}
               variant="secondary"
             />
-            <Pressable
-              accessibilityRole="button"
+            <Button
               disabled={pending !== null}
+              label="Sign in"
               onPress={() => router.push({ pathname: '/auth/email', params: { mode: 'signin' } })}
-              style={({ pressed }) => [styles.signInAction, pressed && styles.pressed]}>
-              <Text style={[styles.signInLabel, { color: colors.textSecondary }]}>Already have an account? Sign in</Text>
-            </Pressable>
+              showArrow={false}
+              variant="outline"
+            />
           </View>
         ) : null}
       </View>
@@ -162,16 +162,6 @@ const styles = StyleSheet.create({
   },
   emailOptions: {
     gap: space.xs,
-  },
-  signInAction: {
-    minHeight: layout.minimumTouchTarget,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: space.md,
-  },
-  signInLabel: {
-    ...type.caption,
-    textAlign: 'center',
   },
   appleFrame: {
     position: 'relative',
