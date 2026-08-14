@@ -79,6 +79,9 @@ type TrainingState = {
 };
 
 const listeners = new Set<(ownerKey: LocalOwnerKey) => void>();
+const activeMissionListeners = new Set<
+  (ownerKey: LocalOwnerKey, mission: ActiveMission | null) => void
+>();
 
 function key(ownerKey: LocalOwnerKey) {
   return `forefelt.training.${ownerKey.replace(':', '.')}.v1`;
@@ -108,12 +111,22 @@ async function read(ownerKey: LocalOwnerKey): Promise<TrainingState> {
 async function write(ownerKey: LocalOwnerKey, state: TrainingState) {
   await secureStorage.setItem(key(ownerKey), JSON.stringify(state));
   listeners.forEach((listener) => listener(ownerKey));
+  activeMissionListeners.forEach((listener) => listener(ownerKey, state.activeMission));
 }
 
 export function subscribeToTrainingHistory(listener: (ownerKey: LocalOwnerKey) => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+export function subscribeToActiveMission(
+  listener: (ownerKey: LocalOwnerKey, mission: ActiveMission | null) => void,
+) {
+  activeMissionListeners.add(listener);
+  return () => {
+    activeMissionListeners.delete(listener);
   };
 }
 

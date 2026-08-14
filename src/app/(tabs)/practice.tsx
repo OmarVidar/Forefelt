@@ -25,9 +25,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '@/components/core/screen';
 import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
-import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { isPerceptionRehearsalHandoff } from '@/features/perception/rehearsal-handoff';
-import { type ActiveMission, readActiveMission } from '@/features/rehearsal/training-repository';
+import { useActiveMissionState } from '@/features/rehearsal/active-mission-provider';
 import {
   SituationComposer,
   type SituationComposerHandle,
@@ -43,11 +42,10 @@ export default function PracticeScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { ownerKey } = useEntrySession();
   const { draft, setText } = useSituationDraft();
   const draftTextRef = useRef(draft.text);
   const setTextRef = useRef(setText);
-  const [activeMission, setActiveMission] = useState<ActiveMission | null>(null);
+  const { state: activeMissionState } = useActiveMissionState();
   const [composerFocused, setComposerFocused] = useState(false);
   const composerRef = useRef<SituationComposerHandle>(null);
   const focusedRef = useRef(false);
@@ -59,6 +57,8 @@ export default function PracticeScreen() {
   const composerY = useSharedValue(0);
   const composerHeight = useSharedValue(126);
   const compact = width < 380 || height < 720;
+  const activeMission =
+    activeMissionState.status === 'available' ? activeMissionState.mission : null;
 
   useEffect(() => {
     draftTextRef.current = draft.text;
@@ -118,24 +118,14 @@ export default function PracticeScreen() {
   useFocusEffect(
     useCallback(() => {
       navigationPendingRef.current = false;
-      let active = true;
       if (isPerceptionRehearsalHandoff(draftTextRef.current)) setTextRef.current('');
 
-      if (!ownerKey) {
-        setActiveMission(null);
-      } else {
-        void readActiveMission(ownerKey).then((mission) => {
-          if (active) setActiveMission(mission);
-        });
-      }
-
       return () => {
-        active = false;
         Keyboard.dismiss();
         focusedRef.current = false;
         setComposerFocused(false);
       };
-    }, [ownerKey]),
+    }, []),
   );
 
   const submit = () => {

@@ -12,6 +12,10 @@ import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
 import { PerceptionDraftProvider, usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import {
+  ActiveMissionProvider,
+  useActiveMissionState,
+} from '@/features/rehearsal/active-mission-provider';
 import { loadNotifications } from '@/features/rehearsal/notifications-client';
 import { RehearsalProvider, useRehearsal } from '@/features/rehearsal/rehearsal-provider';
 import { SituationDraftProvider, useSituationDraft } from '@/features/situation/situation-draft-provider';
@@ -143,9 +147,11 @@ function AppShell() {
     <View style={[styles.appCanvas, { backgroundColor: theme.colors.canvas }]}>
       <SituationDraftProvider>
         <PerceptionDraftProvider>
-          <RehearsalProvider>
-            <ReadyApplication />
-          </RehearsalProvider>
+          <ActiveMissionProvider>
+            <RehearsalProvider>
+              <ReadyApplication />
+            </RehearsalProvider>
+          </ActiveMissionProvider>
         </PerceptionDraftProvider>
       </SituationDraftProvider>
     </View>
@@ -157,6 +163,7 @@ function ReadyApplication() {
   const { ownerKey, status } = useEntrySession();
   const { clear: clearPerceptionDraft } = usePerceptionDraft();
   const { resetRehearsal } = useRehearsal();
+  const { ready: activeMissionReady } = useActiveMissionState();
   const { ready: localExperienceReady } = useSituationDraft();
   const previousOwner = useRef(ownerKey);
 
@@ -171,7 +178,9 @@ function ReadyApplication() {
     <>
       <ForefeltNavigator />
       <ForefeltLaunchOverlay
-        appReady={theme.ready && status !== 'loading' && localExperienceReady}
+        appReady={
+          theme.ready && status !== 'loading' && localExperienceReady && activeMissionReady
+        }
       />
     </>
   );
