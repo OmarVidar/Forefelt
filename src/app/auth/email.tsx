@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -31,12 +31,14 @@ import {
   type UserGender,
 } from '@/features/auth/user-profile';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { forefeltApi } from '@/services/forefelt-api';
 
 const basicEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const steps = ['name', 'age', 'gender', 'email'] as const;
 
 type Step = (typeof steps)[number];
 type Direction = 'forward' | 'backward';
+type AuthMode = 'signup' | 'signin';
 
 const genderOptions = [
   ['male', 'Male'],
@@ -45,10 +47,14 @@ const genderOptions = [
 ] as const;
 
 export default function EmailEntryScreen() {
+  const params = useLocalSearchParams<{ mode?: string | string[] }>();
+  const requestedMode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
+  const initialMode: AuthMode = requestedMode === 'signin' ? 'signin' : 'signup';
   const { colors, isDark } = useForefeltTheme();
   const reducedMotion = useReducedMotion();
   const { providers, requestEmailLink, status } = useEntrySession();
-  const [step, setStep] = useState<Step>('name');
+  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [step, setStep] = useState<Step>(initialMode === 'signin' ? 'email' : 'name');
   const [direction, setDirection] = useState<Direction>('forward');
   const [firstName, setFirstName] = useState('');
   const [age, setAge] = useState('');
@@ -58,6 +64,8 @@ export default function EmailEntryScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameInputRef = useRef<TextInput>(null);
+  const emailInputRef = useRef<TextInput>(null);
 
   const stepIndex = steps.indexOf(step);
   const cleanName = firstName.trim();
@@ -78,6 +86,8 @@ export default function EmailEntryScreen() {
     if (status === 'authenticated') router.replace('/(tabs)');
   }, [status]);
 
+  useEffect(() => () => Keyboard.dismiss(), []);
+
   const goTo = (nextStep: Step) => {
     const nextIndex = steps.indexOf(nextStep);
     setDirection(nextIndex > stepIndex ? 'forward' : 'backward');
@@ -90,7 +100,7 @@ export default function EmailEntryScreen() {
   };
 
   const goBack = () => {
-    if (stepIndex === 0) {
+    if (mode === 'signin' || stepIndex === 0) {
       router.back();
       return;
     }
@@ -99,19 +109,65 @@ export default function EmailEntryScreen() {
     if (previousStep) goTo(previousStep);
   };
 
-  const submit = async () => {
-    if (!profile || !emailValid || !providers.email) return;
+  const advanceFromName = () => {
+    if (!nameValid) return;
+    goTo('age');
+  };
 
+  const switchMode = () => {
+    Keyboard.dismiss();
+    nameInputRef.current?.blur();
+    emailInputRef.current?.blur();
+    setError(null);
+    setSent(false);
+    if (mode === 'signup') {
+      setMode('signin');
+      setDirection('forward');
+      setStep('email');
+      return;
+    }
+    setMode('signup');
+    setDirection('backward');
+    setStep('name');
+  };
+
+  const submit = async () => {
+    if (
+      !emailValid
+      || !providers.email
+      || (mode === 'signup' && !profile)
+    ) return;
+
+    emailInputRef.current?.blur();
     Keyboard.dismiss();
     setSubmitting(true);
     setError(null);
 
     try {
-      await requestEmailLink({ email, profile });
+      const account = await forefeltApi.emailAccountStatus(email);
+      if (mode === 'signup' && account.exists) {
+        setError('An account already exists with this email. Sign in instead.');
+        return;
+      }
+      if (mode === 'signin' && !account.exists) {
+        setError('No account was found with this email. Sign up instead.');
+        return;
+      }
+
+      await requestEmailLink({
+        email,
+        profile: mode === 'signup' ? profile : null,
+      });
+      emailInputRef.current?.blur();
+      Keyboard.dismiss();
       setDirection('forward');
       setSent(true);
     } catch {
-      setError('That link didn’t send. Check the address and try again.');
+      setError(
+        mode === 'signup'
+          ? 'Couldn’t create that account. Check the address and try again.'
+          : 'Couldn’t sign in. Check the address and try again.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -136,7 +192,7 @@ export default function EmailEntryScreen() {
         style={styles.keyboardAvoider}>
         <View style={styles.topBar}>
           <BackButton onPress={goBack} />
-          {!sent ? (
+          {!sent && mode === 'signup' ? (
             <View
               accessible
               accessibilityLabel={`Step ${stepIndex + 1} of ${steps.length}`}
@@ -173,7 +229,10 @@ export default function EmailEntryScreen() {
                 </Text>
                 <Button
                   label="Done"
-                  onPress={() => router.back()}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    router.back();
+                  }}
                   showArrow={false}
                   variant="secondary"
                 />
@@ -182,6 +241,7 @@ export default function EmailEntryScreen() {
               <>
                 <Text style={[styles.question, { color: colors.text }]}>Name?</Text>
                 <TextInput
+                  ref={nameInputRef}
                   accessibilityLabel="First name"
                   autoCapitalize="words"
                   autoComplete="given-name"
@@ -190,9 +250,7 @@ export default function EmailEntryScreen() {
                   keyboardAppearance={isDark ? 'dark' : 'light'}
                   maxLength={40}
                   onChangeText={setFirstName}
-                  onSubmitEditing={() => {
-                    if (nameValid) goTo('age');
-                  }}
+                  onSubmitEditing={advanceFromName}
                   placeholder="First name"
                   placeholderTextColor={colors.textTertiary}
                   returnKeyType="next"
@@ -205,12 +263,13 @@ export default function EmailEntryScreen() {
                       color: colors.text,
                     },
                   ]}
+                  submitBehavior="submit"
                   value={firstName}
                 />
                 <Button
                   disabled={!nameValid}
                   label="Next"
-                  onPress={() => goTo('age')}
+                  onPress={advanceFromName}
                   showArrow={false}
                 />
               </>
@@ -305,6 +364,7 @@ export default function EmailEntryScreen() {
               <>
                 <Text style={[styles.question, { color: colors.text }]}>Email?</Text>
                 <TextInput
+                  ref={emailInputRef}
                   accessibilityLabel="Email address"
                   autoCapitalize="none"
                   autoComplete="email"
@@ -328,6 +388,7 @@ export default function EmailEntryScreen() {
                       color: colors.text,
                     },
                   ]}
+                  submitBehavior="submit"
                   value={email}
                 />
                 <View style={styles.messageSlot}>
@@ -341,11 +402,22 @@ export default function EmailEntryScreen() {
                 </View>
                 <Button
                   disabled={!emailValid || !providers.email}
-                  label="Sign up"
+                  label={mode === 'signup' ? 'Sign up' : 'Sign in'}
                   loading={submitting}
                   onPress={() => void submit()}
                   showArrow={false}
                 />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={submitting}
+                  onPress={switchMode}
+                  style={({ pressed }) => [styles.modeAction, pressed && styles.modeActionPressed]}>
+                  <Text style={[styles.modeLabel, { color: colors.textSecondary }]}>
+                    {mode === 'signup'
+                      ? 'Already have an account? Sign in'
+                      : 'New to Forefelt? Sign up'}
+                  </Text>
+                </Pressable>
               </>
             )}
           </Animated.View>
@@ -414,11 +486,15 @@ const styles = StyleSheet.create({
     letterSpacing: 1.8,
   },
   input: {
+    height: 62,
     minHeight: 62,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.lg,
     paddingHorizontal: space.lg,
+    paddingVertical: 0,
     textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
     ...type.body,
   },
   messageSlot: {
@@ -428,6 +504,19 @@ const styles = StyleSheet.create({
     marginTop: -space.sm,
   },
   error: {
+    ...type.caption,
+    textAlign: 'center',
+  },
+  modeAction: {
+    minHeight: layout.minimumTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+  },
+  modeActionPressed: {
+    opacity: 0.68,
+  },
+  modeLabel: {
     ...type.caption,
     textAlign: 'center',
   },

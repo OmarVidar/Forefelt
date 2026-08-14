@@ -127,6 +127,13 @@ export const forefeltApi = {
     });
   },
 
+  emailAccountStatus(email: string) {
+    return forefeltRequest<{ exists: boolean }>('/v1/auth/email-account-status', {
+      method: 'POST',
+      body: { email: email.trim().toLowerCase() },
+    });
+  },
+
   async interpretSituation(text: string) {
     return protectedRequest<SituationInterpretationResponse>('/v1/situations/interpret', { text });
   },

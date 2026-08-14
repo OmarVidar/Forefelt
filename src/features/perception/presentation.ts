@@ -3,7 +3,7 @@ import type {
   PerceptionAudience,
   PerceptionResult,
   PerceptionResultOption,
-} from '@/features/perception/model';
+} from './model';
 
 const technicalJudgeCopy = /\b(?:visual assets?|media items?|photo [ab]|image [ab]|option [ab]|candidate|comparison between|response object|preference sample|evaluation)\b/iu;
 const genericJudgeContext = /^(?:a|an) (?:visual|image|photo|text|message|social) (?:comparison|decision|choice|message)\.?$/iu;

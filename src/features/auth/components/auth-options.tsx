@@ -104,13 +104,22 @@ export function AuthOptions({ includeGuest = true, onComplete }: AuthOptionsProp
         ) : null}
 
         {providers.email ? (
-          <Button
-            disabled={pending !== null}
-            label="Sign up"
-            onPress={() => router.push('/auth/email')}
-            showArrow={false}
-            variant="secondary"
-          />
+          <View style={styles.emailOptions}>
+            <Button
+              disabled={pending !== null}
+              label="Sign up"
+              onPress={() => router.push('/auth/email')}
+              showArrow={false}
+              variant="secondary"
+            />
+            <Pressable
+              accessibilityRole="button"
+              disabled={pending !== null}
+              onPress={() => router.push({ pathname: '/auth/email', params: { mode: 'signin' } })}
+              style={({ pressed }) => [styles.signInAction, pressed && styles.pressed]}>
+              <Text style={[styles.signInLabel, { color: colors.textSecondary }]}>Already have an account? Sign in</Text>
+            </Pressable>
+          </View>
         ) : null}
       </View>
 
@@ -150,6 +159,19 @@ const styles = StyleSheet.create({
   },
   accountOptions: {
     gap: space.sm,
+  },
+  emailOptions: {
+    gap: space.xs,
+  },
+  signInAction: {
+    minHeight: layout.minimumTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+  },
+  signInLabel: {
+    ...type.caption,
+    textAlign: 'center',
   },
   appleFrame: {
     position: 'relative',
