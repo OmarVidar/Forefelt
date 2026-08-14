@@ -1,3 +1,4 @@
+import { isAuthApiError } from '@supabase/supabase-js';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -32,6 +33,7 @@ import {
 } from '@/features/auth/user-profile';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { forefeltApi } from '@/services/forefelt-api';
+import { ForefeltApiError } from '@/services/forefelt-http';
 
 const basicEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const steps = ['name', 'age', 'gender', 'email'] as const;
@@ -39,6 +41,41 @@ const steps = ['name', 'age', 'gender', 'email'] as const;
 type Step = (typeof steps)[number];
 type Direction = 'forward' | 'backward';
 type AuthMode = 'signup' | 'signin';
+
+function readableEmailAuthError(error: unknown, mode: AuthMode) {
+  if (isAuthApiError(error)) {
+    switch (error.code) {
+      case 'over_email_send_rate_limit':
+        return 'A link was already requested. Check your inbox or wait a minute and try again.';
+      case 'over_request_rate_limit':
+        return 'Too many sign-in tries. Wait a few minutes and try again.';
+      case 'email_address_not_authorized':
+        return 'Email sign-in isn’t available for this address yet. Use another sign-in option.';
+      case 'email_address_invalid':
+        return 'That email address can’t receive a sign-in link.';
+      case 'otp_disabled':
+      case 'email_provider_disabled':
+        return 'Email sign-in is unavailable right now.';
+      default:
+        if (error.status === 429) {
+          return 'Too many sign-in tries. Wait a few minutes and try again.';
+        }
+    }
+  }
+
+  if (error instanceof ForefeltApiError) {
+    if (error.status === 429) {
+      return 'Too many sign-in tries. Wait a minute and try again.';
+    }
+    if (error.code === 'network_error' || error.code === 'timeout') {
+      return 'Couldn’t connect to Forefelt. Check your connection and try again.';
+    }
+  }
+
+  return mode === 'signup'
+    ? 'Couldn’t create that account right now. Try again.'
+    : 'Couldn’t send the sign-in link right now. Try again.';
+}
 
 const genderOptions = [
   ['male', 'Male'],
@@ -66,6 +103,7 @@ export default function EmailEntryScreen() {
   const [error, setError] = useState<string | null>(null);
   const nameInputRef = useRef<TextInput>(null);
   const emailInputRef = useRef<TextInput>(null);
+  const submitInFlightRef = useRef(false);
 
   const stepIndex = steps.indexOf(step);
   const cleanName = firstName.trim();
@@ -133,11 +171,14 @@ export default function EmailEntryScreen() {
 
   const submit = async () => {
     if (
-      !emailValid
+      submitInFlightRef.current
+      || submitting
+      || !emailValid
       || !providers.email
       || (mode === 'signup' && !profile)
     ) return;
 
+    submitInFlightRef.current = true;
     emailInputRef.current?.blur();
     Keyboard.dismiss();
     setSubmitting(true);
@@ -162,13 +203,10 @@ export default function EmailEntryScreen() {
       Keyboard.dismiss();
       setDirection('forward');
       setSent(true);
-    } catch {
-      setError(
-        mode === 'signup'
-          ? 'Couldn’t create that account. Check the address and try again.'
-          : 'Couldn’t sign in. Check the address and try again.',
-      );
+    } catch (caught) {
+      setError(readableEmailAuthError(caught, mode));
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   };
