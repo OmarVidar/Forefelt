@@ -72,6 +72,9 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   const [session, setSession] = useState<Session | null>(null);
   const [associatedUserId, setAssociatedUserId] = useState<string | null>(null);
   const [appleAvailable, setAppleAvailable] = useState(false);
+  const [providerAvailabilityReady, setProviderAvailabilityReady] = useState(
+    !capabilities.appleAuthentication || Platform.OS !== 'ios',
+  );
   const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -99,9 +102,16 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!capabilities.appleAuthentication || Platform.OS !== 'ios') return;
     let active = true;
-    void AppleAuthentication.isAvailableAsync().then((available) => {
-      if (active) setAppleAvailable(available);
-    });
+    void AppleAuthentication.isAvailableAsync()
+      .then((available) => {
+        if (active) setAppleAvailable(available);
+      })
+      .catch(() => {
+        if (active) setAppleAvailable(false);
+      })
+      .finally(() => {
+        if (active) setProviderAvailabilityReady(true);
+      });
     return () => {
       active = false;
     };
@@ -145,19 +155,34 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    if (!session || !guestId || associatedUserId === session.user.id) return;
+    if (!session || associatedUserId === session.user.id) return;
     let active = true;
+    if (!guestId) {
+      void Promise.resolve().then(() => {
+        if (active) setAssociatedUserId(session.user.id);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    let localAssociationFinished = false;
+    const finishLocalAssociation = () => {
+      localAssociationFinished = true;
+      if (!active) return;
+      setEntryMode('account');
+      setAssociatedUserId(session.user.id);
+    };
     void associateGuestExperience({
       guestId,
       userId: session.user.id,
       accessToken: session.access_token,
+      onLocalAssociated: finishLocalAssociation,
     })
       .then(async ({ migratedLocal, serverSyncPending, guestIdentityRetired }) => {
         await saveCompletedEntryMode('account');
         if (active) {
           if (guestIdentityRetired) setGuestId(await getOrCreateGuestId());
           setEntryMode('account');
-          setAssociatedUserId(session.user.id);
           setMigrationNotice(
             serverSyncPending
               ? 'Your progress is safe on this device and will sync when Forefelt reconnects.'
@@ -169,6 +194,7 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       })
       .catch((error: unknown) => {
         if (active) {
+          if (!localAssociationFinished) setAssociatedUserId(session.user.id);
           setMigrationNotice(
             error instanceof Error
               ? error.message
@@ -237,7 +263,8 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     setMigrationNotice(null);
   }, []);
 
-  const status: EntrySessionStatus = !ready
+  const sessionOwnerReady = !session || associatedUserId === session.user.id;
+  const status: EntrySessionStatus = !ready || !providerAvailabilityReady || !sessionOwnerReady
     ? 'loading'
     : session
       ? 'authenticated'
@@ -247,7 +274,7 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
 
   const ownerKey = useMemo<LocalOwnerKey | null>(() => {
     if (session && associatedUserId === session.user.id) return `user:${session.user.id}`;
-    if ((status === 'guest' || session) && guestId) return `guest:${guestId}`;
+    if (!session && status === 'guest' && guestId) return `guest:${guestId}`;
     return null;
   }, [associatedUserId, guestId, session, status]);
 

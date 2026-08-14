@@ -51,6 +51,7 @@ export default function PracticeScreen() {
   const [composerFocused, setComposerFocused] = useState(false);
   const composerRef = useRef<SituationComposerHandle>(null);
   const focusedRef = useRef(false);
+  const navigationPendingRef = useRef(false);
   const reducedMotion = useReducedMotion();
   const keyboard = useAnimatedKeyboard();
   const focusProgress = useSharedValue(0);
@@ -116,6 +117,7 @@ export default function PracticeScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      navigationPendingRef.current = false;
       let active = true;
       if (isPerceptionRehearsalHandoff(draftTextRef.current)) setTextRef.current('');
 
@@ -137,11 +139,13 @@ export default function PracticeScreen() {
   );
 
   const submit = () => {
+    if (navigationPendingRef.current) return;
     const characterCount = draft.text.trim().length;
     if (!characterCount) return;
     analytics.track('situation_created', { input_method: 'text', character_count: characterCount });
     focusedRef.current = false;
     setComposerFocused(false);
+    navigationPendingRef.current = true;
     requestAnimationFrame(() => router.push('/situation/review'));
   };
 

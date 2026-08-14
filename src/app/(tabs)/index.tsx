@@ -35,6 +35,7 @@ import {
   type PerceptionComposerHandle,
 } from '@/features/perception/components/perception-composer';
 import { AskCameraCapture } from '@/features/perception/components/ask-camera-capture';
+import { ForefeltApertureTransition } from '@/features/perception/components/forefelt-aperture-transition';
 import {
   applyStableMediaOptions,
   createLocalPerceptionMedia,
@@ -50,6 +51,12 @@ import { analytics } from '@/services/analytics';
 
 const FOCUSED_SUPPORT_HEIGHT = 40;
 
+type ApertureIntent =
+  | { type: 'open-camera' }
+  | { type: 'capture'; photo: CameraCapturedPicture }
+  | { type: 'cancel-camera' }
+  | { type: 'open-photos'; replaceIndex: number | null };
+
 export default function HomeScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
@@ -60,12 +67,16 @@ export default function HomeScreen() {
   const [contentA, setContentA] = useState('');
   const [media, setMedia] = useState<LocalPerceptionMedia[]>([]);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [apertureActive, setApertureActive] = useState(false);
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const [restingComposerHeight, setRestingComposerHeight] = useState(compact ? 310 : 374);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusedRef = useRef(false);
   const pickingPhotosRef = useRef(false);
+  const cameraOpeningRef = useRef(false);
+  const apertureIntentRef = useRef<ApertureIntent | null>(null);
+  const navigationPendingRef = useRef(false);
   const reducedMotion = useReducedMotion();
   const keyboard = useAnimatedKeyboard();
   const focusProgress = useSharedValue(0);
@@ -145,6 +156,7 @@ export default function HomeScreen() {
   }, [insets.top, reducedMotion]);
   useFocusEffect(
     useCallback(() => {
+      navigationPendingRef.current = false;
       return () => {
         Keyboard.dismiss();
         composerRef.current?.blur();
@@ -155,10 +167,12 @@ export default function HomeScreen() {
   );
 
   const submit = () => {
+    if (navigationPendingRef.current) return;
     const first = contentA.trim();
     const effectiveFirst = media.length === 2 && !first ? 'Which one?' : first;
     if (!effectiveFirst) return;
     if (status !== 'authenticated') {
+      navigationPendingRef.current = true;
       router.push('/(tabs)/you');
       return;
     }
@@ -175,19 +189,21 @@ export default function HomeScreen() {
     });
     focusedRef.current = false;
     setComposerFocused(false);
+    navigationPendingRef.current = true;
     requestAnimationFrame(() => router.push('/perception/confirm'));
   };
 
-  const showPermissionDenied = (kind: 'camera' | 'photos') => {
+  const showPermissionDenied = (kind: 'camera' | 'photos', canAskAgain: boolean) => {
+    const actions: Parameters<typeof Alert.alert>[2] = [{ text: 'Not now', style: 'cancel' }];
+    if (!canAskAgain) {
+      actions.push({ text: 'Settings', onPress: () => void Linking.openSettings() });
+    }
     Alert.alert(
-      kind === 'camera' ? 'Camera is off' : 'Photos are off',
+      kind === 'camera' ? 'Camera needs access.' : 'Photos need access.',
       kind === 'camera'
-        ? 'Turn on camera access to capture what you want people to judge.'
-        : 'Turn on photo access to choose images for your Ask.',
-      [
-        { text: 'Keep typing', style: 'cancel' },
-        { text: 'Settings', onPress: () => void Linking.openSettings() },
-      ],
+        ? 'Allow camera access to show people what you’re deciding.'
+        : 'Allow photo access to choose something from your library.',
+      actions,
     );
   };
 
@@ -203,48 +219,61 @@ export default function HomeScreen() {
         return applyStableMediaOptions([...next, nextItem].slice(0, 2));
       });
       transitionHaptic();
+      return true;
     } catch {
       Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
+      return false;
     }
   };
 
   const openCamera = async (replaceIndex: number | null = null) => {
+    if (cameraOpeningRef.current || apertureActive) return;
+    cameraOpeningRef.current = true;
     Keyboard.dismiss();
     composerRef.current?.blur();
     focusedRef.current = false;
     setComposerFocused(false);
-    const permission = await Camera.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      showPermissionDenied('camera');
-      return;
+    transitionHaptic();
+    try {
+      const permission = await Camera.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        cameraOpeningRef.current = false;
+        showPermissionDenied('camera', permission.canAskAgain);
+        return;
+      }
+      setReplaceMediaIndex(replaceIndex);
+      apertureIntentRef.current = { type: 'open-camera' };
+      setApertureActive(true);
+    } catch {
+      cameraOpeningRef.current = false;
+      Alert.alert('Couldn’t open the camera', 'Try again or keep asking with text.');
     }
-    setReplaceMediaIndex(replaceIndex);
-    setCameraOpen(true);
   };
 
-  const pickPhotos = async (replaceIndex: number | null = null) => {
+  const pickPhotos = async (replaceIndex: number | null = null, fromCamera = false) => {
     if (pickingPhotosRef.current) return;
     Keyboard.dismiss();
     composerRef.current?.blur();
     focusedRef.current = false;
     setComposerFocused(false);
     pickingPhotosRef.current = true;
+    if (!fromCamera) transitionHaptic();
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync(false);
-      if (!permission.granted) {
-        showPermissionDenied('photos');
-        return;
-      }
       const remainingSlots = replaceIndex === null ? Math.max(0, 2 - media.length) : 1;
       if (remainingSlots < 1) return;
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: 'images',
+        mediaTypes: ['images'],
         allowsMultipleSelection: remainingSlots > 1,
         selectionLimit: remainingSlots,
-        quality: 1,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        quality: 0.92,
       });
       if (result.canceled) return;
-      const assets = Array.isArray(result.assets) ? result.assets.slice(0, remainingSlots) : [];
+      const assets = Array.isArray(result.assets)
+        ? result.assets
+            .filter((asset) => Boolean(asset?.uri) && (!asset.type || asset.type === 'image'))
+            .slice(0, remainingSlots)
+        : [];
       if (assets.length === 0) return;
       let preparedCount = 0;
       for (const [offset, asset] of assets.entries()) {
@@ -263,7 +292,12 @@ export default function HomeScreen() {
         Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
       }
     } catch {
-      Alert.alert('Couldn’t open Photos', 'Try again or keep asking with text.');
+      const permission = await ImagePicker.getMediaLibraryPermissionsAsync(false).catch(() => null);
+      if (permission && !permission.granted && permission.accessPrivileges === 'none') {
+        showPermissionDenied('photos', permission.canAskAgain);
+      } else {
+        Alert.alert('Couldn’t open Photos', 'Try again or keep asking with text.');
+      }
     } finally {
       pickingPhotosRef.current = false;
     }
@@ -273,18 +307,40 @@ export default function HomeScreen() {
     setMedia((current) => applyStableMediaOptions(current.filter((_, itemIndex) => itemIndex !== index)));
   };
 
-  const capturePhoto = (photo: CameraCapturedPicture) => {
+  const beginAperture = (intent: ApertureIntent) => {
+    apertureIntentRef.current = intent;
+    setApertureActive(true);
+  };
+
+  const handleApertureCovered = async () => {
+    const intent = apertureIntentRef.current;
+    apertureIntentRef.current = null;
+    if (!intent) {
+      setApertureActive(false);
+      return;
+    }
+
+    if (intent.type === 'open-camera') {
+      setCameraOpen(true);
+      cameraOpeningRef.current = false;
+      requestAnimationFrame(() => setApertureActive(false));
+      return;
+    }
+
     const index = replaceMediaIndex;
     setCameraOpen(false);
     setReplaceMediaIndex(null);
-    void addPreparedMedia(
-      {
-        uri: photo.uri,
-        width: photo.width,
-        height: photo.height,
-      },
-      index,
-    );
+
+    if (intent.type === 'capture') {
+      await addPreparedMedia(
+        { uri: intent.photo.uri, width: intent.photo.width, height: intent.photo.height },
+        index,
+      );
+    } else if (intent.type === 'open-photos') {
+      await pickPhotos(intent.replaceIndex, true);
+    }
+
+    setApertureActive(false);
   };
 
   return (
@@ -374,19 +430,15 @@ export default function HomeScreen() {
       </Animated.View>
       {cameraOpen ? (
         <AskCameraCapture
-          onCancel={() => {
-            setCameraOpen(false);
-            setReplaceMediaIndex(null);
-          }}
-          onCapture={capturePhoto}
-          onPhotos={() => {
-            const index = replaceMediaIndex;
-            setCameraOpen(false);
-            setReplaceMediaIndex(null);
-            void pickPhotos(index);
-          }}
+          onCancel={() => beginAperture({ type: 'cancel-camera' })}
+          onCapture={(photo) => beginAperture({ type: 'capture', photo })}
+          onPhotos={() => beginAperture({ type: 'open-photos', replaceIndex: replaceMediaIndex })}
         />
       ) : null}
+      <ForefeltApertureTransition
+        active={apertureActive}
+        onCovered={() => void handleApertureCovered()}
+      />
     </View>
   );
 }

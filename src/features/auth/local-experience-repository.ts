@@ -63,10 +63,12 @@ export async function associateGuestExperience({
   guestId,
   userId,
   accessToken,
+  onLocalAssociated,
 }: {
   guestId: string;
   userId: string;
   accessToken: string;
+  onLocalAssociated?: () => void;
 }): Promise<GuestAssociationResult> {
   const receiptKey = migrationKey(guestId, userId);
   const storedReceipt = await secureStorage.getItem(receiptKey);
@@ -80,6 +82,7 @@ export async function associateGuestExperience({
     }
   }
   if (receipt?.status === 'server') {
+    onLocalAssociated?.();
     return { migratedLocal: false, serverSyncPending: false, guestIdentityRetired: false };
   }
 
@@ -105,6 +108,8 @@ export async function associateGuestExperience({
   if (guestState) {
     await secureStorage.removeItem(stateKey(guestOwner));
   }
+
+  onLocalAssociated?.();
 
   const experience = guestState ?? (receipt?.status === 'local' ? userState : null);
   if (!experience) {

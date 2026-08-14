@@ -18,6 +18,7 @@ import type { SituationDraft, SituationInterpretation } from '@/features/situati
 import { discardTemporaryAudio } from '@/features/situation/services/temporary-audio';
 
 type SituationDraftContextValue = {
+  ready: boolean;
   draft: SituationDraft;
   interpretation: SituationInterpretation | null;
   setText: (text: string) => void;
@@ -35,18 +36,36 @@ export function SituationDraftProvider({ children }: PropsWithChildren) {
   const [draft, setDraft] = useState<SituationDraft>(emptyDraft);
   const [interpretation, setInterpretation] = useState<SituationInterpretation | null>(null);
   const hydratedOwner = useRef<string | null>(null);
+  const [readyOwner, setReadyOwner] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     hydratedOwner.current = null;
 
-    if (!ownerKey) return () => undefined;
+    if (!ownerKey) {
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setDraft(emptyDraft);
+        setInterpretation(null);
+      });
+      return () => {
+        active = false;
+      };
+    }
 
-    void readLocalExperience(ownerKey).then((experience) => {
-      if (!active) return;
-      setDraft({ text: experience?.situationText ?? '' });
-      hydratedOwner.current = ownerKey;
-    });
+    void readLocalExperience(ownerKey)
+      .then((experience) => {
+        if (!active) return;
+        setDraft({ text: experience?.situationText ?? '' });
+      })
+      .catch(() => {
+        if (active) setDraft(emptyDraft);
+      })
+      .finally(() => {
+        if (!active) return;
+        hydratedOwner.current = ownerKey;
+        setReadyOwner(ownerKey);
+      });
 
     return () => {
       active = false;
@@ -63,6 +82,7 @@ export function SituationDraftProvider({ children }: PropsWithChildren) {
 
   const value = useMemo<SituationDraftContextValue>(
     () => ({
+      ready: !ownerKey || readyOwner === ownerKey,
       draft,
       interpretation,
       setText: (text) => {
@@ -92,7 +112,7 @@ export function SituationDraftProvider({ children }: PropsWithChildren) {
         setInterpretation(null);
       },
     }),
-    [draft, interpretation, ownerKey],
+    [draft, interpretation, ownerKey, readyOwner],
   );
 
   return <SituationDraftContext.Provider value={value}>{children}</SituationDraftContext.Provider>;

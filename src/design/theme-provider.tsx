@@ -35,6 +35,7 @@ const ThemeContext = createContext<ForefeltThemeContextValue>({
 export function ForefeltThemeProvider({ children }: PropsWithChildren) {
   const colorScheme = useColorScheme();
   const [appearance, setAppearanceState] = useState<AppearancePreference>('system');
+  const [appearanceHydrated, setAppearanceHydrated] = useState(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -44,7 +45,7 @@ export function ForefeltThemeProvider({ children }: PropsWithChildren) {
         if (active) setAppearanceState(stored);
       })
       .finally(() => {
-        if (active) setReady(true);
+        if (active) setAppearanceHydrated(true);
       });
     return () => {
       active = false;
@@ -63,8 +64,15 @@ export function ForefeltThemeProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    void SystemUI.setBackgroundColorAsync(theme.colors.canvas);
-  }, [theme.colors.canvas]);
+    if (!appearanceHydrated) return;
+    let active = true;
+    void SystemUI.setBackgroundColorAsync(theme.colors.canvas).finally(() => {
+      if (active) setReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [appearanceHydrated, theme.colors.canvas]);
 
   const contextValue = useMemo<ForefeltThemeContextValue>(
     () => ({ ...theme, appearance, ready, setAppearance }),

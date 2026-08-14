@@ -3,7 +3,7 @@ import '@/features/visual-rehearsal/providers/beyond-presence/livekit-runtime';
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { NotificationResponse } from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -11,10 +11,10 @@ import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overla
 import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
-import { PerceptionDraftProvider } from '@/features/perception/perception-draft-provider';
+import { PerceptionDraftProvider, usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { loadNotifications } from '@/features/rehearsal/notifications-client';
-import { RehearsalProvider } from '@/features/rehearsal/rehearsal-provider';
-import { SituationDraftProvider } from '@/features/situation/situation-draft-provider';
+import { RehearsalProvider, useRehearsal } from '@/features/rehearsal/rehearsal-provider';
+import { SituationDraftProvider, useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { ReducedMotionProvider, useReducedMotion } from '@/hooks/use-reduced-motion';
 
 void SplashScreen.preventAutoHideAsync();
@@ -97,7 +97,7 @@ function ForefeltNavigator() {
 
 function AppShell() {
   const theme = useForefeltTheme();
-  const { status, ownerKey } = useEntrySession();
+  const { status } = useEntrySession();
 
   useEffect(() => {
     if (theme.ready) void SplashScreen.hideAsync();
@@ -141,15 +141,39 @@ function AppShell() {
 
   return (
     <View style={[styles.appCanvas, { backgroundColor: theme.colors.canvas }]}>
-      <SituationDraftProvider key={ownerKey ?? 'entry'}>
+      <SituationDraftProvider>
         <PerceptionDraftProvider>
           <RehearsalProvider>
-            <ForefeltNavigator />
+            <ReadyApplication />
           </RehearsalProvider>
         </PerceptionDraftProvider>
       </SituationDraftProvider>
-      <ForefeltLaunchOverlay appReady={theme.ready && status !== 'loading'} />
     </View>
+  );
+}
+
+function ReadyApplication() {
+  const theme = useForefeltTheme();
+  const { ownerKey, status } = useEntrySession();
+  const { clear: clearPerceptionDraft } = usePerceptionDraft();
+  const { resetRehearsal } = useRehearsal();
+  const { ready: localExperienceReady } = useSituationDraft();
+  const previousOwner = useRef(ownerKey);
+
+  useLayoutEffect(() => {
+    if (previousOwner.current === ownerKey) return;
+    previousOwner.current = ownerKey;
+    clearPerceptionDraft();
+    resetRehearsal();
+  }, [clearPerceptionDraft, ownerKey, resetRehearsal]);
+
+  return (
+    <>
+      <ForefeltNavigator />
+      <ForefeltLaunchOverlay
+        appReady={theme.ready && status !== 'loading' && localExperienceReady}
+      />
+    </>
   );
 }
 

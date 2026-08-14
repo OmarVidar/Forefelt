@@ -21,6 +21,7 @@ import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error';
+type LoadMode = 'initial' | 'background' | 'refresh' | 'advance';
 
 function currentTimeMs() {
   return Date.now();
@@ -39,16 +40,18 @@ export default function JudgeScreen() {
   const [error, setError] = useState<string | null>(null);
   const requestSequence = useRef(0);
   const exposedAt = useRef(0);
+  const hasResolvedQueue = useRef(false);
 
-  const loadNext = useCallback(async (quiet = false) => {
+  const loadNext = useCallback(async (mode: LoadMode = 'initial') => {
     if (status !== 'authenticated') return;
     const sequence = ++requestSequence.current;
-    if (quiet) setRefreshing(true);
-    else setLoadState('loading');
+    if (mode === 'refresh') setRefreshing(true);
+    else if (mode === 'advance' || !hasResolvedQueue.current) setLoadState('loading');
     setError(null);
     try {
       const value = await forefeltApi.nextPerceptionTest();
       if (sequence !== requestSequence.current) return;
+      hasResolvedQueue.current = true;
       setTest(value.test);
       setAttentionBalance(value.attentionBalance);
       setPendingOptionId(null);
@@ -56,8 +59,12 @@ export default function JudgeScreen() {
       setLoadState(value.test ? 'ready' : 'empty');
     } catch {
       if (sequence !== requestSequence.current) return;
-      setLoadState('error');
-      setError('Couldn’t find the next take. Try again.');
+      if (!hasResolvedQueue.current || mode === 'advance') {
+        setLoadState('error');
+        setError('Couldn’t find the next take. Try again.');
+      } else {
+        setError('Couldn’t refresh right now. Your last take is still here.');
+      }
     } finally {
       if (sequence === requestSequence.current) setRefreshing(false);
     }
@@ -66,7 +73,9 @@ export default function JudgeScreen() {
   useFocusEffect(
     useCallback(() => {
       analytics.track('judge_opened');
-      if (status === 'authenticated') void loadNext();
+      if (status === 'authenticated') {
+        void loadNext(hasResolvedQueue.current ? 'background' : 'initial');
+      }
       return () => {
         requestSequence.current += 1;
       };
@@ -87,7 +96,7 @@ export default function JudgeScreen() {
       setAttentionBalance(result.attentionBalance);
       confirmationHaptic();
       analytics.track('response_submitted', { test_type: test.testType });
-      await loadNext();
+      await loadNext('advance');
     } catch {
       setPendingOptionId(null);
       setError('That response didn’t save. Try again.');
@@ -102,7 +111,7 @@ export default function JudgeScreen() {
     setError(null);
     try {
       await forefeltApi.skipPerceptionTest(test.id);
-      await loadNext();
+      await loadNext('advance');
     } catch {
       setError('Couldn’t skip this one. Try again.');
     } finally {
@@ -115,7 +124,7 @@ export default function JudgeScreen() {
     setSubmitting(true);
     void forefeltApi
       .reportPerceptionTest(test.id, reason)
-      .then(() => loadNext())
+      .then(() => loadNext('advance'))
       .catch(() => setError('That report didn’t save. Try again.'))
       .finally(() => setSubmitting(false));
   };
@@ -150,7 +159,7 @@ export default function JudgeScreen() {
         contentInsetAdjustmentBehavior="never"
         refreshControl={
           <RefreshControl
-            onRefresh={() => void loadNext(true)}
+            onRefresh={() => void loadNext('refresh')}
             refreshing={refreshing}
             tintColor={colors.text}
           />
@@ -191,7 +200,7 @@ export default function JudgeScreen() {
           <View style={styles.center}>
             <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load an ask.</Text>
             <Text style={[styles.body, { color: colors.textSecondary }]}>{error}</Text>
-            <Button label="Try again" onPress={() => void loadNext()} variant="secondary" showArrow={false} />
+            <Button label="Try again" onPress={() => void loadNext('initial')} variant="secondary" showArrow={false} />
           </View>
         ) : test ? (
           <Reveal key={test.id} style={styles.testWrap}>

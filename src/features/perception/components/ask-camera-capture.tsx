@@ -1,6 +1,6 @@
 import { CameraView, type CameraCapturedPicture, type CameraType, type FlashMode } from 'expo-camera';
 import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
@@ -29,6 +29,8 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
         skipProcessing: false,
       });
       if (photo) onCapture(photo);
+    } catch {
+      Alert.alert('Couldn’t take that photo', 'Try again.');
     } finally {
       setCapturing(false);
     }
