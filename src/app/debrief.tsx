@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { BlurView } from 'expo-blur';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -10,10 +10,23 @@ import {
   Text,
   TextInput,
   View,
+  type ViewStyle,
 } from 'react-native';
-import Animated, { Easing, FadeIn, FadeOut } from 'react-native-reanimated';
+import Animated, {
+  type AnimatedStyle,
+  Easing,
+  FadeIn,
+  FadeOut,
+  interpolate,
+  useAnimatedKeyboard,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
+import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
 import { layout, motion, radius, space, type } from '@/design/tokens';
@@ -32,8 +45,10 @@ import {
   saveDebriefEvidence,
 } from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
+import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { consumerCopy } from '@/lib/consumer-copy';
+import { confirmationHaptic } from '@/lib/haptics';
 import { forefeltApi } from '@/services/forefelt-api';
 import { analytics } from '@/services/analytics';
 
@@ -55,7 +70,8 @@ const missionChoices: { label: string; value: MissionChoice }[] = [
 ];
 
 export default function DebriefScreen() {
-  const { colors } = useForefeltTheme();
+  const { colors, isDark } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const { ownerKey } = useEntrySession();
   const { draft, interpretation, clearDraft } = useSituationDraft();
@@ -71,6 +87,14 @@ export default function DebriefScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteSaved, setNoteSaved] = useState(false);
+  const [noteFocused, setNoteFocused] = useState(false);
+  const noteInputRef = useRef<TextInput>(null);
+  const noteFocusedRef = useRef(false);
+  const keyboard = useAnimatedKeyboard();
+  const focusProgress = useSharedValue(0);
+  const containerHeight = useSharedValue(0);
+  const noteY = useSharedValue(0);
+  const noteHeight = useSharedValue(82);
 
   useEffect(() => {
     let active = true;
@@ -106,6 +130,49 @@ export default function DebriefScreen() {
     return persistedMission;
   }, [draft.text, interpretation, persistedMission]);
   const voice = useLiveDebriefSession({ mission, evaluation });
+
+  useEffect(() => {
+    noteFocusedRef.current = noteFocused;
+    focusProgress.set(withTiming(noteFocused ? 1 : 0, {
+      duration: reducedMotion ? motion.duration.response : motion.duration.standard,
+      easing: Easing.bezier(0.22, 0.72, 0.2, 1),
+    }));
+  }, [focusProgress, noteFocused, reducedMotion]);
+
+  useEffect(() => {
+    const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const subscription = Keyboard.addListener(eventName, () => {
+      if (!noteFocusedRef.current) return;
+      noteInputRef.current?.blur();
+      setNoteFocused(false);
+    });
+    return () => {
+      subscription.remove();
+      Keyboard.dismiss();
+    };
+  }, []);
+
+  const backgroundStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.66]),
+    transform: [{ scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 0.987]) }],
+  }), [reducedMotion]);
+
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
+
+  const noteComposerStyle = useAnimatedStyle(() => {
+    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
+    const centeredTop = (availableHeight - noteHeight.value) / 2;
+    const targetTop = Math.max(
+      insets.top + space.lg,
+      Math.min(centeredTop, availableHeight - noteHeight.value - space.lg),
+    );
+    return {
+      transform: [
+        { translateY: (targetTop - noteY.value) * focusProgress.value },
+        { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.012]) },
+      ],
+    };
+  }, [insets.top, reducedMotion]);
 
   const transition = reducedMotion
     ? FadeIn.duration(motion.duration.response)
@@ -169,10 +236,17 @@ export default function DebriefScreen() {
 
   const saveNote = async () => {
     Keyboard.dismiss();
+    noteInputRef.current?.blur();
+    setNoteFocused(false);
     if (!ownerKey || !notes.trim()) return;
-    await saveDebriefDraft(ownerKey, notes);
-    setNoteSaved(true);
-    analytics.track('quick_note_added');
+    try {
+      await saveDebriefDraft(ownerKey, notes);
+      setNoteSaved(true);
+      confirmationHaptic();
+      analytics.track('quick_note_added');
+    } catch {
+      setError('That note didn’t save. Your words are still here.');
+    }
   };
 
   if (missionLoading) {
@@ -197,11 +271,16 @@ export default function DebriefScreen() {
   }
 
   return (
-    <Screen contentStyle={styles.screen}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={space.sm}
-        style={styles.keyboardFrame}>
+    <View
+      onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
+      style={[styles.root, { backgroundColor: colors.canvas }]}>
+      <Animated.View
+        accessibilityElementsHidden={noteFocused}
+        importantForAccessibility={noteFocused ? 'no-hide-descendants' : 'auto'}
+        pointerEvents={noteFocused ? 'none' : 'auto'}
+        style={[styles.background, backgroundStyle]}>
+        <Screen contentStyle={styles.screen}>
+          <View style={styles.contentFrame}>
       <View accessibilityLabel={`Debrief step ${stageIndex(stage)} of 4`} style={styles.progress}>
         {[1, 2, 3, 4].map((step) => (
           <View
@@ -297,29 +376,12 @@ export default function DebriefScreen() {
                 </Text>
               </View>
             </Pressable>
-            <View style={styles.noteSection}>
-              <Text style={[styles.noteLabel, { color: colors.textTertiary }]}>ADD A QUICK NOTE</Text>
-              <TextInput
-                accessibilityLabel="Quick note"
-                blurOnSubmit
-                maxLength={600}
-                multiline={false}
-                onChangeText={(value) => { setNotes(value); setNoteSaved(false); }}
-                onSubmitEditing={() => void saveNote()}
-                placeholder="Anything else worth remembering?"
-                placeholderTextColor={colors.textTertiary}
-                returnKeyType="send"
-                submitBehavior="submit"
-                style={[styles.notes, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
-                value={notes}
-              />
-              {noteSaved ? <Text style={[styles.saved, { color: colors.textSecondary }]}>Note saved</Text> : null}
-            </View>
             {voice.error || error ? (
               <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
                 {error ?? voice.error}
               </Text>
             ) : null}
+            <View style={styles.noteReserve} />
           </ScrollView>
         ) : null}
 
@@ -366,8 +428,125 @@ export default function DebriefScreen() {
         ) : null}
         {stage === 'logged' ? <PrimaryButton label="Done" onPress={() => void finish()} /> : null}
       </View>
-      </KeyboardAvoidingView>
-    </Screen>
+          </View>
+        </Screen>
+      </Animated.View>
+
+      <DebriefFocusBackdrop
+        active={noteFocused}
+        animatedStyle={backdropStyle}
+        isDark={isDark}
+        onDismiss={() => {
+          Keyboard.dismiss();
+          noteInputRef.current?.blur();
+          setNoteFocused(false);
+        }}
+      />
+
+      {stage === 'story' ? (
+        <Animated.View
+          onLayout={(event) => {
+            noteY.set(event.nativeEvent.layout.y);
+            noteHeight.set(event.nativeEvent.layout.height);
+          }}
+          style={[
+            styles.noteComposer,
+            { bottom: insets.bottom + 58 + space.lg },
+            noteComposerStyle,
+          ]}>
+          <Text style={[styles.noteLabel, { color: colors.textTertiary }]}>ADD A QUICK NOTE</Text>
+          <ForefeltMaterial
+            materialStyle="regular"
+            style={[
+              styles.notesSurface,
+              { borderColor: noteFocused ? colors.textSecondary : colors.border },
+            ]}>
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]}
+            />
+            <TextInput
+              ref={noteInputRef}
+              accessibilityLabel="Quick note"
+              blurOnSubmit
+              keyboardAppearance={isDark ? 'dark' : 'light'}
+              maxLength={600}
+              multiline={false}
+              onBlur={() => setNoteFocused(false)}
+              onChangeText={(value) => {
+                setNotes(value);
+                setNoteSaved(false);
+              }}
+              onFocus={() => setNoteFocused(true)}
+              onSubmitEditing={() => void saveNote()}
+              placeholder="Anything else worth remembering?"
+              placeholderTextColor={colors.textTertiary}
+              returnKeyType="send"
+              selectionColor={colors.text}
+              submitBehavior="submit"
+              style={[styles.notes, { color: colors.text }]}
+              value={notes}
+            />
+          </ForefeltMaterial>
+          <View style={styles.savedSlot}>
+            {noteSaved ? (
+              <Text accessibilityLiveRegion="polite" style={[styles.saved, { color: colors.textSecondary }]}>Note saved</Text>
+            ) : null}
+          </View>
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+function DebriefFocusBackdrop({
+  active,
+  animatedStyle,
+  isDark,
+  onDismiss,
+}: {
+  active: boolean;
+  animatedStyle: AnimatedStyle<ViewStyle>;
+  isDark: boolean;
+  onDismiss: () => void;
+}) {
+  const reduceTransparency = useReduceTransparency();
+
+  return (
+    <Animated.View
+      pointerEvents={active ? 'auto' : 'none'}
+      style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
+      {!reduceTransparency ? (
+        <BlurView
+          blurMethod="dimezisBlurViewSdk31Plus"
+          intensity={68}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+          tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
+        />
+      ) : null}
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: reduceTransparency
+              ? isDark
+                ? '#050505'
+                : '#F5F3EE'
+              : isDark
+                ? 'rgba(0,0,0,0.14)'
+                : 'rgba(244,243,239,0.12)',
+          },
+        ]}
+      />
+      <Pressable
+        accessibilityLabel="Close quick note editor"
+        accessibilityRole="button"
+        onPress={onDismiss}
+        style={StyleSheet.absoluteFill}
+      />
+    </Animated.View>
   );
 }
 
@@ -414,12 +593,18 @@ function Choice({
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  background: {
+    flex: 1,
+  },
   screen: {
     paddingHorizontal: layout.gutter,
     paddingTop: space.xl,
     paddingBottom: space.sm,
   },
-  keyboardFrame: {
+  contentFrame: {
     flex: 1,
   },
   progress: {
@@ -484,16 +669,28 @@ const styles = StyleSheet.create({
     gap: space.lg,
     paddingVertical: space.lg,
   },
-  noteSection: { gap: space.xs },
+  noteReserve: { height: 120 },
+  noteComposer: {
+    position: 'absolute',
+    left: layout.gutter,
+    right: layout.gutter,
+    zIndex: 2,
+    gap: space.xs,
+  },
   noteLabel: { ...type.eyebrow },
-  notes: {
-    minHeight: 58,
+  notesSurface: {
+    minHeight: 62,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+  },
+  notes: {
+    minHeight: 62,
     paddingHorizontal: space.lg,
-    paddingVertical: space.md,
+    paddingVertical: space.lg,
     ...type.body,
   },
+  savedSlot: { minHeight: 18 },
   saved: { ...type.caption, paddingHorizontal: space.xs },
   error: { ...type.caption },
   loggedMark: {
@@ -506,5 +703,8 @@ const styles = StyleSheet.create({
   },
   footer: {
     minHeight: 58,
+  },
+  backdrop: {
+    zIndex: 1,
   },
 });
