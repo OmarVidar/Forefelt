@@ -91,9 +91,12 @@ async function protectedAuthorization(): Promise<ProtectedAuthorization> {
   };
 }
 
+const AI_REQUEST_TIMEOUT_MS = 60_000;
+
 async function protectedRequest<T>(
   path: `/v1/${string}`,
   body: unknown,
+  timeoutMs?: number,
 ): Promise<T> {
   const authorization = await protectedAuthorization();
   const request = (value: string) =>
@@ -101,6 +104,7 @@ async function protectedRequest<T>(
       method: 'POST',
       authorization: value,
       body,
+      timeoutMs,
     });
 
   try {
@@ -135,7 +139,11 @@ export const forefeltApi = {
   },
 
   async interpretSituation(text: string) {
-    return protectedRequest<SituationInterpretationResponse>('/v1/situations/interpret', { text });
+    return protectedRequest<SituationInterpretationResponse>(
+      '/v1/situations/interpret',
+      { text },
+      AI_REQUEST_TIMEOUT_MS,
+    );
   },
 
   async interpretPerception(input: {
@@ -155,7 +163,7 @@ export const forefeltApi = {
         kind: item.kind,
         option: item.option,
       })),
-    });
+    }, AI_REQUEST_TIMEOUT_MS);
   },
 
   async registerPerceptionMedia(input: {
@@ -285,7 +293,7 @@ export const forefeltApi = {
       nextPractice: string[];
       confidenceNote: string;
       limitation: string;
-    }>('/v1/rehearsals/evaluate', input);
+    }>('/v1/rehearsals/evaluate', input, AI_REQUEST_TIMEOUT_MS);
   },
 
   async interpretDebrief(input: {
@@ -319,7 +327,7 @@ export const forefeltApi = {
       recommendedPracticeType: string | null;
       recommendationReason: string | null;
       limitation: string;
-    }>('/v1/debriefs/interpret', input);
+    }>('/v1/debriefs/interpret', input, AI_REQUEST_TIMEOUT_MS);
   },
 
   migrateGuest(input: {

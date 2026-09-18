@@ -46,7 +46,7 @@ function readableEmailAuthError(error: unknown, mode: AuthMode) {
   if (isAuthApiError(error)) {
     switch (error.code) {
       case 'over_email_send_rate_limit':
-        return 'A link was already requested. Check your inbox or wait a minute and try again.';
+        return 'We can’t send another email yet. Check your inbox or try again later.';
       case 'over_request_rate_limit':
         return 'Too many sign-in tries. Wait a few minutes and try again.';
       case 'email_address_not_authorized':
@@ -77,6 +77,27 @@ function readableEmailAuthError(error: unknown, mode: AuthMode) {
     : 'Couldn’t send the sign-in link right now. Try again.';
 }
 
+function readableEmailOtpError(error: unknown) {
+  if (isAuthApiError(error)) {
+    switch (error.code) {
+      case 'otp_expired':
+        return 'That code is invalid or has expired. Send a new one and try again.';
+      case 'otp_disabled':
+      case 'email_provider_disabled':
+        return 'Email verification is unavailable right now.';
+      case 'over_request_rate_limit':
+      case 'over_email_send_rate_limit':
+        return 'Too many tries. Wait a little and try again.';
+      default:
+        if (error.status === 429) {
+          return 'Too many tries. Wait a little and try again.';
+        }
+    }
+  }
+
+  return 'That code didn’t work. Check the 6 digits and try again.';
+}
+
 const genderOptions = [
   ['male', 'Male'],
   ['female', 'Female'],
@@ -89,7 +110,12 @@ export default function EmailEntryScreen() {
   const initialMode: AuthMode = requestedMode === 'signin' ? 'signin' : 'signup';
   const { colors, isDark } = useForefeltTheme();
   const reducedMotion = useReducedMotion();
-  const { providers, requestEmailLink, status } = useEntrySession();
+  const {
+    providers,
+    requestEmailLink,
+    status,
+    verifyEmailCode,
+  } = useEntrySession();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [step, setStep] = useState<Step>(initialMode === 'signin' ? 'email' : 'name');
   const [direction, setDirection] = useState<Direction>('forward');
@@ -100,10 +126,14 @@ export default function EmailEntryScreen() {
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameInputRef = useRef<TextInput>(null);
   const emailInputRef = useRef<TextInput>(null);
+  const otpInputRef = useRef<TextInput>(null);
   const submitInFlightRef = useRef(false);
+  const verifyInFlightRef = useRef(false);
 
   const stepIndex = steps.indexOf(step);
   const cleanName = firstName.trim();
@@ -137,6 +167,15 @@ export default function EmailEntryScreen() {
     }
   };
 
+  const returnFromOtp = () => {
+    otpInputRef.current?.blur();
+    Keyboard.dismiss();
+    setOtp('');
+    setError(null);
+    setDirection('backward');
+    setSent(false);
+  };
+
   const goBack = () => {
     if (mode === 'signin' || stepIndex === 0) {
       router.back();
@@ -157,6 +196,7 @@ export default function EmailEntryScreen() {
     nameInputRef.current?.blur();
     emailInputRef.current?.blur();
     setError(null);
+    setOtp('');
     setSent(false);
     if (mode === 'signup') {
       setMode('signin');
@@ -201,8 +241,69 @@ export default function EmailEntryScreen() {
       });
       emailInputRef.current?.blur();
       Keyboard.dismiss();
+      setOtp('');
       setDirection('forward');
       setSent(true);
+    } catch (caught) {
+      setError(readableEmailAuthError(caught, mode));
+    } finally {
+      submitInFlightRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const verifyCode = async () => {
+    if (
+      verifyInFlightRef.current
+      || verifying
+      || otp.length !== 6
+    ) {
+      return;
+    }
+
+    verifyInFlightRef.current = true;
+    otpInputRef.current?.blur();
+    Keyboard.dismiss();
+    setVerifying(true);
+    setError(null);
+
+    try {
+      await verifyEmailCode({
+        email,
+        token: otp,
+      });
+    } catch (caught) {
+      setError(readableEmailOtpError(caught));
+    } finally {
+      verifyInFlightRef.current = false;
+      setVerifying(false);
+    }
+  };
+
+  const resendCode = async () => {
+    if (
+      submitInFlightRef.current
+      || submitting
+      || verifying
+      || !providers.email
+      || (mode === 'signup' && !profile)
+    ) {
+      return;
+    }
+
+    submitInFlightRef.current = true;
+    otpInputRef.current?.blur();
+    Keyboard.dismiss();
+    setSubmitting(true);
+    setError(null);
+
+    try {
+      await requestEmailLink({
+        email,
+        profile: mode === 'signup' ? profile : null,
+      });
+
+      setOtp('');
     } catch (caught) {
       setError(readableEmailAuthError(caught, mode));
     } finally {
@@ -229,7 +330,7 @@ export default function EmailEntryScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardAvoider}>
         <View style={styles.topBar}>
-          <BackButton onPress={goBack} />
+          <BackButton onPress={sent ? returnFromOtp : goBack} />
           {!sent && mode === 'signup' ? (
             <View
               accessible
@@ -261,19 +362,98 @@ export default function EmailEntryScreen() {
             style={styles.stage}>
             {sent ? (
               <>
-                <Text style={[styles.question, { color: colors.text }]}>Check your email.</Text>
-                <Text style={[styles.sentBody, { color: colors.textSecondary }]}>
-                  We sent a secure sign-in link to {email.trim()}.
+                <Text style={[styles.question, { color: colors.text }]}>
+                  Check your email.
                 </Text>
+
+                <Text style={[styles.sentBody, { color: colors.textSecondary }]}>
+                  Enter the 6-digit code we sent to {email.trim()}.
+                </Text>
+
+                <TextInput
+                  ref={otpInputRef}
+                  accessibilityLabel="Verification code"
+                  autoCapitalize="none"
+                  autoComplete="one-time-code"
+                  autoCorrect={false}
+                  autoFocus
+                  textContentType="oneTimeCode"
+                  keyboardAppearance={isDark ? 'dark' : 'light'}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  onChangeText={(value) => {
+                    setOtp(value.replace(/\D/g, '').slice(0, 6));
+                    if (error) setError(null);
+                  }}
+                  onSubmitEditing={() => {
+                    if (otp.length === 6) void verifyCode();
+                  }}
+                  placeholder="000000"
+                  placeholderTextColor={colors.textTertiary}
+                  returnKeyType="done"
+                  selectionColor={colors.text}
+                  style={[
+                    styles.input,
+                    styles.otpInput,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                  submitBehavior="submit"
+                  value={otp}
+                />
+
+                <View style={styles.messageSlot}>
+                  {error ? (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={[styles.error, { color: colors.danger }]}>
+                      {error}
+                    </Text>
+                  ) : null}
+                </View>
+
                 <Button
-                  label="Done"
+                  disabled={otp.length !== 6}
+                  label="Continue"
+                  loading={verifying}
+                  onPress={() => void verifyCode()}
+                  showArrow={false}
+                />
+
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={submitting || verifying}
+                  onPress={() => void resendCode()}
+                  style={({ pressed }) => [
+                    styles.modeAction,
+                    pressed && styles.modeActionPressed,
+                  ]}>
+                  <Text style={[styles.modeLabel, { color: colors.textSecondary }]}>
+                    {submitting ? 'Sending…' : 'Send a new code'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={submitting || verifying}
                   onPress={() => {
                     Keyboard.dismiss();
-                    router.back();
+                    otpInputRef.current?.blur();
+                    setOtp('');
+                    setError(null);
+                    setSent(false);
                   }}
-                  showArrow={false}
-                  variant="secondary"
-                />
+                  style={({ pressed }) => [
+                    styles.modeAction,
+                    pressed && styles.modeActionPressed,
+                  ]}>
+                  <Text style={[styles.modeLabel, { color: colors.textSecondary }]}>
+                    Use another email
+                  </Text>
+                </Pressable>
               </>
             ) : step === 'name' ? (
               <>
@@ -534,6 +714,10 @@ const styles = StyleSheet.create({
     textAlignVertical: 'center',
     includeFontPadding: false,
     ...type.body,
+  },
+  otpInput: {
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 8,
   },
   messageSlot: {
     minHeight: 18,

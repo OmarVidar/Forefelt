@@ -59,6 +59,29 @@ export async function completeAuthFromUrl(url: string) {
   return null;
 }
 
+export async function verifyEmailOtpCode({
+  email,
+  token,
+}: {
+  email: string;
+  token: string;
+}): Promise<Session> {
+  const client = requireSupabase();
+
+  const { data, error } = await client.auth.verifyOtp({
+    email: email.trim().toLowerCase(),
+    token: token.trim(),
+    type: 'email',
+  });
+
+  if (error) throw error;
+  if (!data.session) {
+    throw new Error('Email verification did not create a session.');
+  }
+
+  return data.session;
+}
+
 export async function signInWithApple(): Promise<AuthActionResult> {
   const client = requireSupabase();
   const rawNonce = Crypto.randomUUID();

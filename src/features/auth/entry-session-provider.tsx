@@ -1,6 +1,5 @@
 import type { Session, User } from '@supabase/supabase-js';
 import * as AppleAuthentication from 'expo-apple-authentication';
-import * as Linking from 'expo-linking';
 import {
   createContext,
   type PropsWithChildren,
@@ -18,6 +17,7 @@ import {
   sendEmailLink,
   signInWithApple,
   signInWithGoogle,
+  verifyEmailOtpCode,
   type AuthActionResult,
 } from '@/features/auth/auth-service';
 import {
@@ -60,6 +60,11 @@ type EntrySessionContextValue = {
     email: string;
     profile: UserProfileInput | null;
   }) => Promise<void>;
+  verifyEmailCode: (input: {
+    email: string;
+    token: string;
+  }) => Promise<void>;
+  completeEmailAuth: (url: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -136,20 +141,6 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') client.auth.startAutoRefresh();
       else client.auth.stopAutoRefresh();
-    });
-    return () => subscription.remove();
-  }, []);
-
-  useEffect(() => {
-    if (!supabase) return;
-    const handleUrl = ({ url }: { url: string }) => {
-      if (url.startsWith('forefelt://auth/')) {
-        void completeAuthFromUrl(url).catch(() => undefined);
-      }
-    };
-    const subscription = Linking.addEventListener('url', handleUrl);
-    void Linking.getInitialURL().then((url) => {
-      if (url?.startsWith('forefelt://auth/')) handleUrl({ url });
     });
     return () => subscription.remove();
   }, []);
@@ -251,6 +242,26 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     [],
   );
 
+  const verifyEmailCode = useCallback(
+    async (input: { email: string; token: string }) => {
+      const nextSession = await verifyEmailOtpCode(input);
+
+      setSession(nextSession);
+      await saveCompletedEntryMode('account');
+      setEntryMode('account');
+    },
+    [],
+  );
+
+  const completeEmailAuth = useCallback(async (url: string) => {
+    const nextSession = await completeAuthFromUrl(url);
+    if (!nextSession) throw new Error('Email sign-in did not create a session.');
+
+    setSession(nextSession);
+    await saveCompletedEntryMode('account');
+    setEntryMode('account');
+  }, []);
+
   const signOut = useCallback(async () => {
     if (supabase) {
       const { error } = await supabase.auth.signOut({ scope: 'local' });
@@ -293,17 +304,21 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       authenticateWithApple,
       authenticateWithGoogle,
       requestEmailLink,
+      verifyEmailCode,
+      completeEmailAuth,
       signOut,
     }),
     [
       appleAvailable,
       authenticateWithApple,
       authenticateWithGoogle,
+      completeEmailAuth,
       enterAsGuest,
       migrationNotice,
       ownerKey,
       requestEmailLink,
       session?.user,
+      verifyEmailCode,
       signOut,
       status,
     ],

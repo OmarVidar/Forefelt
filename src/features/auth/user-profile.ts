@@ -120,6 +120,28 @@ export function normalizeUserProfile(input: UserProfileInput): UserProfileInput 
   };
 }
 
+export async function saveUserProfile(userId: string, input: UserProfileInput) {
+  const profile = normalizeUserProfile(input);
+  if (!profile) throw new Error('Profile details are invalid.');
+  if (!supabase) throw new Error('Authentication is unavailable.');
+
+  const { error } = await supabase.from('profiles').upsert(
+    {
+      user_id: userId,
+      first_name: profile.firstName,
+      age: profile.age,
+      gender: profile.gender,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' },
+  );
+
+  if (error) throw error;
+
+  await cacheUserProfile(userId, profile.firstName);
+  return profile;
+}
+
 export async function savePendingEmailProfile(email: string, input: UserProfileInput) {
   const profile = normalizeUserProfile(input);
   if (!profile) throw new Error('Profile details are invalid.');
@@ -173,20 +195,7 @@ export async function persistPendingEmailProfile(session: Session) {
   const authenticatedEmail = session.user.email?.trim().toLowerCase();
   if (!authenticatedEmail || authenticatedEmail !== pending.email || !supabase) return false;
 
-  await cacheUserProfile(session.user.id, pending.profile.firstName).catch(() => undefined);
-  const { error } = await supabase.from('profiles').upsert(
-    {
-      user_id: session.user.id,
-      first_name: pending.profile.firstName,
-      age: pending.profile.age,
-      gender: pending.profile.gender,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'user_id' },
-  );
-
-  if (error) throw error;
-
+  await saveUserProfile(session.user.id, pending.profile);
   await clearPendingEmailProfile();
   return true;
 }
