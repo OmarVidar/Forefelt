@@ -1,4 +1,6 @@
+import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
+import type { RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
@@ -21,6 +23,7 @@ export type PendingCommunityImage = {
 export const communityMessageInputNativeId = 'forefelt-community-message-input';
 
 export function CommunityComposer({
+  blurTarget,
   value,
   channelName,
   sending,
@@ -40,6 +43,7 @@ export function CommunityComposer({
   onCancelMode,
   onChooseMention,
 }: {
+  blurTarget: RefObject<View | null>;
   value: string;
   channelName: string;
   sending: boolean;
@@ -162,13 +166,35 @@ export function CommunityComposer({
           {
             backgroundColor: reduceTransparency
               ? colors.surface
-              : isDark
-                ? 'rgba(18,18,18,0.46)'
-                : 'rgba(255,255,255,0.46)',
+              : 'transparent',
             borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.82)',
             borderWidth: StyleSheet.hairlineWidth,
           },
         ]}>
+        {!reduceTransparency ? (
+          <BlurView
+            blurMethod="dimezisBlurViewSdk31Plus"
+            blurReductionFactor={2.5}
+            blurTarget={blurTarget}
+            intensity={72}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
+          />
+        ) : null}
+        {!reduceTransparency ? (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(12,12,12,0.34)'
+                  : 'rgba(255,255,255,0.30)',
+              },
+            ]}
+          />
+        ) : null}
         <Pressable
           accessibilityLabel="Choose a photo"
           accessibilityRole="button"

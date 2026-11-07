@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
-import { BlurTargetView, BlurView } from 'expo-blur';
+import { BlurTargetView } from 'expo-blur';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -60,7 +60,6 @@ import type {
 import { communityEmojis } from '@/features/community/model';
 import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
-import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
 
@@ -90,6 +89,7 @@ const communityComposerTopInset = 2;
 
 type PendingLatestScroll = {
   animated: boolean;
+  targetNonce?: string;
 };
 
 function sameDay(left: string, right: string) {
@@ -127,9 +127,8 @@ function uniqueMessages(latest: CommunityMessage[], existing: CommunityMessage[]
 }
 
 export default function CommunityScreen() {
-  const { colors, isDark } = useForefeltTheme();
+  const { colors } = useForefeltTheme();
   const insets = useSafeAreaInsets();
-  const reduceTransparency = useReduceTransparency();
   const { status, user } = useEntrySession();
   const {
     state,
@@ -180,6 +179,7 @@ export default function CommunityScreen() {
   const messageCountRef = useRef(0);
   const listLayoutReadyRef = useRef(false);
   const listContentReadyRef = useRef(false);
+  const laidOutLatestNonceRef = useRef<string | null>(null);
   const pendingLatestScrollRef = useRef<PendingLatestScroll | null>({ animated: false });
   const realtimeReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mentionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -250,12 +250,13 @@ export default function CommunityScreen() {
     />
   ), [navigationClearance]);
 
-  const flushPendingLatestScroll = useCallback(() => {
+  const flushPendingLatestScroll = useCallback((laidOutNonce?: string) => {
     const pending = pendingLatestScrollRef.current;
     // A zero offset is the latest edge of this always-inverted list. Waiting for
-    // both measurements prevents stale offsets from an earlier channel/layout.
+    // the target row's layout prevents an early scroll against stale content.
     if (
       !pending
+      || (pending.targetNonce && pending.targetNonce !== laidOutNonce)
       || !listLayoutReadyRef.current
       || !listContentReadyRef.current
       || messageCountRef.current === 0
@@ -273,17 +274,26 @@ export default function CommunityScreen() {
 
   const handleListLayout = useCallback((event: LayoutChangeEvent) => {
     listLayoutReadyRef.current = event.nativeEvent.layout.height > 0;
-    flushPendingLatestScroll();
+    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
   }, [flushPendingLatestScroll]);
 
   const handleListContentSizeChange = useCallback((_width: number, height: number) => {
     listContentReadyRef.current = height > 0;
-    flushPendingLatestScroll();
+    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
+  }, [flushPendingLatestScroll]);
+
+  const handleLatestMessageLayout = useCallback((clientNonce: string) => {
+    laidOutLatestNonceRef.current = clientNonce;
+    const pending = pendingLatestScrollRef.current;
+    if (!pending?.targetNonce || pending.targetNonce !== clientNonce) return;
+    listContentReadyRef.current = true;
+    messageCountRef.current = Math.max(messageCountRef.current, 1);
+    flushPendingLatestScroll(clientNonce);
   }, [flushPendingLatestScroll]);
 
   useEffect(() => {
     messageCountRef.current = messages.length;
-    flushPendingLatestScroll();
+    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
   }, [flushPendingLatestScroll, messages.length]);
 
   useFocusEffect(useCallback(() => {
@@ -300,6 +310,7 @@ export default function CommunityScreen() {
   const loadChannel = useCallback(async (channelId: string) => {
     listLayoutReadyRef.current = false;
     listContentReadyRef.current = false;
+    laidOutLatestNonceRef.current = null;
     pendingLatestScrollRef.current = { animated: false };
     setLoadingMessages(true);
     setMessageError(null);
@@ -341,15 +352,20 @@ export default function CommunityScreen() {
     try {
       const latest = await communityService.messages({ channelId, limit: 30 });
       setMessages((current) => {
+        const next = uniqueMessages(latest, current);
         if (
           focusedRef.current
           && nearBottomRef.current
-          && latest[0]
-          && latest[0].clientNonce !== current[0]?.clientNonce
+          && next[0]
+          && next[0].clientNonce !== current[0]?.clientNonce
         ) {
-          pendingLatestScrollRef.current = { animated: false };
+          listContentReadyRef.current = false;
+          pendingLatestScrollRef.current = {
+            animated: false,
+            targetNonce: next[0].clientNonce,
+          };
         }
-        return uniqueMessages(latest, current);
+        return next;
       });
       if (focusedRef.current && nearBottomRef.current && latest[0]) {
         await markChannelRead(channelId, latest[0].id);
@@ -530,7 +546,15 @@ export default function CommunityScreen() {
     if (deliveringNoncesRef.current.has(pending.nonce)) return;
     deliveringNoncesRef.current.add(pending.nonce);
     if (addOptimistic) {
-      pendingLatestScrollRef.current = { animated: !nearBottomRef.current };
+      // Own the post-insert motion instead of using React Native's implicit
+      // iOS autoscroll animation: settle immediately at the latest edge, but
+      // animate there when the sender was intentionally reading older items.
+      const wasNearBottom = nearBottomRef.current;
+      pendingLatestScrollRef.current = {
+        animated: !wasNearBottom,
+        targetNonce: wasNearBottom ? pending.nonce : undefined,
+      };
+      if (wasNearBottom) listContentReadyRef.current = false;
       setMessages((current) => [makeOptimisticMessage(pending), ...current]);
     } else {
       setMessages((current) => current.map((message) => (
@@ -931,7 +955,7 @@ export default function CommunityScreen() {
                 const older = messages[index + 1];
                 const showDay = !older || !sameDay(item.createdAt, older.createdAt);
                 return (
-                  <View>
+                  <View onLayout={index === 0 ? () => handleLatestMessageLayout(item.clientNonce) : undefined}>
                     {showDay ? (
                       <View style={styles.dayDivider}>
                         <View style={[styles.dayLine, { backgroundColor: colors.hairline }]} />
@@ -995,42 +1019,8 @@ export default function CommunityScreen() {
             </Animated.View>
           ) : null}
 
-          <View style={[
-            styles.composerArea,
-            {
-              backgroundColor: reduceTransparency ? colors.elevated : 'transparent',
-              borderColor: reduceTransparency
-                ? colors.border
-                : isDark
-                  ? 'rgba(255,255,255,0.18)'
-                  : 'rgba(255,255,255,0.88)',
-            },
-          ]}>
-            {!reduceTransparency ? (
-              <BlurView
-                blurMethod="dimezisBlurViewSdk31Plus"
-                blurReductionFactor={2.5}
-                blurTarget={conversationBlurTargetRef}
-                intensity={72}
-                pointerEvents="none"
-                style={StyleSheet.absoluteFill}
-                tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-              />
-            ) : null}
-            {!reduceTransparency ? (
-              <View
-                pointerEvents="none"
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    backgroundColor: isDark
-                      ? 'rgba(10,10,10,0.34)'
-                      : 'rgba(252,251,248,0.30)',
-                  },
-                ]}
-              />
-            ) : null}
-            <View onLayout={handleComposerLayout} style={styles.composerContent}>
+          <View style={styles.composerArea}>
+            <View onLayout={handleComposerLayout}>
               <TypingIndicator names={Object.values(typingMembers)} />
               {messageError && messages.length > 0 ? (
                 <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
@@ -1038,6 +1028,7 @@ export default function CommunityScreen() {
                 </Text>
               ) : null}
               <CommunityComposer
+                blurTarget={conversationBlurTargetRef}
                 channelName={activeChannel?.name ?? 'Community'}
                 editing={editing}
                 emojiOpen={emojiOpen}
@@ -1607,15 +1598,10 @@ const styles = StyleSheet.create({
   newMessagePill: { minHeight: 38, borderRadius: radius.pill, paddingHorizontal: space.lg, alignItems: 'center', justifyContent: 'center' },
   newMessagePillText: { ...type.caption, fontWeight: '700' },
   composerArea: {
-    marginHorizontal: space.xs,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.xl,
-    overflow: 'hidden',
-    paddingHorizontal: space.sm,
+    paddingHorizontal: space.lg,
     paddingTop: communityComposerTopInset,
     paddingBottom: space.xs,
   },
-  composerContent: { zIndex: 1 },
   composerError: { ...type.caption, fontSize: 11, lineHeight: 14, textAlign: 'center', paddingBottom: 2 },
   typingReserve: { height: 20 },
   typingLine: { height: 20, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: space.sm },
