@@ -35,7 +35,12 @@ export type AnalyticsEventName =
   | 'rehearsal_started_from_result'
   | 'real_world_action_completed'
   | 'shared_scenario_opened'
-  | 'subscription_started';
+  | 'subscription_started'
+  | 'community_opened'
+  | 'community_channel_changed'
+  | 'community_message_sent'
+  | 'community_reaction_added'
+  | 'community_report_submitted';
 
 export type SafeAnalyticsProperties = Record<string, boolean | number | string | undefined>;
 
