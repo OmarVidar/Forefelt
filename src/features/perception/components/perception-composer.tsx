@@ -1,4 +1,4 @@
-import { BlurView } from 'expo-blur';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
@@ -80,6 +80,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     const reducedMotion = useReducedMotion();
     const reduceTransparency = useReduceTransparency();
     const firstInput = useRef<TextInput>(null);
+    const mediaBlurTargetRef = useRef<View>(null);
     const mediaComparison = media.length === 2;
     const hasMedia = media.length > 0;
     const effectiveContentA = mediaComparison && !contentA.trim() ? 'Which one?' : contentA.trim();
@@ -216,10 +217,11 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
               },
               focusBackdropStyle,
             ]}>
-            <View
+            <BlurTargetView
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
               pointerEvents="none"
+              ref={mediaBlurTargetRef}
               style={StyleSheet.absoluteFill}>
               {media.map((item, index) => (
                 <Image
@@ -242,10 +244,12 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
                   ]}
                 />
               ))}
-            </View>
+            </BlurTargetView>
             {!reduceTransparency ? (
               <BlurView
                 blurMethod="dimezisBlurViewSdk31Plus"
+                blurReductionFactor={2.5}
+                blurTarget={mediaBlurTargetRef}
                 intensity={54}
                 pointerEvents="none"
                 style={StyleSheet.absoluteFill}

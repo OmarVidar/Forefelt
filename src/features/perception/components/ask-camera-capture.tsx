@@ -1,6 +1,7 @@
 import { CameraView, type CameraCapturedPicture, type CameraType, type FlashMode } from 'expo-camera';
+import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
@@ -15,12 +16,14 @@ type Props = {
 export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
   const insets = useSafeAreaInsets();
   const camera = useRef<CameraView>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraReady, setCameraReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState<FlashMode>('off');
 
   const capture = async () => {
-    if (capturing) return;
+    if (capturing || !cameraReady || cameraError) return;
     setCapturing(true);
     try {
       const photo = await camera.current?.takePictureAsync({
@@ -36,13 +39,32 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
     }
   };
 
+  const switchCamera = () => {
+    setCameraReady(false);
+    setCameraError(null);
+    setFlash('off');
+    setFacing((value) => (value === 'back' ? 'front' : 'back'));
+  };
+
+  const flashEnabled = flash !== 'off';
+  const flashAvailable = (facing === 'back' || Platform.OS === 'ios') && cameraReady && !cameraError;
+
   return (
     <View style={styles.root}>
+      <StatusBar style="light" />
       <CameraView
         ref={camera}
         facing={facing}
         flash={flash}
         mode="picture"
+        onCameraReady={() => {
+          setCameraError(null);
+          setCameraReady(true);
+        }}
+        onMountError={() => {
+          setCameraReady(false);
+          setCameraError('The camera could not start. Close it and try again.');
+        }}
         style={StyleSheet.absoluteFill}
       />
       <View pointerEvents="none" style={styles.shade} />
@@ -50,35 +72,49 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
         <CameraAction accessibilityLabel="Close camera" icon={icons.close} label="Close" onPress={onCancel} />
         <View style={styles.topRight}>
           <CameraAction
-            accessibilityLabel="Toggle flash"
-            label={flash === 'off' ? 'Flash' : 'Auto'}
-            onPress={() => setFlash((value) => (value === 'off' ? 'auto' : 'off'))}
+            accessibilityLabel={flashEnabled ? 'Turn flash off' : 'Turn flash on'}
+            disabled={!flashAvailable}
+            icon={flashEnabled ? icons.flashOn : icons.flashOff}
+            label={flashEnabled ? 'On' : 'Off'}
+            onPress={() => setFlash((value) => (
+              value === 'off' ? (facing === 'front' ? 'screen' : 'on') : 'off'
+            ))}
+            selected={flashEnabled}
           />
         </View>
       </View>
       <View style={[styles.bottomControls, { paddingBottom: insets.bottom + space.lg }]}>
-        {onPhotos ? (
-          <CameraAction accessibilityLabel="Choose from photos" icon={icons.photo} label="Photos" onPress={onPhotos} />
-        ) : (
-          <View style={styles.controlPlaceholder} />
-        )}
+        <View style={styles.controlSlot}>
+          {onPhotos ? (
+            <CameraAction accessibilityLabel="Choose from photos" icon={icons.photo} label="Photos" onPress={onPhotos} />
+          ) : null}
+        </View>
         <Pressable
           accessibilityLabel="Take photo"
           accessibilityRole="button"
-          disabled={capturing}
+          accessibilityState={{ disabled: capturing || !cameraReady || Boolean(cameraError) }}
+          disabled={capturing || !cameraReady || Boolean(cameraError)}
           onPress={() => void capture()}
           style={({ pressed }) => [
             styles.shutter,
-            (pressed || capturing) && styles.pressed,
+            (pressed || capturing || !cameraReady || cameraError) && styles.pressed,
           ]}>
           <View style={styles.shutterInner} />
         </Pressable>
-        <CameraAction
-          accessibilityLabel="Switch camera"
-          icon={icons.cameraSwitch}
-          onPress={() => setFacing((value) => (value === 'back' ? 'front' : 'back'))}
-        />
+        <View style={[styles.controlSlot, styles.controlSlotEnd]}>
+          <CameraAction
+            accessibilityLabel="Switch camera"
+            disabled={!cameraReady || Boolean(cameraError)}
+            icon={icons.cameraSwitch}
+            onPress={switchCamera}
+          />
+        </View>
       </View>
+      {cameraError ? (
+        <View pointerEvents="none" style={styles.errorBanner}>
+          <Text accessibilityLiveRegion="polite" style={styles.errorText}>{cameraError}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -88,18 +124,28 @@ function CameraAction({
   icon,
   label,
   onPress,
+  disabled = false,
+  selected = false,
 }: {
   accessibilityLabel: string;
   icon?: (typeof icons)[keyof typeof icons];
   label?: string;
   onPress: () => void;
+  disabled?: boolean;
+  selected?: boolean;
 }) {
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
+      accessibilityState={{ disabled, selected }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+      style={({ pressed }) => [
+        styles.action,
+        selected && styles.actionSelected,
+        (pressed || disabled) && styles.pressed,
+      ]}>
       {icon ? <ForefeltIcon color="#FFFFFF" name={icon} size={18} /> : null}
       {label ? <Text style={styles.actionLabel}>{label}</Text> : null}
     </Pressable>
@@ -126,6 +172,7 @@ const styles = StyleSheet.create({
   },
   topControls: {
     position: 'absolute',
+    top: 0,
     left: space.lg,
     right: space.lg,
     flexDirection: 'row',
@@ -160,9 +207,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  controlPlaceholder: {
-    width: 76,
+  controlSlot: {
+    width: 96,
     height: 44,
+    alignItems: 'flex-start',
+  },
+  controlSlotEnd: {
+    alignItems: 'flex-end',
   },
   shutter: {
     width: 78,
@@ -181,5 +232,24 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: opacity.pressed,
+  },
+  actionSelected: {
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  errorBanner: {
+    position: 'absolute',
+    top: '46%',
+    left: space.xl,
+    right: space.xl,
+    alignItems: 'center',
+  },
+  errorText: {
+    ...type.caption,
+    color: '#FFFFFF',
+    textAlign: 'center',
+    backgroundColor: 'rgba(0,0,0,0.58)',
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
   },
 });

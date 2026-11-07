@@ -1,7 +1,7 @@
-import { router } from 'expo-router';
-import { BlurView } from 'expo-blur';
+import { router, useFocusEffect } from 'expo-router';
+import { BlurTargetView } from 'expo-blur';
 import { Camera } from 'expo-camera';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
   Alert,
@@ -13,10 +13,8 @@ import {
   Text,
   TextInput,
   View,
-  type ViewStyle,
 } from 'react-native';
 import Animated, {
-  type AnimatedStyle,
   Easing,
   interpolate,
   useAnimatedKeyboard,
@@ -28,6 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
+import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
 import { ForefeltMark } from '@/components/core/forefelt-mark';
 import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { PrimaryButton } from '@/components/core/primary-button';
@@ -45,7 +44,6 @@ import {
 } from '@/features/perception/media';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { audienceDisplayName } from '@/features/perception/presentation';
-import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { goLiveHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
@@ -69,14 +67,17 @@ export default function PerceptionConfirmScreen() {
   const [loading, setLoading] = useState(!interpretation);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [profileRequired, setProfileRequired] = useState(false);
   const [editingContext, setEditingContext] = useState(false);
   const [contextFocused, setContextFocused] = useState(false);
   const [contextText, setContextText] = useState('');
   const [retakeMediaIndex, setRetakeMediaIndex] = useState<number | null>(null);
   const contextInputRef = useRef<TextInput>(null);
+  const focusBlurTargetRef = useRef<View>(null);
   const contextFocusedRef = useRef(false);
   const retakeOpeningRef = useRef(false);
   const requestSequence = useRef(0);
+  const profileCompletionPendingRef = useRef(false);
   const sendProgress = useSharedValue(0);
   const keyboard = useAnimatedKeyboard();
   const focusProgress = useSharedValue(0);
@@ -116,6 +117,18 @@ export default function PerceptionConfirmScreen() {
     });
     return () => subscription.remove();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!profileCompletionPendingRef.current) return;
+
+      profileCompletionPendingRef.current = false;
+      setProfileRequired(false);
+      setError(null);
+      setLoading(true);
+      setAttempt((value) => value + 1);
+    }, []),
+  );
 
   const backgroundStyle = useAnimatedStyle(() => ({
     opacity: interpolate(focusProgress.value, [0, 1], [1, 0.62]),
@@ -181,8 +194,18 @@ export default function PerceptionConfirmScreen() {
       .then((value) => {
         void value;
       })
-      .catch(() => {
+      .catch((caught) => {
         if (sequence !== requestSequence.current) return;
+
+        if (
+          caught instanceof ForefeltApiError
+          && caught.code === 'adult_profile_required'
+        ) {
+          setProfileRequired(true);
+          setError(null);
+          return;
+        }
+
         setError(currentSubmission.media.length > 0
           ? 'Couldn’t prepare this. Your photo is still here.'
           : 'Couldn’t prepare this. Your words are still here.');
@@ -369,10 +392,11 @@ export default function PerceptionConfirmScreen() {
     <View
       onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
       style={[styles.root, { backgroundColor: colors.canvas }]}>
-      <Animated.View
-        pointerEvents={contextFocused ? 'none' : 'auto'}
-        style={[styles.background, backgroundStyle]}>
-        <Screen contentStyle={styles.screen}>
+      <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
+        <Animated.View
+          pointerEvents={contextFocused ? 'none' : 'auto'}
+          style={[styles.background, backgroundStyle]}>
+          <Screen contentStyle={styles.screen}>
       <View style={styles.topBar}>
         <BackButton onPress={() => {
           void cleanupRegisteredPerceptionMedia(registeredMedia);
@@ -387,6 +411,24 @@ export default function PerceptionConfirmScreen() {
           <ForefeltMark size={54} />
           <Text style={[styles.stateTitle, { color: colors.text }]}>Finding what matters</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>Shaping the clearest question.</Text>
+        </View>
+      ) : profileRequired && !interpretation ? (
+        <View style={styles.center}>
+          <Text style={[styles.stateTitle, { color: colors.text }]}>
+            One thing before you ask people.
+          </Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>
+            Human Exchange is for adults. Add your name, age, and gender once, then your ask can continue.
+          </Text>
+          <Button
+            label="Finish profile"
+            onPress={() => {
+              profileCompletionPendingRef.current = true;
+              router.push('/auth/profile');
+            }}
+            variant="secondary"
+            showArrow={false}
+          />
         </View>
       ) : error && !interpretation ? (
         <View style={styles.center}>
@@ -492,18 +534,22 @@ export default function PerceptionConfirmScreen() {
           </View>
         </Animated.View>
       ) : null}
-        </Screen>
-      </Animated.View>
+          </Screen>
+        </Animated.View>
+      </BlurTargetView>
 
-      <ConfirmFocusBackdrop
+      <FocusBlurBackdrop
+        accessibilityLabel="Close context editor"
         active={contextFocused}
         animatedStyle={backdropStyle}
+        blurTarget={focusBlurTargetRef}
         isDark={isDark}
         onDismiss={() => {
           Keyboard.dismiss();
           contextInputRef.current?.blur();
           setContextFocused(false);
         }}
+        style={styles.backdrop}
       />
 
       {editingContext ? (
@@ -558,57 +604,6 @@ export default function PerceptionConfirmScreen() {
         />
       ) : null}
     </View>
-  );
-}
-
-function ConfirmFocusBackdrop({
-  active,
-  animatedStyle,
-  isDark,
-  onDismiss,
-}: {
-  active: boolean;
-  animatedStyle: AnimatedStyle<ViewStyle>;
-  isDark: boolean;
-  onDismiss: () => void;
-}) {
-  const reduceTransparency = useReduceTransparency();
-
-  return (
-    <Animated.View
-      pointerEvents={active ? 'auto' : 'none'}
-      style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
-      {!reduceTransparency ? (
-        <BlurView
-          blurMethod="dimezisBlurViewSdk31Plus"
-          intensity={68}
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-        />
-      ) : null}
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            backgroundColor: reduceTransparency
-              ? isDark
-                ? '#050505'
-                : '#F5F3EE'
-              : isDark
-                ? 'rgba(0,0,0,0.14)'
-                : 'rgba(244,243,239,0.12)',
-          },
-        ]}
-      />
-      <Pressable
-        accessibilityLabel="Close context editor"
-        accessibilityRole="button"
-        onPress={onDismiss}
-        style={StyleSheet.absoluteFill}
-      />
-    </Animated.View>
   );
 }
 

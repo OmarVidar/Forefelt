@@ -155,6 +155,10 @@ export default function PerceptionResultsScreen() {
     );
   }
 
+  const mediaQuestion = /^photo [ab]$/iu.test(result.contentA.trim())
+    ? null
+    : result.contentA;
+
   return (
     <Screen edges={['top', 'left', 'right']}>
       <ScrollView
@@ -179,8 +183,8 @@ export default function PerceptionResultsScreen() {
           <Text style={[styles.headline, { color: colors.text }]}>{signal?.headline}</Text>
           <Text accessibilityLiveRegion="polite" style={[styles.sample, { color: colors.textSecondary }]}>{signal?.detail}</Text>
           <Text style={[styles.audience, { color: colors.textTertiary }]}>With {audienceDisplayName(result.audience)}</Text>
-          {result.media.length > 0 ? (
-            <Text style={[styles.decisionQuestion, { color: colors.text }]}>{result.contentA}</Text>
+          {result.media.length > 0 && mediaQuestion ? (
+            <Text style={[styles.decisionQuestion, { color: colors.text }]}>{mediaQuestion}</Text>
           ) : null}
         </Reveal>
 

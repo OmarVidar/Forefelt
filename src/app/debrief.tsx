@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { BlurView } from 'expo-blur';
+import { BlurTargetView } from 'expo-blur';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
@@ -10,10 +10,8 @@ import {
   Text,
   TextInput,
   View,
-  type ViewStyle,
 } from 'react-native';
 import Animated, {
-  type AnimatedStyle,
   Easing,
   FadeIn,
   FadeOut,
@@ -26,6 +24,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
+import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
 import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { PrimaryButton } from '@/components/core/primary-button';
 import { Screen } from '@/components/core/screen';
@@ -45,7 +44,6 @@ import {
   saveDebriefEvidence,
 } from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
-import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { consumerCopy } from '@/lib/consumer-copy';
 import { confirmationHaptic } from '@/lib/haptics';
@@ -89,6 +87,7 @@ export default function DebriefScreen() {
   const [noteSaved, setNoteSaved] = useState(false);
   const [noteFocused, setNoteFocused] = useState(false);
   const noteInputRef = useRef<TextInput>(null);
+  const focusBlurTargetRef = useRef<View>(null);
   const noteFocusedRef = useRef(false);
   const keyboard = useAnimatedKeyboard();
   const focusProgress = useSharedValue(0);
@@ -274,12 +273,13 @@ export default function DebriefScreen() {
     <View
       onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
       style={[styles.root, { backgroundColor: colors.canvas }]}>
-      <Animated.View
-        accessibilityElementsHidden={noteFocused}
-        importantForAccessibility={noteFocused ? 'no-hide-descendants' : 'auto'}
-        pointerEvents={noteFocused ? 'none' : 'auto'}
-        style={[styles.background, backgroundStyle]}>
-        <Screen contentStyle={styles.screen}>
+      <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
+        <Animated.View
+          accessibilityElementsHidden={noteFocused}
+          importantForAccessibility={noteFocused ? 'no-hide-descendants' : 'auto'}
+          pointerEvents={noteFocused ? 'none' : 'auto'}
+          style={[styles.background, backgroundStyle]}>
+          <Screen contentStyle={styles.screen}>
           <View style={styles.contentFrame}>
       <View accessibilityLabel={`Debrief step ${stageIndex(stage)} of 4`} style={styles.progress}>
         {[1, 2, 3, 4].map((step) => (
@@ -429,18 +429,22 @@ export default function DebriefScreen() {
         {stage === 'logged' ? <PrimaryButton label="Done" onPress={() => void finish()} /> : null}
       </View>
           </View>
-        </Screen>
-      </Animated.View>
+          </Screen>
+        </Animated.View>
+      </BlurTargetView>
 
-      <DebriefFocusBackdrop
+      <FocusBlurBackdrop
+        accessibilityLabel="Close quick note editor"
         active={noteFocused}
         animatedStyle={backdropStyle}
+        blurTarget={focusBlurTargetRef}
         isDark={isDark}
         onDismiss={() => {
           Keyboard.dismiss();
           noteInputRef.current?.blur();
           setNoteFocused(false);
         }}
+        style={styles.backdrop}
       />
 
       {stage === 'story' ? (
@@ -496,57 +500,6 @@ export default function DebriefScreen() {
         </Animated.View>
       ) : null}
     </View>
-  );
-}
-
-function DebriefFocusBackdrop({
-  active,
-  animatedStyle,
-  isDark,
-  onDismiss,
-}: {
-  active: boolean;
-  animatedStyle: AnimatedStyle<ViewStyle>;
-  isDark: boolean;
-  onDismiss: () => void;
-}) {
-  const reduceTransparency = useReduceTransparency();
-
-  return (
-    <Animated.View
-      pointerEvents={active ? 'auto' : 'none'}
-      style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
-      {!reduceTransparency ? (
-        <BlurView
-          blurMethod="dimezisBlurViewSdk31Plus"
-          intensity={68}
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-        />
-      ) : null}
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            backgroundColor: reduceTransparency
-              ? isDark
-                ? '#050505'
-                : '#F5F3EE'
-              : isDark
-                ? 'rgba(0,0,0,0.14)'
-                : 'rgba(244,243,239,0.12)',
-          },
-        ]}
-      />
-      <Pressable
-        accessibilityLabel="Close quick note editor"
-        accessibilityRole="button"
-        onPress={onDismiss}
-        style={StyleSheet.absoluteFill}
-      />
-    </Animated.View>
   );
 }
 

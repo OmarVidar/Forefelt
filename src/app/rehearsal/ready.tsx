@@ -1,7 +1,7 @@
 import { Camera } from 'expo-camera';
 import { router, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Linking, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import ForefeltSpeech from '../../../modules/forefelt-speech';
 
@@ -43,7 +43,11 @@ export default function RehearsalReadyScreen() {
     setError(null);
 
     try {
-      const microphoneGranted = await ForefeltSpeech.requestMicrophonePermissionAsync();
+      const microphoneGranted =
+        Platform.OS === 'android'
+          ? (await Camera.requestMicrophonePermissionsAsync()).granted
+          : await ForefeltSpeech.requestMicrophonePermissionAsync();
+
       if (!microphoneGranted) {
         setError('Microphone access is needed for a spoken rehearsal.');
         return;

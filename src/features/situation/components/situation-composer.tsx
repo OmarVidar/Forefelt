@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
   interpolate,
   useAnimatedStyle,
@@ -88,6 +88,7 @@ export const SituationComposer = forwardRef<SituationComposerHandle, SituationCo
   const canSubmit = Boolean(value.trim()) && state === 'idle';
   const listening = state === 'listening';
   const recording = state !== 'idle';
+  const transcriptionAvailable = Platform.OS === 'ios';
 
   const toggleRecording = async () => {
     Keyboard.dismiss();
@@ -177,25 +178,27 @@ export const SituationComposer = forwardRef<SituationComposerHandle, SituationCo
               </Pressable>
             ) : null}
 
-            <Pressable
-              accessibilityLabel={recording ? 'Stop transcription' : 'Transcribe with microphone'}
-              accessibilityRole="button"
-              accessibilityState={{ selected: recording }}
-              hitSlop={8}
-              onPress={() => void toggleRecording()}
-              style={({ pressed }) => [
-                styles.iconAction,
-                recording
-                  ? { backgroundColor: colors.inverse, borderColor: colors.inverse }
-                  : { borderColor: colors.border },
-                pressed && styles.pressed,
-              ]}>
-              <ForefeltIcon
-                color={recording ? colors.inverseText : colors.text}
-                name={recording ? icons.stop : icons.microphone}
-                size={17}
-              />
-            </Pressable>
+            {transcriptionAvailable ? (
+              <Pressable
+                accessibilityLabel={recording ? 'Stop transcription' : 'Transcribe with microphone'}
+                accessibilityRole="button"
+                accessibilityState={{ selected: recording }}
+                hitSlop={8}
+                onPress={() => void toggleRecording()}
+                style={({ pressed }) => [
+                  styles.iconAction,
+                  recording
+                    ? { backgroundColor: colors.inverse, borderColor: colors.inverse }
+                    : { borderColor: colors.border },
+                  pressed && styles.pressed,
+                ]}>
+                <ForefeltIcon
+                  color={recording ? colors.inverseText : colors.text}
+                  name={recording ? icons.stop : icons.microphone}
+                  size={17}
+                />
+              </Pressable>
+            ) : null}
 
             {canSubmit ? (
               <Reveal distance={6}>

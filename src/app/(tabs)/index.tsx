@@ -1,20 +1,18 @@
 import { router, useFocusEffect } from 'expo-router';
-import { BlurView } from 'expo-blur';
+import { BlurTargetView } from 'expo-blur';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
   Linking,
+  Modal,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
-  type ViewStyle,
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
-  type AnimatedStyle,
   Easing,
   interpolate,
   useAnimatedKeyboard,
@@ -27,6 +25,7 @@ import { Camera, type CameraCapturedPicture } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 
 import { Screen } from '@/components/core/screen';
+import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
 import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
@@ -44,12 +43,9 @@ import {
 import type { LocalPerceptionMedia } from '@/features/perception/model';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
 import { transitionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
-
-const FOCUSED_SUPPORT_HEIGHT = 40;
 
 type ApertureIntent =
   | { type: 'open-camera' }
@@ -72,6 +68,7 @@ export default function HomeScreen() {
   const [composerFocused, setComposerFocused] = useState(false);
   const [restingComposerHeight, setRestingComposerHeight] = useState(compact ? 310 : 374);
   const composerRef = useRef<PerceptionComposerHandle>(null);
+  const focusBlurTargetRef = useRef<View>(null);
   const focusedRef = useRef(false);
   const pickingPhotosRef = useRef(false);
   const cameraOpeningRef = useRef(false);
@@ -82,10 +79,13 @@ export default function HomeScreen() {
   const focusProgress = useSharedValue(0);
   const containerHeight = useSharedValue(0);
   const composerY = useSharedValue(0);
+  const currentComposerY = useSharedValue(0);
   const composerHeight = useSharedValue(248);
   const questionY = useSharedValue(0);
+  const currentQuestionY = useSharedValue(0);
   const questionHeight = useSharedValue(126);
   const mediaMode = media.length > 0;
+
   const composerSpacerHeight = media.length === 0
     ? restingComposerHeight + space.lg
     : Math.round(Math.min(
@@ -93,8 +93,12 @@ export default function HomeScreen() {
       560,
     ));
 
+  const handleComposerFocusChange = useCallback((focused: boolean) => {
+    focusedRef.current = focused;
+    setComposerFocused(focused);
+  }, []);
+
   useEffect(() => {
-    focusedRef.current = composerFocused;
     focusProgress.set(withTiming(composerFocused ? 1 : 0, {
       duration: reducedMotion ? 130 : 320,
       easing: Easing.bezier(0.22, 0.72, 0.2, 1),
@@ -106,10 +110,10 @@ export default function HomeScreen() {
     const subscription = Keyboard.addListener(eventName, () => {
       if (!focusedRef.current) return;
       composerRef.current?.blur();
-      setComposerFocused(false);
+      handleComposerFocusChange(false);
     });
     return () => subscription.remove();
-  }, []);
+  }, [handleComposerFocusChange]);
 
   const backgroundStyle = useAnimatedStyle(() => ({
     opacity: interpolate(focusProgress.value, [0, 1], [1, 0.68]),
@@ -126,7 +130,7 @@ export default function HomeScreen() {
   }), [reducedMotion]);
   const composerStyle = useAnimatedStyle(() => {
     const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
-    const compositionHeight = composerHeight.value + FOCUSED_SUPPORT_HEIGHT * focusProgress.value;
+    const compositionHeight = composerHeight.value;
     const centeredTop = (availableHeight - compositionHeight) / 2;
     const targetTop = Math.max(
       insets.top + space.lg,
@@ -134,7 +138,11 @@ export default function HomeScreen() {
     );
     return {
       transform: [
-        { translateY: (targetTop - composerY.value) * focusProgress.value },
+        {
+          translateY:
+            composerY.value - currentComposerY.value
+            + (targetTop - composerY.value) * focusProgress.value,
+        },
         { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.015]) },
       ],
     };
@@ -147,9 +155,14 @@ export default function HomeScreen() {
       Math.min(centeredTop, availableHeight - questionHeight.value - space.lg),
     );
     const restingTop = composerY.value + questionY.value;
+    const currentTop = currentComposerY.value + currentQuestionY.value;
     return {
       transform: [
-        { translateY: (targetTop - restingTop) * focusProgress.value },
+        {
+          translateY:
+            restingTop - currentTop
+            + (targetTop - restingTop) * focusProgress.value,
+        },
         { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.015]) },
       ],
     };
@@ -160,10 +173,9 @@ export default function HomeScreen() {
       return () => {
         Keyboard.dismiss();
         composerRef.current?.blur();
-        focusedRef.current = false;
-        setComposerFocused(false);
+        handleComposerFocusChange(false);
       };
-    }, []),
+    }, [handleComposerFocusChange]),
   );
 
   const submit = () => {
@@ -187,8 +199,7 @@ export default function HomeScreen() {
       parentTestId: null,
       media: applyStableMediaOptions(media),
     });
-    focusedRef.current = false;
-    setComposerFocused(false);
+    handleComposerFocusChange(false);
     navigationPendingRef.current = true;
     requestAnimationFrame(() => router.push('/perception/confirm'));
   };
@@ -231,8 +242,7 @@ export default function HomeScreen() {
     cameraOpeningRef.current = true;
     Keyboard.dismiss();
     composerRef.current?.blur();
-    focusedRef.current = false;
-    setComposerFocused(false);
+    handleComposerFocusChange(false);
     transitionHaptic();
     try {
       const permission = await Camera.requestCameraPermissionsAsync();
@@ -242,6 +252,11 @@ export default function HomeScreen() {
         return;
       }
       setReplaceMediaIndex(replaceIndex);
+      if (Platform.OS === 'android') {
+        setCameraOpen(true);
+        cameraOpeningRef.current = false;
+        return;
+      }
       apertureIntentRef.current = { type: 'open-camera' };
       setApertureActive(true);
     } catch {
@@ -254,8 +269,7 @@ export default function HomeScreen() {
     if (pickingPhotosRef.current) return;
     Keyboard.dismiss();
     composerRef.current?.blur();
-    focusedRef.current = false;
-    setComposerFocused(false);
+    handleComposerFocusChange(false);
     pickingPhotosRef.current = true;
     if (!fromCamera) transitionHaptic();
     try {
@@ -312,6 +326,28 @@ export default function HomeScreen() {
     setApertureActive(true);
   };
 
+  const closeAndroidCamera = () => {
+    setCameraOpen(false);
+    setReplaceMediaIndex(null);
+    cameraOpeningRef.current = false;
+  };
+
+  const captureAndroidPhoto = async (photo: CameraCapturedPicture) => {
+    const index = replaceMediaIndex;
+    closeAndroidCamera();
+    await addPreparedMedia(
+      { uri: photo.uri, width: photo.width, height: photo.height },
+      index,
+    );
+  };
+
+  const openAndroidPhotos = async () => {
+    const index = replaceMediaIndex;
+    closeAndroidCamera();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await pickPhotos(index, true);
+  };
+
   const handleApertureCovered = async () => {
     const intent = apertureIntentRef.current;
     apertureIntentRef.current = null;
@@ -347,46 +383,53 @@ export default function HomeScreen() {
     <View
       onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
       style={[styles.root, { backgroundColor: colors.canvas }]}>
-      <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-        <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
-          <View style={[styles.thresholdLine, { backgroundColor: colors.textTertiary }]} />
-          <Reveal style={[styles.prompt, mediaMode && styles.mediaPrompt]}>
-            <View style={[styles.promptTopLine, mediaMode && styles.mediaPromptTopLine]}>
-              <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
-            </View>
-            {!mediaMode ? (
-              <>
-                <Text
-                  maxFontSizeMultiplier={1.12}
-                  style={[
-                    styles.title,
-                    compact && styles.compactTitle,
-                    { color: colors.text },
-                  ]}>
-                  What you gonna do?
-                </Text>
-              </>
-            ) : null}
-          </Reveal>
-        </Animated.View>
-        <Animated.View style={{ height: composerSpacerHeight }} />
-      </Screen>
+      <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
+        <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
+          <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
+            <View style={[styles.thresholdLine, { backgroundColor: colors.textTertiary }]} />
+            <Reveal style={[styles.prompt, mediaMode && styles.mediaPrompt]}>
+              <View style={[styles.promptTopLine, mediaMode && styles.mediaPromptTopLine]}>
+                <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
+              </View>
+              {!mediaMode ? (
+                <>
+                  <Text
+                    maxFontSizeMultiplier={1.12}
+                    style={[
+                      styles.title,
+                      compact && styles.compactTitle,
+                      { color: colors.text },
+                    ]}>
+                    What you gonna do?
+                  </Text>
+                </>
+              ) : null}
+            </Reveal>
+          </Animated.View>
+          <Animated.View style={{ height: composerSpacerHeight }} />
+        </Screen>
+      </BlurTargetView>
 
-      <FocusBackdrop
+      <FocusBlurBackdrop
+        accessibilityLabel="Close preview editor"
         active={composerFocused}
-        isDark={isDark}
         animatedStyle={backdropStyle}
+        blurTarget={focusBlurTargetRef}
+        isDark={isDark}
         onDismiss={() => {
           Keyboard.dismiss();
           composerRef.current?.blur();
-          setComposerFocused(false);
+          handleComposerFocusChange(false);
         }}
+        style={styles.backdrop}
       />
 
       <Animated.View
         onLayout={(event) => {
           const measuredHeight = event.nativeEvent.layout.height;
-          composerY.set(event.nativeEvent.layout.y);
+          const nextY = event.nativeEvent.layout.y;
+          currentComposerY.set(nextY);
+          if (!focusedRef.current) composerY.set(nextY);
           composerHeight.set(measuredHeight);
           if (!composerFocused && !mediaMode) {
             setRestingComposerHeight((current) => (
@@ -412,12 +455,14 @@ export default function HomeScreen() {
             onDismissFocus={() => {
               Keyboard.dismiss();
               composerRef.current?.blur();
-              setComposerFocused(false);
+              handleComposerFocusChange(false);
             }}
-            onFocusChange={setComposerFocused}
+            onFocusChange={handleComposerFocusChange}
             onPhotos={media.length < 2 ? () => void pickPhotos() : undefined}
             onQuestionLayout={(event) => {
-              questionY.set(event.nativeEvent.layout.y);
+              const nextY = event.nativeEvent.layout.y;
+              currentQuestionY.set(nextY);
+              if (!focusedRef.current) questionY.set(nextY);
               questionHeight.set(event.nativeEvent.layout.height);
             }}
             onRemoveMedia={removeMedia}
@@ -428,7 +473,24 @@ export default function HomeScreen() {
           />
         </Reveal>
       </Animated.View>
-      {cameraOpen ? (
+      {cameraOpen ? Platform.OS === 'android' ? (
+        <Modal
+          animationType="fade"
+          hardwareAccelerated
+          navigationBarTranslucent
+          onRequestClose={closeAndroidCamera}
+          presentationStyle="fullScreen"
+          statusBarTranslucent
+          visible>
+          <View style={styles.cameraModal}>
+            <AskCameraCapture
+              onCancel={closeAndroidCamera}
+              onCapture={(photo) => void captureAndroidPhoto(photo)}
+              onPhotos={() => void openAndroidPhotos()}
+            />
+          </View>
+        </Modal>
+      ) : (
         <AskCameraCapture
           onCancel={() => beginAperture({ type: 'cancel-camera' })}
           onCapture={(photo) => beginAperture({ type: 'capture', photo })}
@@ -443,52 +505,10 @@ export default function HomeScreen() {
   );
 }
 
-function FocusBackdrop({
-  active,
-  animatedStyle,
-  isDark,
-  onDismiss,
-}: {
-  active: boolean;
-  animatedStyle: AnimatedStyle<ViewStyle>;
-  isDark: boolean;
-  onDismiss: () => void;
-}) {
-  const reduceTransparency = useReduceTransparency();
-
-  return (
-    <Animated.View pointerEvents={active ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, styles.backdrop, animatedStyle]}>
-      {!reduceTransparency ? (
-        <BlurView
-          blurMethod="dimezisBlurViewSdk31Plus"
-          intensity={68}
-          pointerEvents="none"
-          style={StyleSheet.absoluteFill}
-          tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-        />
-      ) : null}
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            backgroundColor: reduceTransparency
-              ? isDark
-                ? '#050505'
-                : '#F5F3EE'
-              : isDark
-                ? 'rgba(0,0,0,0.12)'
-                : 'rgba(244,243,239,0.1)',
-          },
-        ]}
-      />
-      <Pressable accessibilityLabel="Close preview editor" accessibilityRole="button" onPress={onDismiss} style={StyleSheet.absoluteFill} />
-    </Animated.View>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  background: { flex: 1 },
+  cameraModal: { flex: 1, backgroundColor: '#000000' },
   screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.sm },
   homeContent: { flex: 1 },
   thresholdLine: { width: 34, height: 2, marginTop: space.xl, borderRadius: 1 },

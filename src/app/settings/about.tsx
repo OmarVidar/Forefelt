@@ -11,6 +11,9 @@ import { Reveal } from '@/motion/reveal';
 
 export default function AboutScreen() {
   const { colors } = useForefeltTheme();
+  const buildNumber = Constants.platform?.ios?.buildNumber
+    ?? Constants.platform?.android?.versionCode?.toString()
+    ?? '1';
 
   return (
     <Screen contentStyle={styles.screen}>
@@ -43,7 +46,7 @@ export default function AboutScreen() {
 
         <Text style={[styles.version, { color: colors.textTertiary }]}>
           Version {Constants.expoConfig?.version ?? '0.1.0'} · Build{' '}
-          {Constants.expoConfig?.ios?.buildNumber ?? '1'}
+          {buildNumber}
         </Text>
       </ScrollView>
     </Screen>

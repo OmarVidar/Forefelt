@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -19,8 +19,9 @@ import { Reveal } from '@/motion/reveal';
 import { confirmationHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
+import { ForefeltApiError } from '@/services/forefelt-http';
 
-type LoadState = 'loading' | 'ready' | 'empty' | 'error';
+type LoadState = 'loading' | 'ready' | 'empty' | 'profile' | 'error';
 type LoadMode = 'initial' | 'background' | 'refresh' | 'advance';
 
 function currentTimeMs() {
@@ -57,8 +58,18 @@ export default function JudgeScreen() {
       setPendingOptionId(null);
       exposedAt.current = currentTimeMs();
       setLoadState(value.test ? 'ready' : 'empty');
-    } catch {
+    } catch (caught) {
       if (sequence !== requestSequence.current) return;
+
+      if (
+        caught instanceof ForefeltApiError
+        && caught.code === 'adult_profile_required'
+      ) {
+        setLoadState('profile');
+        setError(null);
+        return;
+      }
+
       if (!hasResolvedQueue.current || mode === 'advance') {
         setLoadState('error');
         setError('Couldn’t find the next take. Try again.');
@@ -189,6 +200,21 @@ export default function JudgeScreen() {
           <View accessibilityLiveRegion="polite" style={styles.center}>
             <HumanSignalState variant="waiting" />
             <Text style={[styles.stateTitle, { color: colors.text }]}>Finding the next decision.</Text>
+          </View>
+        ) : loadState === 'profile' ? (
+          <View style={styles.center}>
+            <Text style={[styles.stateTitle, { color: colors.text }]}>
+              One thing before your take.
+            </Text>
+            <Text style={[styles.body, { color: colors.textSecondary }]}>
+              Human Exchange is for adults. Add your name, age, and gender once to continue.
+            </Text>
+            <Button
+              label="Finish profile"
+              onPress={() => router.push('/auth/profile')}
+              variant="secondary"
+              showArrow={false}
+            />
           </View>
         ) : loadState === 'empty' ? (
           <View style={styles.center}>

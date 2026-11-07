@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
@@ -10,7 +10,7 @@ import { selectionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 
 const options: { value: AppearancePreference; label: string; description: string }[] = [
-  { value: 'system', label: 'System', description: 'Follow your iPhone' },
+  { value: 'system', label: 'System', description: 'Follow this device' },
   { value: 'light', label: 'Light', description: 'Warm paper and deep ink' },
   { value: 'dark', label: 'Dark', description: 'Forefelt’s strongest expression' },
 ];
@@ -24,7 +24,9 @@ export default function AppearanceScreen() {
   };
 
   return (
-    <Screen edges={['left', 'right', 'bottom']} contentStyle={styles.screen}>
+    <Screen
+      edges={Platform.OS === 'android' ? ['top', 'left', 'right', 'bottom'] : ['left', 'right', 'bottom']}
+      contentStyle={styles.screen}>
       <View style={styles.topBar}>
         <View>
           <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>APPEARANCE</Text>
