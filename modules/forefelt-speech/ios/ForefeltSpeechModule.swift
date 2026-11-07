@@ -10,6 +10,7 @@ private enum ForefeltSpeechError: Error {
 
 public final class ForefeltSpeechModule: Module {
   private let audioEngine = AVAudioEngine()
+  private let audioQueue = DispatchQueue(label: "com.forefelt.audio", qos: .userInitiated)
   private let livePlayer = AVAudioPlayerNode()
 
   private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -58,7 +59,7 @@ public final class ForefeltSpeechModule: Module {
     }
 
     AsyncFunction("startAsync") { (localeIdentifier: String?, promise: Promise) in
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         do {
           try self.start(localeIdentifier: localeIdentifier)
           promise.resolve(nil)
@@ -84,7 +85,7 @@ public final class ForefeltSpeechModule: Module {
     }
 
     AsyncFunction("stopAsync") { (promise: Promise) in
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         self.finishAudioInput()
         self.recognitionRequest?.endAudio()
         self.sendEvent("onSpeechState", ["state": "processing"])
@@ -93,7 +94,7 @@ public final class ForefeltSpeechModule: Module {
     }
 
     AsyncFunction("cancelAsync") { (promise: Promise) in
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         self.cancelRecognition()
         self.sendEvent("onSpeechState", ["state": "idle"])
         promise.resolve(nil)
@@ -101,7 +102,7 @@ public final class ForefeltSpeechModule: Module {
     }
 
     AsyncFunction("startLiveAudioAsync") { (promise: Promise) in
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         do {
           try self.startLiveAudio()
           promise.resolve(nil)
@@ -115,20 +116,22 @@ public final class ForefeltSpeechModule: Module {
     }
 
     AsyncFunction("setLiveMutedAsync") { (muted: Bool, promise: Promise) in
-      self.liveMuted = muted
+      self.audioQueue.async {
+        self.liveMuted = muted
 
-      self.sendEvent(
-        "onLiveAudioState",
-        ["state": muted ? "muted" : "listening"]
-      )
+        self.sendEvent(
+          "onLiveAudioState",
+          ["state": muted ? "muted" : "listening"]
+        )
 
-      promise.resolve(nil)
+        promise.resolve(nil)
+      }
     }
 
     AsyncFunction("playLiveAudioAsync") {
       (data: String, sampleRate: Double, promise: Promise) in
 
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         do {
           try self.playLiveAudio(
             data: data,
@@ -146,22 +149,24 @@ public final class ForefeltSpeechModule: Module {
     }
 
     AsyncFunction("stopLivePlaybackAsync") { (promise: Promise) in
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         self.resetLivePlayback()
         promise.resolve(nil)
       }
     }
 
     AsyncFunction("stopLiveAudioAsync") { (promise: Promise) in
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         self.stopLiveAudio()
         promise.resolve(nil)
       }
     }
 
     OnDestroy {
-      self.cancelRecognition()
-      self.stopLiveAudio()
+      self.audioQueue.async {
+        self.cancelRecognition()
+        self.stopLiveAudio()
+      }
     }
   }
 
@@ -244,16 +249,32 @@ public final class ForefeltSpeechModule: Module {
         return
       }
 
-      if let result {
-        self.sendEvent(
-          "onTranscription",
-          [
-            "transcript": result.bestTranscription.formattedString,
-            "isFinal": result.isFinal
-          ]
-        )
+      self.audioQueue.async {
+        if let result {
+          self.sendEvent(
+            "onTranscription",
+            [
+              "transcript": result.bestTranscription.formattedString,
+              "isFinal": result.isFinal
+            ]
+          )
 
-        if result.isFinal {
+          if result.isFinal {
+            self.finishRecognition()
+
+            self.sendEvent(
+              "onSpeechState",
+              ["state": "idle"]
+            )
+          }
+        }
+
+        if let error {
+          self.sendEvent(
+            "onSpeechError",
+            ["message": error.localizedDescription]
+          )
+
           self.finishRecognition()
 
           self.sendEvent(
@@ -261,20 +282,6 @@ public final class ForefeltSpeechModule: Module {
             ["state": "idle"]
           )
         }
-      }
-
-      if let error {
-        self.sendEvent(
-          "onSpeechError",
-          ["message": error.localizedDescription]
-        )
-
-        self.finishRecognition()
-
-        self.sendEvent(
-          "onSpeechState",
-          ["state": "idle"]
-        )
       }
     }
   }
@@ -317,9 +324,16 @@ public final class ForefeltSpeechModule: Module {
 
     let audioSession = AVAudioSession.sharedInstance()
 
+    #if targetEnvironment(simulator)
+    // Simulator voice-processing I/O can expose a zero-Hz input device.
+    let sessionMode: AVAudioSession.Mode = .default
+    #else
+    let sessionMode: AVAudioSession.Mode = .voiceChat
+    #endif
+
     try audioSession.setCategory(
       .playAndRecord,
-      mode: .voiceChat,
+      mode: sessionMode,
       options: [
         .defaultToSpeaker,
         .allowBluetoothHFP
@@ -335,12 +349,12 @@ public final class ForefeltSpeechModule: Module {
 
     let inputNode = audioEngine.inputNode
 
-    // Enable Apple's Voice Processing I/O.
-    // This provides acoustic echo cancellation so Gemini's own
-    // speaker output is much less likely to be detected as user speech.
+    #if !targetEnvironment(simulator)
+    // Physical devices use echo cancellation to avoid hearing Gemini's output.
     try inputNode.setVoiceProcessingEnabled(true)
+    #endif
 
-    // Obtain the format AFTER enabling voice processing.
+    // Obtain the input format after configuring the device's audio path.
     let inputFormat = inputNode.outputFormat(forBus: 0)
 
     guard
@@ -403,7 +417,7 @@ public final class ForefeltSpeechModule: Module {
         return
       }
 
-      DispatchQueue.main.async {
+      self.audioQueue.async {
         guard
           self.liveAudioActive,
           !self.liveMuted
@@ -619,8 +633,10 @@ public final class ForefeltSpeechModule: Module {
       audioEngine.stop()
     }
 
-    // Live audio enabled voice processing only on the input node.
+    #if !targetEnvironment(simulator)
+    // Only the physical-device path enables voice processing.
     try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
+    #endif
 
     liveInputConverter = nil
 

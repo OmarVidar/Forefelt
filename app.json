@@ -36,7 +36,9 @@
         "monochromeImage": "./assets/brand/forefelt-mark.png"
       },
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
       ]
     },
     "web": {
@@ -59,8 +61,10 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#050505",
+          "image": "./assets/brand/forefelt-mark.png",
           "dark": {
-            "backgroundColor": "#050505"
+            "backgroundColor": "#050505",
+            "image": "./assets/brand/forefelt-mark.png"
           }
         }
       ],
@@ -82,7 +86,9 @@
           "photosPermission": "Forefelt uses selected photos so people can help you decide."
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-image",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
