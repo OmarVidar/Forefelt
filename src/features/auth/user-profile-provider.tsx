@@ -2,6 +2,7 @@ import type { User } from '@supabase/supabase-js';
 import {
   createContext,
   type PropsWithChildren,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -9,20 +10,20 @@ import {
 } from 'react';
 
 import { useEntrySession } from '@/features/auth/entry-session-provider';
-import { supabase } from '@/features/auth/supabase';
 import {
-  cacheUserProfile,
+  fetchMyPublicProfile,
   peekCachedUserProfile,
   readCachedUserProfile,
   subscribeToCachedUserProfile,
+  type PublicUserProfile,
 } from '@/features/auth/user-profile';
 
 export type UserProfileState =
-  | { status: 'not_applicable'; displayName: null }
-  | { status: 'hydrating'; displayName: null }
-  | { status: 'resolving'; displayName: null }
-  | { status: 'ready'; displayName: string | null }
-  | { status: 'unavailable'; displayName: null };
+  | { status: 'not_applicable'; displayName: null; profile: null }
+  | { status: 'hydrating'; displayName: null; profile: null }
+  | { status: 'resolving'; displayName: null; profile: null }
+  | { status: 'ready'; displayName: string; profile: PublicUserProfile }
+  | { status: 'unavailable'; displayName: null; profile: null };
 
 type ProfileSnapshot = {
   userId: string;
@@ -32,125 +33,91 @@ type ProfileSnapshot = {
 type UserProfileContextValue = {
   localReady: boolean;
   state: UserProfileState;
+  refresh: () => Promise<PublicUserProfile | null>;
 };
 
 const UserProfileContext = createContext<UserProfileContextValue | null>(null);
 
-function metadataName(user: User | null) {
-  if (!user) return null;
-  const candidate =
-    user.user_metadata.full_name ??
-    user.user_metadata.first_name ??
-    user.user_metadata.given_name;
-  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null;
+function readyState(profile: PublicUserProfile): UserProfileState {
+  return { status: 'ready', displayName: profile.displayName, profile };
 }
 
 function stateForUser(user: User | null): UserProfileState {
-  if (!user) return { status: 'not_applicable', displayName: null };
-  const name = metadataName(user);
-  if (name) return { status: 'ready', displayName: name };
+  if (!user) return { status: 'not_applicable', displayName: null, profile: null };
   const cached = peekCachedUserProfile(user.id);
-  if (cached === undefined) return { status: 'hydrating', displayName: null };
+  if (cached === undefined) return { status: 'hydrating', displayName: null, profile: null };
   return cached
-    ? { status: 'ready', displayName: cached.firstName }
-    : { status: 'resolving', displayName: null };
+    ? readyState(cached)
+    : { status: 'resolving', displayName: null, profile: null };
 }
 
 export function UserProfileProvider({ children }: PropsWithChildren) {
   const { user } = useEntrySession();
   const userId = user?.id ?? null;
-  const knownMetadataName = metadataName(user);
   const [snapshot, setSnapshot] = useState<ProfileSnapshot | null>(null);
   const derivedState = stateForUser(user);
-  const state =
-    userId && snapshot?.userId === userId && !knownMetadataName
-      ? snapshot.state
-      : derivedState;
+  const state = userId && snapshot?.userId === userId ? snapshot.state : derivedState;
+
+  const refresh = useCallback(async () => {
+    if (!userId) return null;
+    try {
+      const profile = await fetchMyPublicProfile();
+      setSnapshot({ userId, state: readyState(profile) });
+      return profile;
+    } catch {
+      const cached = peekCachedUserProfile(userId);
+      setSnapshot({
+        userId,
+        state: cached
+          ? readyState(cached)
+          : { status: 'unavailable', displayName: null, profile: null },
+      });
+      return cached ?? null;
+    }
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) return;
-
     let active = true;
-    let profileRevision = 0;
     const currentUserId = userId;
     const unsubscribe = subscribeToCachedUserProfile((changedUserId, profile) => {
       if (!active || changedUserId !== currentUserId) return;
-      profileRevision += 1;
       setSnapshot({
         userId: currentUserId,
-        state: { status: 'ready', displayName: profile?.firstName ?? null },
+        state: profile
+          ? readyState(profile)
+          : { status: 'resolving', displayName: null, profile: null },
       });
     });
 
-    if (knownMetadataName) {
-      void cacheUserProfile(currentUserId, knownMetadataName).catch(() => undefined);
-      return () => {
-        active = false;
-        unsubscribe();
-      };
-    }
-
-    const refreshRemoteProfile = async (hasCachedName: boolean) => {
-      if (!supabase) {
-        if (!hasCachedName && active) {
-          setSnapshot({
-            userId: currentUserId,
-            state: { status: 'unavailable', displayName: null },
-          });
-        }
-        return;
-      }
-
-      const refreshRevision = profileRevision;
-      try {
-        const { data, error } = await supabase
-          .from('profiles')
-          .select('first_name')
-          .eq('user_id', currentUserId)
-          .maybeSingle();
-        if (error) throw error;
-        if (!active || profileRevision !== refreshRevision) return;
-        const firstName = typeof data?.first_name === 'string' ? data.first_name.trim() : '';
-        if (firstName) {
-          await cacheUserProfile(currentUserId, firstName).catch(() => undefined);
-        } else if (!hasCachedName && active) {
-          setSnapshot({
-            userId: currentUserId,
-            state: { status: 'ready', displayName: null },
-          });
-        }
-      } catch {
-        if (!active || profileRevision !== refreshRevision || hasCachedName) return;
-        setSnapshot({
-          userId: currentUserId,
-          state: { status: 'unavailable', displayName: null },
-        });
-      }
-    };
-
     const cached = peekCachedUserProfile(currentUserId);
     if (cached !== undefined) {
-      void refreshRemoteProfile(Boolean(cached?.firstName));
+      setSnapshot({
+        userId: currentUserId,
+        state: cached
+          ? readyState(cached)
+          : { status: 'resolving', displayName: null, profile: null },
+      });
+      void refresh();
     } else {
-      const readRevision = profileRevision;
       void readCachedUserProfile(currentUserId)
         .then((profile) => {
-          if (!active || profileRevision !== readRevision) return;
+          if (!active) return;
           setSnapshot({
             userId: currentUserId,
             state: profile
-              ? { status: 'ready', displayName: profile.firstName }
-              : { status: 'resolving', displayName: null },
+              ? readyState(profile)
+              : { status: 'resolving', displayName: null, profile: null },
           });
-          void refreshRemoteProfile(Boolean(profile?.firstName));
+          void refresh();
         })
         .catch(() => {
-          if (!active || profileRevision !== readRevision) return;
+          if (!active) return;
           setSnapshot({
             userId: currentUserId,
-            state: { status: 'resolving', displayName: null },
+            state: { status: 'resolving', displayName: null, profile: null },
           });
-          void refreshRemoteProfile(false);
+          void refresh();
         });
     }
 
@@ -158,12 +125,13 @@ export function UserProfileProvider({ children }: PropsWithChildren) {
       active = false;
       unsubscribe();
     };
-  }, [knownMetadataName, userId]);
+  }, [refresh, userId]);
 
-  const value = useMemo<UserProfileContextValue>(
-    () => ({ localReady: state.status !== 'hydrating', state }),
-    [state],
-  );
+  const value = useMemo<UserProfileContextValue>(() => ({
+    localReady: state.status !== 'hydrating',
+    state,
+    refresh,
+  }), [refresh, state]);
 
   return <UserProfileContext.Provider value={value}>{children}</UserProfileContext.Provider>;
 }

@@ -87,7 +87,12 @@ export function CommunityComposer({
                 displayName={profile.displayName}
                 size={28}
               />
-              <Text style={[styles.suggestionName, { color: colors.text }]}>{profile.displayName}</Text>
+              <View style={styles.suggestionIdentity}>
+                <Text style={[styles.suggestionName, { color: colors.text }]}>{profile.displayName}</Text>
+                {profile.username ? (
+                  <Text style={[styles.suggestionUsername, { color: colors.textTertiary }]}>@{profile.username}</Text>
+                ) : null}
+              </View>
               {profile.role !== 'member' ? (
                 <Text style={[styles.suggestionRole, { color: colors.textTertiary }]}>{profile.role}</Text>
               ) : null}
@@ -335,7 +340,9 @@ const styles = StyleSheet.create({
     gap: space.sm,
     paddingHorizontal: space.sm,
   },
-  suggestionName: { ...type.caption, flex: 1, fontWeight: '700' },
+  suggestionIdentity: { flex: 1 },
+  suggestionName: { ...type.caption, fontWeight: '700' },
+  suggestionUsername: { ...type.caption, marginTop: 1 },
   suggestionRole: { ...type.eyebrow, fontSize: 9, textTransform: 'uppercase' },
 });
 

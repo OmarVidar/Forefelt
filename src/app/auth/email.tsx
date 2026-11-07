@@ -26,9 +26,12 @@ import { Button } from '@/components/core/button';
 import { Screen } from '@/components/core/screen';
 import { layout, motion, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { UsernameField } from '@/features/auth/components/username-field';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import {
+  checkUsernameAvailability,
   normalizeUserProfile,
+  peekCachedUserProfile,
   type UserGender,
 } from '@/features/auth/user-profile';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
@@ -36,7 +39,7 @@ import { forefeltApi } from '@/services/forefelt-api';
 import { ForefeltApiError } from '@/services/forefelt-http';
 
 const basicEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const steps = ['name', 'age', 'gender', 'email'] as const;
+const steps = ['name', 'username', 'age', 'gender', 'email'] as const;
 
 type Step = (typeof steps)[number];
 type Direction = 'forward' | 'backward';
@@ -114,12 +117,16 @@ export default function EmailEntryScreen() {
     providers,
     requestEmailLink,
     status,
+    user,
     verifyEmailCode,
   } = useEntrySession();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [step, setStep] = useState<Step>(initialMode === 'signin' ? 'email' : 'name');
   const [direction, setDirection] = useState<Direction>('forward');
   const [firstName, setFirstName] = useState('');
+  const [username, setUsername] = useState('');
+  const [usernameReady, setUsernameReady] = useState(false);
+  const [usernameError, setUsernameError] = useState<string | null>(null);
   const [age, setAge] = useState('');
   const [ageTouched, setAgeTouched] = useState(false);
   const [gender, setGender] = useState<UserGender | null>(null);
@@ -145,14 +152,21 @@ export default function EmailEntryScreen() {
     gender && ageValid
       ? normalizeUserProfile({
           firstName,
+          username,
           age: numericAge,
           gender,
         })
       : null;
 
   useEffect(() => {
-    if (status === 'authenticated') router.replace('/(tabs)');
-  }, [status]);
+    if (status !== 'authenticated') return;
+    const completedProfile = user ? peekCachedUserProfile(user.id) : null;
+    if (mode === 'signup' && sent && !completedProfile?.username) {
+      router.replace('/auth/profile');
+    } else {
+      router.replace('/(tabs)');
+    }
+  }, [mode, sent, status, user]);
 
   useEffect(() => () => Keyboard.dismiss(), []);
 
@@ -188,7 +202,7 @@ export default function EmailEntryScreen() {
 
   const advanceFromName = () => {
     if (!nameValid) return;
-    goTo('age');
+    goTo('username');
   };
 
   const switchMode = () => {
@@ -196,6 +210,7 @@ export default function EmailEntryScreen() {
     nameInputRef.current?.blur();
     emailInputRef.current?.blur();
     setError(null);
+    setUsernameError(null);
     setOtp('');
     setSent(false);
     if (mode === 'signup') {
@@ -225,6 +240,14 @@ export default function EmailEntryScreen() {
     setError(null);
 
     try {
+      if (mode === 'signup' && profile) {
+        const available = await checkUsernameAvailability(profile.username);
+        if (!available) {
+          goTo('username');
+          setUsernameError('Username taken. Choose another one.');
+          return;
+        }
+      }
       const account = await forefeltApi.emailAccountStatus(email);
       if (mode === 'signup' && account.exists) {
         setError('An account already exists with this email. Sign in instead.');
@@ -488,6 +511,32 @@ export default function EmailEntryScreen() {
                   disabled={!nameValid}
                   label="Next"
                   onPress={advanceFromName}
+                  showArrow={false}
+                />
+              </>
+            ) : step === 'username' ? (
+              <>
+                <Text style={[styles.question, { color: colors.text }]}>Choose your @username.</Text>
+                <UsernameField
+                  autoFocus
+                  centered
+                  errorMessage={usernameError}
+                  onChangeText={(value) => {
+                    setUsername(value);
+                    if (usernameError) setUsernameError(null);
+                  }}
+                  onReadyChange={setUsernameReady}
+                  onSubmitEditing={() => {
+                    if (usernameReady) goTo('age');
+                  }}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  value={username}
+                />
+                <Button
+                  disabled={!usernameReady}
+                  label="Next"
+                  onPress={() => goTo('age')}
                   showArrow={false}
                 />
               </>

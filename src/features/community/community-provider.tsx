@@ -13,6 +13,7 @@ import { AppState } from 'react-native';
 
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { supabase } from '@/features/auth/supabase';
+import { useUserProfileState } from '@/features/auth/user-profile-provider';
 import { communityService } from '@/features/community/community-service';
 import { surfaceCommunityNotification } from '@/features/community/community-notifications';
 import type {
@@ -53,6 +54,7 @@ function realtimeOperation(payload: Record<string, unknown>) {
 
 export function CommunityProvider({ children }: PropsWithChildren) {
   const { status, user } = useEntrySession();
+  const { state: userProfileState } = useUserProfileState();
   const [state, setState] = useState<CommunityState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [channels, setChannels] = useState<CommunityChannel[]>([]);
@@ -71,6 +73,35 @@ export function CommunityProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  useEffect(() => {
+    if (userProfileState.status !== 'ready') return;
+    const socialProfile = userProfileState.profile;
+    setProfile((current) => {
+      if (!current || current.id !== socialProfile.userId) return current;
+      return {
+        ...current,
+        displayName: socialProfile.displayName,
+        username: socialProfile.username,
+        avatarPath: socialProfile.avatarPath,
+        avatarVersion: socialProfile.avatarVersion,
+        avatarUrl: socialProfile.avatarUrl,
+      };
+    });
+    realtimeChannelsRef.current.forEach((realtimeChannel) => {
+      void realtimeChannel.track({
+        userId: socialProfile.userId,
+        displayName: socialProfile.displayName,
+        onlineAt: new Date().toISOString(),
+      });
+    });
+    listenersRef.current.forEach((listeners) => {
+      listeners.forEach((listener) => listener({
+        kind: 'profile',
+        userId: socialProfile.userId,
+      }));
+    });
+  }, [userProfileState]);
 
   const refresh = useCallback(async () => {
     if (status !== 'authenticated') return;
@@ -184,6 +215,16 @@ export function CommunityProvider({ children }: PropsWithChildren) {
               kind: 'reaction',
               operation: operation === 'DELETE' ? 'DELETE' : 'INSERT',
             });
+          })
+          .on('broadcast', { event: 'profile' }, ({ payload }) => {
+            const change = payload as {
+              new?: { user_id?: string };
+              record?: { user_id?: string };
+            };
+            const changedUserId = change.new?.user_id ?? change.record?.user_id;
+            if (!changedUserId) return;
+            notify(channelId, { kind: 'profile', userId: changedUserId });
+            scheduleRefresh();
           })
           .on('broadcast', { event: 'typing' }, ({ payload }) => {
             const typing = payload as Partial<{

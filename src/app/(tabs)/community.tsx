@@ -525,14 +525,14 @@ export default function CommunityScreen() {
       return;
     }
     mentionTimer.current = setTimeout(() => {
-      void communityService.searchMembers(selectedChannelId, (match[1] ?? '').replaceAll('_', ' '))
+      void communityService.searchMembers(selectedChannelId, match[1] ?? '')
         .then(setMentionSuggestions)
         .catch(() => setMentionSuggestions([]));
     }, 170);
   }, [editing, selectedChannelId, updateTyping]);
 
   const chooseMention = useCallback((member: CommunityProfile) => {
-    const token = member.displayName.replace(/\s+/gu, '_');
+    const token = member.username ?? member.displayName.replace(/\s+/gu, '_');
     setText((current) => current.replace(/@[\p{L}\p{N}_-]*$/u, `@${token} `));
     setMentionIds((current) => ({ ...current, [token.toLocaleLowerCase()]: member.id }));
     setMentionSuggestions([]);
@@ -578,6 +578,7 @@ export default function CommunityScreen() {
     author: profile ?? {
       id: user?.id ?? '',
       displayName: 'You',
+      username: null,
       avatarUrl: null,
       role: 'member',
     },
@@ -1600,6 +1601,9 @@ function MemberProfileSheet({
         <View style={styles.memberProfile}>
           <CommunityAvatar avatarUrl={profile.avatarUrl} displayName={profile.displayName} size={72} />
           <Text style={[styles.memberName, { color: colors.text }]}>{profile.displayName}</Text>
+          {profile.username ? (
+            <Text style={[styles.memberUsername, { color: colors.textSecondary }]}>@{profile.username}</Text>
+          ) : null}
           <Text style={[styles.memberRole, { color: colors.textTertiary }]}>{profile.role.toLocaleUpperCase()}</Text>
           {profile.bio ? <Text style={[styles.memberBio, { color: colors.textSecondary }]}>{profile.bio}</Text> : null}
           <View style={[styles.memberStats, { borderColor: colors.border }]}>
@@ -1769,6 +1773,7 @@ const styles = StyleSheet.create({
   radioCore: { width: 10, height: 10, borderRadius: 5 },
   memberProfile: { alignItems: 'center' },
   memberName: { ...type.title, fontSize: 30, lineHeight: 34, marginTop: space.md },
+  memberUsername: { ...type.body, marginTop: -space.xs },
   memberRole: { ...type.eyebrow, marginTop: space.xs },
   memberBio: { ...type.body, textAlign: 'center', maxWidth: 360, marginTop: space.lg },
   memberStats: { width: '100%', minHeight: 78, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, flexDirection: 'row', marginTop: space.xl, marginBottom: space.lg },

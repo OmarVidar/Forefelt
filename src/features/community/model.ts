@@ -3,6 +3,9 @@ export type CommunityRole = 'member' | 'guide' | 'moderator';
 export type CommunityProfile = {
   id: string;
   displayName: string;
+  username: string | null;
+  avatarPath?: string | null;
+  avatarVersion?: number;
   avatarUrl: string | null;
   bio?: string | null;
   role: CommunityRole;
@@ -99,5 +102,6 @@ export type CommunityReportReason =
 export type CommunityRealtimeEvent =
   | { kind: 'message'; operation: 'INSERT' | 'UPDATE' | 'DELETE' }
   | { kind: 'reaction'; operation: 'INSERT' | 'DELETE' }
+  | { kind: 'profile'; userId: string }
   | { kind: 'typing'; userId: string; displayName: string; typing: boolean };
 

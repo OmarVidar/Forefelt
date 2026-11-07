@@ -2,6 +2,7 @@ import { File } from 'expo-file-system';
 import * as Crypto from 'expo-crypto';
 
 import { supabase } from '@/features/auth/supabase';
+import { profileAvatarUrl } from '@/features/auth/user-profile';
 import type {
   CommunityBootstrap,
   CommunityChannel,
@@ -59,9 +60,52 @@ async function hydrateMessage(message: CommunityMessage) {
   };
 }
 
+function hydrateProfile(profile: CommunityProfile): CommunityProfile {
+  return {
+    ...profile,
+    username: profile.username ?? null,
+    avatarUrl: profileAvatarUrl(
+      profile.avatarPath ?? null,
+      profile.avatarVersion ?? 0,
+    ) ?? profile.avatarUrl ?? null,
+  };
+}
+
+async function socialProfiles(userIds: string[]) {
+  const uniqueIds = [...new Set(userIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map<string, CommunityProfile>();
+  const profiles = await rpc<CommunityProfile[]>('forefelt_community_social_profiles', {
+    p_user_ids: uniqueIds,
+  });
+  return new Map(profiles.map((profile) => {
+    const hydrated = hydrateProfile(profile);
+    return [hydrated.id, hydrated] as const;
+  }));
+}
+
+async function hydrateMessages(messages: CommunityMessage[]) {
+  const identities = await socialProfiles(messages.map((message) => message.author.id));
+  return Promise.all(messages.map(async (message) => {
+    const identity = identities.get(message.author.id);
+    return hydrateMessage({
+      ...message,
+      author: identity
+        ? { ...message.author, ...identity }
+        : hydrateProfile(message.author),
+    });
+  }));
+}
+
 export const communityService = {
-  bootstrap() {
-    return rpc<CommunityBootstrap>('forefelt_community_bootstrap');
+  async bootstrap() {
+    const bootstrap = await rpc<CommunityBootstrap>('forefelt_community_bootstrap');
+    const identities = await socialProfiles([bootstrap.profile.id]);
+    return {
+      ...bootstrap,
+      profile: identities.has(bootstrap.profile.id)
+        ? { ...bootstrap.profile, ...identities.get(bootstrap.profile.id)! }
+        : hydrateProfile(bootstrap.profile),
+    };
   },
 
   channels() {
@@ -79,7 +123,7 @@ export const communityService = {
       p_before_id: input.before?.id ?? null,
       p_limit: input.limit ?? 30,
     });
-    return Promise.all(messages.map(hydrateMessage));
+    return hydrateMessages(messages);
   },
 
   async sendMessage(input: {
@@ -98,7 +142,7 @@ export const communityService = {
       p_mention_user_ids: input.mentionUserIds ?? [],
       p_attachment_id: input.attachmentId ?? null,
     });
-    return hydrateMessage(message);
+    return (await hydrateMessages([message]))[0] ?? hydrateMessage(message);
   },
 
   async editMessage(messageId: string, body: string) {
@@ -106,14 +150,14 @@ export const communityService = {
       p_message_id: messageId,
       p_body: body,
     });
-    return hydrateMessage(message);
+    return (await hydrateMessages([message]))[0] ?? hydrateMessage(message);
   },
 
   async deleteMessage(messageId: string) {
     const message = await rpc<CommunityMessage>('forefelt_community_delete_message', {
       p_message_id: messageId,
     });
-    return hydrateMessage(message);
+    return (await hydrateMessages([message]))[0] ?? hydrateMessage(message);
   },
 
   async toggleReaction(messageId: string, emoji: CommunityEmoji) {
@@ -121,7 +165,8 @@ export const communityService = {
       'forefelt_community_toggle_reaction',
       { p_message_id: messageId, p_emoji: emoji },
     );
-    return { ...result, message: await hydrateMessage(result.message) };
+    const message = (await hydrateMessages([result.message]))[0] ?? await hydrateMessage(result.message);
+    return { ...result, message };
   },
 
   markRead(channelId: string, messageId?: string | null) {
@@ -138,24 +183,33 @@ export const communityService = {
     });
   },
 
-  notifications() {
-    return rpc<CommunityNotification[]>('forefelt_community_notifications', { p_limit: 60 });
+  async notifications() {
+    const notifications = await rpc<CommunityNotification[]>('forefelt_community_notifications', { p_limit: 60 });
+    const identities = await socialProfiles(notifications.map((notification) => notification.actor.id));
+    return notifications.map((notification) => ({
+      ...notification,
+      actor: identities.has(notification.actor.id)
+        ? { ...notification.actor, ...identities.get(notification.actor.id)! }
+        : hydrateProfile(notification.actor),
+    }));
   },
 
   markNotificationsRead() {
     return rpc<number>('forefelt_community_mark_notifications_read');
   },
 
-  searchMembers(channelId: string, query: string) {
-    return rpc<CommunityProfile[]>('forefelt_community_search_members', {
+  async searchMembers(channelId: string, query: string) {
+    const profiles = await rpc<CommunityProfile[]>('forefelt_community_search_members', {
       p_channel_id: channelId,
       p_query: query,
       p_limit: 8,
     });
+    return profiles.map(hydrateProfile);
   },
 
-  profile(userId: string) {
-    return rpc<CommunityProfile>('forefelt_community_profile', { p_user_id: userId });
+  async profile(userId: string) {
+    const profile = await rpc<CommunityProfile>('forefelt_community_profile', { p_user_id: userId });
+    return hydrateProfile(profile);
   },
 
   toggleBlock(userId: string) {

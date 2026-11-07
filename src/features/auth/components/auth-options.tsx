@@ -7,6 +7,7 @@ import { Button } from '@/components/core/button';
 import { layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { fetchMyPublicProfile } from '@/features/auth/user-profile';
 import { analytics } from '@/services/analytics';
 
 type PendingAction = 'apple' | 'google' | 'guest' | null;
@@ -43,7 +44,12 @@ export function AuthOptions({ includeGuest = true, onComplete }: AuthOptionsProp
         provider === 'apple' ? await authenticateWithApple() : await authenticateWithGoogle();
       if (result.status === 'success') {
         analytics.track('onboarding_complete', { mode: 'account', provider });
-        onComplete?.();
+        const profile = await fetchMyPublicProfile().catch(() => null);
+        if (profile && !profile.username) {
+          router.push('/auth/profile');
+        } else {
+          onComplete?.();
+        }
       }
     } catch (caught) {
       setError(readableAuthError(caught, provider === 'apple' ? 'Apple' : 'Google'));

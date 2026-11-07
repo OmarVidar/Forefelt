@@ -82,6 +82,9 @@ export function CommunityMessageRow({
         {!own && !grouped ? (
           <View style={styles.authorLine}>
             <Text style={[styles.author, { color: colors.text }]}>{message.author.displayName}</Text>
+            {message.author.username ? (
+              <Text style={[styles.username, { color: colors.textTertiary }]}>@{message.author.username}</Text>
+            ) : null}
             {message.author.role !== 'member' ? (
               <Text style={[styles.role, { color: colors.textTertiary }]}>{message.author.role}</Text>
             ) : null}
@@ -207,6 +210,7 @@ const styles = StyleSheet.create({
   messageColumnOwn: { alignItems: 'flex-end' },
   authorLine: { flexDirection: 'row', alignItems: 'baseline', gap: 7, marginLeft: space.xs, marginBottom: 5 },
   author: { ...type.caption, fontWeight: '700' },
+  username: { ...type.caption, fontSize: 11, lineHeight: 14 },
   role: { ...type.eyebrow, fontSize: 9, lineHeight: 12, textTransform: 'uppercase' },
   time: { ...type.caption, fontSize: 11, lineHeight: 14 },
   bubble: {

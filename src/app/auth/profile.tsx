@@ -25,15 +25,18 @@ import { Button } from '@/components/core/button';
 import { Screen } from '@/components/core/screen';
 import { layout, motion, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { UsernameField } from '@/features/auth/components/username-field';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { supabase } from '@/features/auth/supabase';
 import {
   normalizeUserProfile,
   saveUserProfile,
   type UserGender,
 } from '@/features/auth/user-profile';
+import { useUserProfileState } from '@/features/auth/user-profile-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 
-const steps = ['name', 'age', 'gender'] as const;
+const steps = ['name', 'username', 'age', 'gender'] as const;
 
 type Step = (typeof steps)[number];
 type Direction = 'forward' | 'backward';
@@ -48,10 +51,14 @@ export default function ProfileCompletionScreen() {
   const { colors, isDark } = useForefeltTheme();
   const reducedMotion = useReducedMotion();
   const { status, user } = useEntrySession();
+  const { state: publicProfileState } = useUserProfileState();
 
   const [step, setStep] = useState<Step>('name');
   const [direction, setDirection] = useState<Direction>('forward');
   const [firstName, setFirstName] = useState('');
+  const [username, setUsername] = useState('');
+  const [usernameReady, setUsernameReady] = useState(false);
+  const [usernameError, setUsernameError] = useState<string | null>(null);
   const [age, setAge] = useState('');
   const [ageTouched, setAgeTouched] = useState(false);
   const [gender, setGender] = useState<UserGender | null>(null);
@@ -60,6 +67,8 @@ export default function ProfileCompletionScreen() {
 
   const nameInputRef = useRef<TextInput>(null);
   const submitInFlightRef = useRef(false);
+  const prefilledUserRef = useRef<string | null>(null);
+  const socialPrefilledUserRef = useRef<string | null>(null);
 
   const stepIndex = steps.indexOf(step);
   const cleanName = firstName.trim();
@@ -74,6 +83,7 @@ export default function ProfileCompletionScreen() {
     gender && ageValid
       ? normalizeUserProfile({
           firstName,
+          username,
           age: numericAge,
           gender,
         })
@@ -84,6 +94,41 @@ export default function ProfileCompletionScreen() {
       router.replace('/');
     }
   }, [status]);
+
+  useEffect(() => {
+    if (!user || prefilledUserRef.current === user.id) return;
+    prefilledUserRef.current = user.id;
+    const metadataName = user.user_metadata.full_name ?? user.user_metadata.first_name;
+    if (typeof metadataName === 'string') setFirstName(metadataName.trim().slice(0, 40));
+
+    let active = true;
+    void supabase?.from('profiles')
+      .select('first_name, age, gender')
+      .eq('user_id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        setFirstName(data.first_name);
+        setAge(String(data.age));
+        if (data.gender === 'male' || data.gender === 'female' || data.gender === 'prefer_not_to_say') {
+          setGender(data.gender);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (
+      !user
+      || publicProfileState.status !== 'ready'
+      || socialPrefilledUserRef.current === user.id
+    ) return;
+    socialPrefilledUserRef.current = user.id;
+    setFirstName(publicProfileState.profile.displayName);
+    setUsername(publicProfileState.profile.username ?? '');
+  }, [publicProfileState, user]);
 
   useEffect(() => () => Keyboard.dismiss(), []);
 
@@ -110,7 +155,7 @@ export default function ProfileCompletionScreen() {
 
   const advanceFromName = () => {
     if (!nameValid) return;
-    goTo('age');
+    goTo('username');
   };
 
   const submit = async () => {
@@ -132,8 +177,16 @@ export default function ProfileCompletionScreen() {
     try {
       await saveUserProfile(user.id, profile);
       router.back();
-    } catch {
-      setError('Couldn’t save your profile. Try again.');
+    } catch (caught) {
+      const message = caught instanceof Error
+        ? caught.message
+        : 'Couldn’t save your profile. Try again.';
+      if (/username/iu.test(message)) {
+        goTo('username');
+        setUsernameError(message);
+      } else {
+        setError(message);
+      }
     } finally {
       submitInFlightRef.current = false;
       setSubmitting(false);
@@ -221,6 +274,32 @@ export default function ProfileCompletionScreen() {
                   disabled={!nameValid}
                   label="Next"
                   onPress={advanceFromName}
+                  showArrow={false}
+                />
+              </>
+            ) : step === 'username' ? (
+              <>
+                <Text style={[styles.question, { color: colors.text }]}>Choose your @username.</Text>
+                <UsernameField
+                  autoFocus
+                  centered
+                  errorMessage={usernameError}
+                  onChangeText={(value) => {
+                    setUsername(value);
+                    if (usernameError) setUsernameError(null);
+                  }}
+                  onReadyChange={setUsernameReady}
+                  onSubmitEditing={() => {
+                    if (usernameReady) goTo('age');
+                  }}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  value={username}
+                />
+                <Button
+                  disabled={!usernameReady}
+                  label="Next"
+                  onPress={() => goTo('age')}
                   showArrow={false}
                 />
               </>

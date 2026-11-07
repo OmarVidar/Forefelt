@@ -115,6 +115,7 @@ function ForefeltNavigator() {
             sheetGrabberVisible: true,
           }}
         />
+        <Stack.Screen name="settings/profile" />
         <Stack.Screen name="settings/privacy" />
         <Stack.Screen name="settings/about" />
       </Stack>

@@ -28,6 +28,7 @@ import { establishBackendGuestSession } from '@/features/auth/backend-guest-sess
 import { getOrCreateGuestId } from '@/features/auth/guest-identity';
 import { supabase } from '@/features/auth/supabase';
 import {
+  clearPendingEmailProfile,
   persistPendingEmailProfile,
   type UserProfileInput,
 } from '@/features/auth/user-profile';
@@ -124,7 +125,10 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     if (!supabase) return;
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      // Interactive sign-in methods commit their app session only after their
+      // account/profile work has completed. Other auth events still keep tokens current.
+      if (event === 'SIGNED_IN') return;
       setSession(nextSession);
     });
     return () => data.subscription.unsubscribe();
@@ -245,10 +249,17 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   const verifyEmailCode = useCallback(
     async (input: { email: string; token: string }) => {
       const nextSession = await verifyEmailOtpCode(input);
-
+      let profileError: unknown = null;
+      try {
+        await persistPendingEmailProfile(nextSession);
+      } catch (caught) {
+        profileError = caught;
+        await clearPendingEmailProfile();
+      }
       setSession(nextSession);
       await saveCompletedEntryMode('account');
       setEntryMode('account');
+      if (profileError) throw profileError;
     },
     [],
   );
@@ -256,10 +267,17 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   const completeEmailAuth = useCallback(async (url: string) => {
     const nextSession = await completeAuthFromUrl(url);
     if (!nextSession) throw new Error('Email sign-in did not create a session.');
-
+    let profileError: unknown = null;
+    try {
+      await persistPendingEmailProfile(nextSession);
+    } catch (caught) {
+      profileError = caught;
+      await clearPendingEmailProfile();
+    }
     setSession(nextSession);
     await saveCompletedEntryMode('account');
     setEntryMode('account');
+    if (profileError) throw profileError;
   }, []);
 
   const signOut = useCallback(async () => {
