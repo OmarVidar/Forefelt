@@ -89,8 +89,13 @@ const communityComposerTopInset = 2;
 
 type PendingLatestScroll = {
   animated: boolean;
+  reason: 'initial' | 'outgoing' | 'incoming' | 'manual';
   targetNonce?: string;
 };
+
+const preservedReadingPosition = { minIndexForVisible: 0 } as const;
+const minimumLatestProximity = 64;
+const maximumLatestProximity = 160;
 
 function sameDay(left: string, right: string) {
   const first = new Date(left);
@@ -118,8 +123,16 @@ function groupedWithOlder(message: CommunityMessage, older?: CommunityMessage) {
 function uniqueMessages(latest: CommunityMessage[], existing: CommunityMessage[]) {
   const latestIds = new Set(latest.map((message) => message.id));
   const latestNonces = new Set(latest.map((message) => message.clientNonce));
+  const existingByNonce = new Map(existing.map((message) => [message.clientNonce, message]));
+  const reconciledLatest = latest.map((message) => {
+    const current = existingByNonce.get(message.clientNonce);
+    // Keep the local optimistic timestamp stable when the server acknowledges
+    // the same nonce. Changing its sort key during reconciliation can reorder
+    // adjacent rapid sends even though it is still the same rendered message.
+    return current ? { ...message, createdAt: current.createdAt } : message;
+  });
   return [
-    ...latest,
+    ...reconciledLatest,
     ...existing.filter((message) => !latestIds.has(message.id) && !latestNonces.has(message.clientNonce)),
   ].sort((left, right) => (
     new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
@@ -172,15 +185,25 @@ export default function CommunityScreen() {
   const [typingMembers, setTypingMembers] = useState<Record<string, string>>({});
   const [newMessageCount, setNewMessageCount] = useState(0);
   const [composerContentHeight, setComposerContentHeight] = useState(communityComposerBaseHeight);
+  const [preserveReadingPosition, setPreserveReadingPosition] = useState(false);
   const listRef = useRef<FlatList<CommunityMessage>>(null);
   const conversationBlurTargetRef = useRef<View>(null);
   const focusedRef = useRef(false);
   const nearBottomRef = useRef(true);
+  const scrollOffsetRef = useRef(0);
+  const listViewportHeightRef = useRef(0);
   const messageCountRef = useRef(0);
   const listLayoutReadyRef = useRef(false);
   const listContentReadyRef = useRef(false);
   const laidOutLatestNonceRef = useRef<string | null>(null);
-  const pendingLatestScrollRef = useRef<PendingLatestScroll | null>({ animated: false });
+  const pendingLatestScrollRef = useRef<PendingLatestScroll | null>({
+    animated: false,
+    reason: 'initial',
+  });
+  const latestScrollInFlightRef = useRef(false);
+  const knownMessageNoncesRef = useRef(new Set<string>());
+  const loadedChannelIdRef = useRef<string | null>(null);
+  const channelLoadGenerationRef = useRef(0);
   const realtimeReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mentionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -264,16 +287,27 @@ export default function CommunityScreen() {
     ) return;
 
     pendingLatestScrollRef.current = null;
+    if (scrollOffsetRef.current <= 1 || latestScrollInFlightRef.current) {
+      return;
+    }
+
+    latestScrollInFlightRef.current = pending.animated;
     listRef.current.scrollToOffset({ offset: 0, animated: pending.animated });
   }, []);
 
-  const requestLatestScroll = useCallback((animated: boolean) => {
-    pendingLatestScrollRef.current = { animated };
-    flushPendingLatestScroll();
+  const requestLatestScroll = useCallback((request: PendingLatestScroll, waitForTargetLayout = false) => {
+    nearBottomRef.current = true;
+    setPreserveReadingPosition(false);
+    setNewMessageCount(0);
+    if (waitForTargetLayout) listContentReadyRef.current = false;
+    pendingLatestScrollRef.current = request;
+    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
   }, [flushPendingLatestScroll]);
 
   const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    listLayoutReadyRef.current = event.nativeEvent.layout.height > 0;
+    const viewportHeight = event.nativeEvent.layout.height;
+    listViewportHeightRef.current = viewportHeight;
+    listLayoutReadyRef.current = viewportHeight > 0;
     flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
   }, [flushPendingLatestScroll]);
 
@@ -298,7 +332,7 @@ export default function CommunityScreen() {
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
-    requestLatestScroll(false);
+    requestLatestScroll({ animated: false, reason: 'initial' });
     analytics.track('community_opened');
     void refresh();
     return () => {
@@ -308,11 +342,21 @@ export default function CommunityScreen() {
   }, [refresh, requestLatestScroll, selectedChannelId, sendTyping]));
 
   const loadChannel = useCallback(async (channelId: string) => {
+    const loadGeneration = channelLoadGenerationRef.current + 1;
+    channelLoadGenerationRef.current = loadGeneration;
+    loadedChannelIdRef.current = null;
+    knownMessageNoncesRef.current = new Set();
+    latestScrollInFlightRef.current = false;
+    scrollOffsetRef.current = Number.POSITIVE_INFINITY;
+    messageCountRef.current = 0;
     listLayoutReadyRef.current = false;
     listContentReadyRef.current = false;
     laidOutLatestNonceRef.current = null;
-    pendingLatestScrollRef.current = { animated: false };
+    pendingLatestScrollRef.current = { animated: false, reason: 'initial' };
+    nearBottomRef.current = true;
+    setPreserveReadingPosition(false);
     setLoadingMessages(true);
+    setLoadingOlder(false);
     setMessageError(null);
     setMessages([]);
     setHasMore(true);
@@ -323,17 +367,25 @@ export default function CommunityScreen() {
     setPendingImage(null);
     setMentionSuggestions([]);
     setEmojiOpen(false);
-    nearBottomRef.current = true;
     try {
       const next = await communityService.messages({ channelId, limit: 30 });
+      if (loadGeneration !== channelLoadGenerationRef.current) return;
+      knownMessageNoncesRef.current = new Set(next.map((message) => message.clientNonce));
+      pendingLatestScrollRef.current = {
+        animated: false,
+        reason: 'initial',
+        targetNonce: next[0]?.clientNonce,
+      };
+      loadedChannelIdRef.current = channelId;
       setMessages(next);
       setHasMore(next.length === 30);
       if (next[0]) await markChannelRead(channelId, next[0].id);
       else await markChannelRead(channelId);
     } catch (caught) {
+      if (loadGeneration !== channelLoadGenerationRef.current) return;
       setMessageError(caught instanceof Error ? caught.message : 'Messages couldn’t load.');
     } finally {
-      setLoadingMessages(false);
+      if (loadGeneration === channelLoadGenerationRef.current) setLoadingMessages(false);
     }
   }, [markChannelRead]);
 
@@ -349,33 +401,37 @@ export default function CommunityScreen() {
   }, [loadChannel, selectedChannelId, state]);
 
   const reloadLatest = useCallback(async (channelId: string) => {
+    if (loadedChannelIdRef.current !== channelId) return;
     try {
       const latest = await communityService.messages({ channelId, limit: 30 });
-      setMessages((current) => {
-        const next = uniqueMessages(latest, current);
-        if (
-          focusedRef.current
-          && nearBottomRef.current
-          && next[0]
-          && next[0].clientNonce !== current[0]?.clientNonce
-        ) {
-          listContentReadyRef.current = false;
-          pendingLatestScrollRef.current = {
-            animated: false,
-            targetNonce: next[0].clientNonce,
-          };
+      if (loadedChannelIdRef.current !== channelId) return;
+
+      const newMessages = latest.filter((message) => (
+        !knownMessageNoncesRef.current.has(message.clientNonce)
+      ));
+      latest.forEach((message) => knownMessageNoncesRef.current.add(message.clientNonce));
+
+      const wasFollowingLatest = nearBottomRef.current;
+      if (focusedRef.current && newMessages.length > 0 && latest[0]) {
+        if (wasFollowingLatest) {
+          requestLatestScroll({
+            animated: true,
+            reason: 'incoming',
+            targetNonce: latest[0].clientNonce,
+          }, true);
+        } else {
+          setNewMessageCount((count) => count + newMessages.length);
         }
-        return next;
-      });
-      if (focusedRef.current && nearBottomRef.current && latest[0]) {
+      }
+
+      setMessages((current) => uniqueMessages(latest, current));
+      if (focusedRef.current && wasFollowingLatest && latest[0]) {
         await markChannelRead(channelId, latest[0].id);
-      } else if (focusedRef.current && !nearBottomRef.current) {
-        setNewMessageCount((count) => count + 1);
       }
     } catch {
       // The channel's next reconnect or foreground refresh will reconcile state.
     }
-  }, [markChannelRead]);
+  }, [markChannelRead, requestLatestScroll]);
 
   useEffect(() => {
     if (!selectedChannelId) return;
@@ -417,15 +473,18 @@ export default function CommunityScreen() {
 
   const loadOlder = useCallback(async () => {
     if (!selectedChannelId || loadingOlder || loadingMessages || !hasMore) return;
+    const channelId = selectedChannelId;
     const oldest = messages.at(-1);
     if (!oldest) return;
     setLoadingOlder(true);
     try {
       const older = await communityService.messages({
-        channelId: selectedChannelId,
+        channelId,
         before: { createdAt: oldest.createdAt, id: oldest.id },
         limit: 30,
       });
+      if (loadedChannelIdRef.current !== channelId) return;
+      older.forEach((message) => knownMessageNoncesRef.current.add(message.clientNonce));
       setMessages((current) => uniqueMessages(current, older));
       setHasMore(older.length === 30);
     } catch (caught) {
@@ -546,15 +605,15 @@ export default function CommunityScreen() {
     if (deliveringNoncesRef.current.has(pending.nonce)) return;
     deliveringNoncesRef.current.add(pending.nonce);
     if (addOptimistic) {
-      // Own the post-insert motion instead of using React Native's implicit
-      // iOS autoscroll animation: settle immediately at the latest edge, but
-      // animate there when the sender was intentionally reading older items.
-      const wasNearBottom = nearBottomRef.current;
-      pendingLatestScrollRef.current = {
-        animated: !wasNearBottom,
-        targetNonce: wasNearBottom ? pending.nonce : undefined,
-      };
-      if (wasNearBottom) listContentReadyRef.current = false;
+      knownMessageNoncesRef.current.add(pending.nonce);
+      // Sending is an explicit request to follow the new message, even when the
+      // user was reading older history. The coordinator waits for this exact row
+      // and issues at most one animated move to the inverted list's zero edge.
+      requestLatestScroll({
+        animated: true,
+        reason: 'outgoing',
+        targetNonce: pending.nonce,
+      }, true);
       setMessages((current) => [makeOptimisticMessage(pending), ...current]);
     } else {
       setMessages((current) => current.map((message) => (
@@ -599,7 +658,7 @@ export default function CommunityScreen() {
     } finally {
       deliveringNoncesRef.current.delete(pending.nonce);
     }
-  }, [makeOptimisticMessage, markChannelRead, selectedChannelId, user]);
+  }, [makeOptimisticMessage, markChannelRead, requestLatestScroll, selectedChannelId, user]);
 
   const submit = useCallback(async () => {
     if (!selectedChannelId || sending) return;
@@ -766,13 +825,49 @@ export default function CommunityScreen() {
   }, [selectedChannelId]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const nearBottom = event.nativeEvent.contentOffset.y < 110;
-    if (nearBottom && !nearBottomRef.current && selectedChannelId && messages[0]) {
-      setNewMessageCount(0);
-      void markChannelRead(selectedChannelId, messages[0].id);
+    const offset = Math.max(0, event.nativeEvent.contentOffset.y);
+    const viewportHeight = event.nativeEvent.layoutMeasurement.height || listViewportHeightRef.current;
+    const latestProximity = Math.min(
+      maximumLatestProximity,
+      Math.max(minimumLatestProximity, viewportHeight * 0.15),
+    );
+    const nearBottom = offset <= latestProximity;
+    scrollOffsetRef.current = offset;
+
+    if (latestScrollInFlightRef.current) {
+      if (!nearBottom) return;
+      const reachedLatestRegion = !nearBottomRef.current;
+      nearBottomRef.current = true;
+      setPreserveReadingPosition(false);
+      if (reachedLatestRegion) setNewMessageCount(0);
+      if (reachedLatestRegion && selectedChannelId && messages[0]) {
+        void markChannelRead(selectedChannelId, messages[0].id);
+      }
+      if (offset <= 1) latestScrollInFlightRef.current = false;
+      return;
+    }
+
+    if (nearBottom !== nearBottomRef.current) {
+      setPreserveReadingPosition(!nearBottom);
+      if (nearBottom && selectedChannelId && messages[0]) {
+        setNewMessageCount(0);
+        void markChannelRead(selectedChannelId, messages[0].id);
+      }
     }
     nearBottomRef.current = nearBottom;
   }, [markChannelRead, messages, selectedChannelId]);
+
+  const handleScrollBeginDrag = useCallback(() => {
+    // A direct drag always wins over an in-progress automatic move.
+    latestScrollInFlightRef.current = false;
+    pendingLatestScrollRef.current = null;
+  }, []);
+
+  const handleScrollSettled = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    latestScrollInFlightRef.current = false;
+    handleScroll(event);
+    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
+  }, [flushPendingLatestScroll, handleScroll]);
 
   if (status !== 'authenticated') {
     return <CommunitySignIn />;
@@ -929,15 +1024,17 @@ export default function CommunityScreen() {
               inverted
               keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
               keyboardShouldPersistTaps="handled"
-              keyExtractor={(message) => message.id}
+              keyExtractor={(message) => `${message.author.id}:${message.clientNonce}`}
               ListEmptyComponent={<CommunityEmpty channel={activeChannel} />}
               ListFooterComponent={loadingOlder ? <ActivityIndicator color={colors.textSecondary} style={styles.olderLoader} /> : null}
-              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+              maintainVisibleContentPosition={preserveReadingPosition ? preservedReadingPosition : undefined}
               onContentSizeChange={handleListContentSizeChange}
               onEndReached={() => void loadOlder()}
               onEndReachedThreshold={0.35}
               onLayout={handleListLayout}
+              onMomentumScrollEnd={handleScrollSettled}
               onScroll={handleScroll}
+              onScrollBeginDrag={handleScrollBeginDrag}
               refreshControl={(
                 // Android applies the list's inversion transform to its native
                 // SwipeRefreshLayout. Keep that gesture host transparent and
@@ -1006,8 +1103,7 @@ export default function CommunityScreen() {
                 accessibilityLabel={`${newMessageCount} new messages. Jump to latest.`}
                 accessibilityRole="button"
                 onPress={() => {
-                  requestLatestScroll(true);
-                  setNewMessageCount(0);
+                  requestLatestScroll({ animated: true, reason: 'manual' });
                 }}
                 style={({ pressed }) => [
                   styles.newMessagePill,
