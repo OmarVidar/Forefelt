@@ -4,13 +4,15 @@ import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider as NavigationThem
 import type { NotificationResponse } from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overlay';
 import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
+import { CommunityProvider } from '@/features/community/community-provider';
 import {
   UserProfileProvider,
   useUserProfileState,
@@ -71,6 +73,23 @@ function ForefeltNavigator() {
         <Stack.Screen name="perception/revise" />
         <Stack.Screen name="perception/history" />
         <Stack.Screen
+          name="auth/callback"
+          options={{
+            animation: 'fade',
+            gestureEnabled: false,
+          }}
+        />
+        <Stack.Screen
+          name="auth/profile"
+          options={{
+            animation: reducedMotion ? 'fade' : 'slide_from_bottom',
+            presentation: 'formSheet',
+            sheetAllowedDetents: [0.62],
+            sheetCornerRadius: 30,
+            sheetGrabberVisible: true,
+          }}
+        />
+        <Stack.Screen
           name="auth/email"
           options={{
             animation: reducedMotion ? 'fade' : 'slide_from_bottom',
@@ -90,7 +109,7 @@ function ForefeltNavigator() {
           name="settings/appearance"
           options={{
             animation: reducedMotion ? 'fade' : 'slide_from_bottom',
-            presentation: 'formSheet',
+            presentation: Platform.OS === 'ios' ? 'formSheet' : 'modal',
             sheetAllowedDetents: [0.52],
             sheetCornerRadius: 30,
             sheetGrabberVisible: true,
@@ -129,15 +148,17 @@ function AppShell() {
         }),
       });
 
-      const openDebrief = (response: NotificationResponse | null) => {
+      const openNotification = (response: NotificationResponse | null) => {
         const route = response?.notification.request.content.data?.route;
-        if (route !== '/debrief') return;
+        if (route !== '/debrief' && route !== '/(tabs)/community') return;
         Notifications.clearLastNotificationResponse();
-        router.push('/debrief');
+        if (route === '/debrief') router.push('/debrief');
+        // Expo Router's generated route union refreshes on the next dev-server start.
+        else router.push('/(tabs)/community' as never);
       };
 
-      openDebrief(Notifications.getLastNotificationResponse());
-      const subscription = Notifications.addNotificationResponseReceivedListener(openDebrief);
+      openNotification(Notifications.getLastNotificationResponse());
+      const subscription = Notifications.addNotificationResponseReceivedListener(openNotification);
       removeListener = () => subscription.remove();
     });
 
@@ -150,15 +171,17 @@ function AppShell() {
   return (
     <View style={[styles.appCanvas, { backgroundColor: theme.colors.canvas }]}>
       <UserProfileProvider>
-        <SituationDraftProvider>
-          <PerceptionDraftProvider>
-            <ActiveMissionProvider>
-              <RehearsalProvider>
-                <ReadyApplication />
-              </RehearsalProvider>
-            </ActiveMissionProvider>
-          </PerceptionDraftProvider>
-        </SituationDraftProvider>
+        <CommunityProvider>
+          <SituationDraftProvider>
+            <PerceptionDraftProvider>
+              <ActiveMissionProvider>
+                <RehearsalProvider>
+                  <ReadyApplication />
+                </RehearsalProvider>
+              </ActiveMissionProvider>
+            </PerceptionDraftProvider>
+          </SituationDraftProvider>
+        </CommunityProvider>
       </UserProfileProvider>
     </View>
   );
@@ -206,13 +229,15 @@ const styles = StyleSheet.create({
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ReducedMotionProvider>
-        <ForefeltThemeProvider>
-          <EntrySessionProvider>
-            <AppShell />
-          </EntrySessionProvider>
-        </ForefeltThemeProvider>
-      </ReducedMotionProvider>
+      <KeyboardProvider preload={false}>
+        <ReducedMotionProvider>
+          <ForefeltThemeProvider>
+            <EntrySessionProvider>
+              <AppShell />
+            </EntrySessionProvider>
+          </ForefeltThemeProvider>
+        </ReducedMotionProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

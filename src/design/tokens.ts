@@ -116,7 +116,11 @@ export const layout = {
   compactGutter: 20,
   maxContentWidth: 620,
   minimumTouchTarget: 48,
-  tabBarHeight: Platform.select({ ios: 84, default: 76 }),
+  androidFloatingTabBarHeight: 72,
+  // Android's floating tab bar is always absolute so keyboard visibility never
+  // changes the scene's measured height. This clearance includes the bar and
+  // the largest common system-navigation inset.
+  tabBarHeight: Platform.select({ ios: 84, android: 120, default: 76 }),
 } as const;
 
 export const opacity = {
