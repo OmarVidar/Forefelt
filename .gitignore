@@ -18,6 +18,13 @@ expo-env.d.ts
 *.p12
 *.key
 *.mobileprovision
+*.apk
+*.aab
+*.ipa
+*.xcarchive/
+*.xcresult/
+**/local.properties
+**/.xcode.env.local
 
 # Metro
 .metro-health-check*
@@ -27,6 +34,10 @@ npm-debug.*
 yarn-debug.*
 yarn-error.*
 .artifacts/
+*.log
+repomix-output*
+forefelt-login-user.mjs
+Forefelt-main-github/
 
 # macOS
 .DS_Store
@@ -37,6 +48,10 @@ yarn-error.*
 .env.*
 !.env.example
 backend/.dev.vars
+**/.dev.vars.*
+!**/.dev.vars.example
+**/.envrc
+.npmrc.local
 backend/.wrangler/
 backend/*.cpuprofile
 supabase/.temp/
