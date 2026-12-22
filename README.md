@@ -10,7 +10,7 @@ Forefelt helps you prepare for real-world social situations, get a second opinio
 
 ## Get Forefelt
 
-[Download Android beta 2 (v0.1.0-b2-dev)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b2-dev)
+[Download Android beta 3 (v0.1.0-b3-dev)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b3-dev)
 
 The December 23, 2026 package is a developer preview with an embedded JavaScript bundle. It supports Android 7.0 (API 24) and later and is signed with an Android debug certificate. Install only the APK published on the official Releases page. A different signing certificate may prevent an in-place update from an earlier build.
 
@@ -37,9 +37,9 @@ iOS is available from the source project as a native development build. No App S
 | Nov 7, afternoon | Community database, authenticated realtime channels, messaging, moderation and cross-platform UI. | The community lore became canon. |
 | Nov 7, evening | Composer glass, keyboard behavior and coordinated chat scrolling. | The scroll-jump boss fight. |
 | Nov 7, late evening | Unique usernames, editable social profiles, avatar upload and Community identity synchronization (source checkpoint). | Profile era unlocked. |
-| Dec 23 | Android beta 2 artifact, public-release documentation and repository hygiene. | The repo finally got its act together. |
+| Dec 23 | Android beta 3 developer preview, public-release documentation and repository hygiene. | The repo finally got its act together. |
 
-Dates reflect the recorded source history and release artifacts. The beta 2 package was supplied on December 23. Its embedded code includes the November social-profile changes, but a full device compatibility pass has not been recorded.
+Dates reflect the recorded source history and release artifacts. The beta 3 package was supplied on December 23. Its embedded code includes the November social-profile changes, but a full device compatibility pass has not been recorded.
 
 ## Technology
 
