@@ -38,6 +38,14 @@ yarn-error.*
 repomix-output*
 forefelt-login-user.mjs
 Forefelt-main-github/
+/Forefelt.png
+# The Worker is not a second mobile app.
+/backend/ios/
+/backend/android/
+/backend/app.json
+# Name generator only uses source years from 1980 onward.
+/data/ssa-names/raw/yob18*.txt
+/data/ssa-names/raw/yob19[0-7]*.txt
 
 # macOS
 .DS_Store
@@ -48,10 +56,23 @@ Forefelt-main-github/
 .env.*
 !.env.example
 backend/.dev.vars
+**/.dev.vars
 **/.dev.vars.*
 !**/.dev.vars.example
 **/.envrc
+.npmrc
 .npmrc.local
+*.pfx
+*.kdbx
+*.jks.bak
+*.sqlite
+*.sqlite3
+*.db
+*.hprof
+*.cpuprofile
+*.jsbundle
+**/xcuserdata/
+**/DerivedData/
 backend/.wrangler/
 backend/*.cpuprofile
 supabase/.temp/

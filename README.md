@@ -38,6 +38,7 @@ iOS is available from the source project as a native development build. No App S
 | Nov 7, evening | Composer glass, keyboard behavior and coordinated chat scrolling. | The scroll-jump boss fight. |
 | Nov 7, late evening | Unique usernames, editable social profiles, avatar upload and Community identity synchronization (source checkpoint). | Profile era unlocked. |
 | Dec 23 | Android beta 3 developer preview, public-release documentation and repository hygiene. | The repo finally got its act together. |
+| Dec 23 | Dependency security updates, GitHub check cleanup, and portable Android build configuration. | The dependency boss fight got patched. |
 
 Dates reflect the recorded source history and release artifacts. The beta 3 package was supplied on December 23. Its embedded code includes the November social-profile changes, but a full device compatibility pass has not been recorded.
 
@@ -53,7 +54,7 @@ Dates reflect the recorded source history and release artifacts. The beta 3 pack
 
 ## Local development
 
-Use a supported Node.js version, Android Studio/SDK and a compatible JDK for Android, or Xcode and CocoaPods on macOS for iOS. The native `android/` and `ios/` projects are tracked.
+Use Node.js 22.19 or later, Android Studio/SDK and a compatible JDK for Android, or Xcode and CocoaPods on macOS for iOS. The native `android/` and `ios/` projects are tracked.
 
 ```sh
 npm ci
@@ -61,6 +62,10 @@ cp .env.example .env.local
 ```
 
 Fill in your own public client configuration in `.env.local`. Account providers stay hidden until configured. Configure the Supabase redirect `forefelt://auth/callback` and enable the appropriate `EXPO_PUBLIC_AUTH_*_ENABLED` flags. Email authentication uses verification codes and supports the existing callback flow.
+
+The dependency installation applies a small query-string compatibility patch for Expo Router 57. Keep install scripts enabled when preparing a development environment. For Android, set `FOREFELT_ANDROID_NATIVE_STAGING` to an optional native build staging directory on an external drive. The project otherwise uses the standard Android build directories, and automatically preserves the previous T7 layout when mounted.
+
+After updating native dependencies, install the matching iOS pods and rebuild your native development client when you are ready. Published APKs are separate release artifacts and retain the dependencies used when they were built.
 
 ```sh
 # Android development client
@@ -94,3 +99,5 @@ The migration sequence creates the core account schema, decision flows, Communit
 The app uses public client credentials and server-side authorization. Permanent AI keys, privileged database credentials and session-signing secrets belong in the trusted backend. Local environment files, private signing keys, generated diagnostic logs, and installer binaries are excluded from Git.
 
 See [SECURITY.md](SECURITY.md) for responsible disclosure and beta distribution limitations. Public source availability does not grant a license to redistribute the app, branding, or bundled assets. Third-party components retain their own licenses. The provided name-frequency dataset originates from the US Social Security Administration.
+
+Only the 1980–2025 raw name data used by the generator is tracked, together with the generated seed CSV. The Worker has its own dependency manifest and requires no mobile SDK or native project.

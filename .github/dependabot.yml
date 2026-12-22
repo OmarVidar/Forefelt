@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      mobile-security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+    open-pull-requests-limit: 3
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      backend-security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+    open-pull-requests-limit: 3
