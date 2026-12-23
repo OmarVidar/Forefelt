@@ -65,6 +65,8 @@ function humanizeUpdateError(error: unknown): string {
 
 function humanizeVerificationReason(reason?: string): string {
   switch (reason) {
+    case 'missing_file':
+      return 'The downloaded APK could not be found in cache. Tap Try again.';
     case 'checksum_mismatch':
       return 'The downloaded file did not match the release checksum. Please download it again.';
     case 'package_mismatch':
@@ -347,7 +349,7 @@ export function AppUpdateProvider({
       const targetFile = getCachedApkFile(release.tagName, release.assetName);
 
       // Fast path: if this exact target release APK is already cached and passes verification, skip re-downloading.
-      if (targetFile.exists && targetFile.size > 0) {
+      if (targetFile.exists && (targetFile.size ?? 0) > 0) {
         setPhaseSync('verifying');
         const cachedCheck = await verifyDownloadedApk(targetFile.uri, release.sha256);
         if (controller.signal.aborted) return;

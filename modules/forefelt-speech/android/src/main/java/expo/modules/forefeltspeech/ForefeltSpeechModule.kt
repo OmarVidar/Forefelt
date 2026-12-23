@@ -1895,12 +1895,18 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       context.packageManager.getPackageArchiveInfo(
         file.absolutePath,
         PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+      ) ?: context.packageManager.getPackageArchiveInfo(
+        file.absolutePath,
+        PackageManager.PackageInfoFlags.of(0L)
       )
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       @Suppress("DEPRECATION")
       context.packageManager.getPackageArchiveInfo(
         file.absolutePath,
         PackageManager.GET_SIGNING_CERTIFICATES
+      ) ?: @Suppress("DEPRECATION") context.packageManager.getPackageArchiveInfo(
+        file.absolutePath,
+        0
       )
     } else {
       @Suppress("DEPRECATION")

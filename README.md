@@ -42,7 +42,7 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 | Build | Android Beta 4.1 (`v0.1.0-b4.1-dev`, build 3, Dec 23, 2026) |
 | Size | ~183.5 MiB |
 | Signing | Official project preview key (grab it only from Releases or Android will beef with the cert) |
-| SHA256 | `a6f744491cff6a3df180fa17e981086dfdc01804301fd04a8e035f20b08c13db` |
+| SHA256 | `80e62886932438eeb7795d4885d25402833c0e58704451768bf79e34d99cbb39` |
 | iOS | Compile from source as a native dev build. Apple tax and App Store review can wait. |
 
 ## The 5 Tabs
@@ -71,7 +71,7 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 | Dec 23, AM | Security dependency purge, GitHub check cleanup, portable Android builds, fresh Ask slate, and 1,000 signup credits. | Patched the dependency boss fight and handed out stimmy credits to the whole server. |
 | Dec 23, noon | **Beta 3:** AI speaks first using your real name on a genuine phone call UI with cellphone DSP, ear proximity sleep, Android idle lag fixes, and unsticking situation loading. | AI finally stopped sitting in awkward VC silence and Android stopped running at 3 FPS after a nap. |
 | Dec 23, afternoon | **Beta 4:** Complete obsidian and Inter Tight UI glow up, social Community feed + Topic cards, direct tap Judge, native voice notes, silent shutter + working flash, My Asks controls, popout background calls, and Android GPU fixes. | Generational aura upgrade. Still typed this README while sitting on porcelain. |
-| Dec 23, now | **Beta 4.1:** Nuked the AI rehearsal "Oh" and "Uh" opening stutter so it immediately locks in with a full sentence and your name, fixed Ask keyboard flashing and closing, cleaned Judge into one continuous blur with zero box seams or photo halos, glued Community comments flush to the keyboard, shipped the server controlled in app updater with native signature and downgrade checks, unlocked single photo voting in the feed, and tuned Telegram grade list scrolling plus native Android and iOS audio stability. | Told the keyboard and the AI to stop acting shy. Still dropping patch notes from the porcelain throne while my legs go numb. |
+| Dec 23, now | **Beta 4.1:** Nuked the AI rehearsal "Oh" and "Uh" opening stutter so it immediately locks in with a full sentence and your name, fixed Ask keyboard flashing and closing, cleaned Judge into one continuous blur with zero box seams or photo halos, glued Community comments flush to the keyboard, shipped the server controlled in app updater with native signature and downgrade checks (plus squashed the async file move race during verification), unlocked single photo voting in the feed, and tuned buttery list scrolling plus native Android and iOS audio stability. | Told the keyboard and the AI to stop acting shy. Still dropping patch notes from the porcelain throne while my legs go numb. |
 
 ## Under the hood
 

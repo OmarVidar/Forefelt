@@ -586,6 +586,8 @@ export async function downloadApkWithProgress({
     },
   });
 
+  let movedToDestination = false;
+
   try {
     const completed = await task.downloadAsync();
     if (!completed || !partFile.exists) {
@@ -600,11 +602,15 @@ export async function downloadApkWithProgress({
       }
     }
 
-    partFile.move(destinationFile);
-    cleanupCachedUpdateApks(destinationFile.name);
-    return destinationFile.uri;
+    // Expo SDK 57 File.move() is async; await it before verifying or pruning cache.
+    await partFile.move(destinationFile, { overwrite: true });
+    movedToDestination = true;
+
+    if (!destinationFile.exists || (destinationFile.size ?? 0) <= 0) {
+      throw new Error('Downloaded update could not be saved on this device.');
+    }
   } catch (error) {
-    if (partFile.exists) {
+    if (!movedToDestination && partFile.exists) {
       try {
         partFile.delete();
       } catch {
@@ -619,6 +625,9 @@ export async function downloadApkWithProgress({
       // Native handle may already be released.
     }
   }
+
+  cleanupCachedUpdateApks(destinationFile.name);
+  return destinationFile.uri;
 }
 
 export async function canInstallPackages(): Promise<boolean> {
