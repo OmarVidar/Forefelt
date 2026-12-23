@@ -19,6 +19,7 @@ import { transitionHaptic } from '@/lib/haptics';
 
 type SituationComposerProps = {
   value: string;
+  focused?: boolean;
   onChangeText: (text: string) => void;
   onSubmit: () => void;
   onFocusChange?: (focused: boolean) => void;
@@ -64,9 +65,13 @@ function ListeningPresence() {
 }
 
 export const SituationComposer = forwardRef<SituationComposerHandle, SituationComposerProps>(
-  function SituationComposer({ value, onChangeText, onSubmit, onFocusChange }, forwardedRef) {
+  function SituationComposer(
+    { value, focused: focusedProp, onChangeText, onSubmit, onFocusChange },
+    forwardedRef,
+  ) {
     const { colors, isDark } = useForefeltTheme();
-    const [focused, setFocused] = useState(false);
+    const [localFocused, setLocalFocused] = useState(false);
+    const isFocused = focusedProp ?? localFocused;
     const transcriptionPrefix = useRef('');
     const inputRef = useRef<TextInput>(null);
     useImperativeHandle(
@@ -120,42 +125,23 @@ export const SituationComposer = forwardRef<SituationComposerHandle, SituationCo
       onSubmit();
     };
 
+    // Keep native wrapper hierarchy and box geometry strictly stable across focus
+    // transitions so Android Fabric never re-layouts or drops TextInput focus.
     return (
-      <View style={styles.root}>
+      <View collapsable={false} style={styles.root}>
         <ForefeltMaterial
           accessibilityLabel="Practice writing area"
           materialStyle="regular"
           style={[
             styles.writingSurface,
             {
-              borderColor: focused
-                ? colors.accent
-                : isDark
-                  ? 'rgba(255, 255, 255, 0.14)'
-                  : colors.border,
+              borderColor: isFocused ? colors.accent : colors.border,
+              borderWidth: StyleSheet.hairlineWidth,
             },
           ]}>
           <View
             pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                backgroundColor: isDark
-                  ? 'rgba(28, 28, 28, 0.72)'
-                  : 'rgba(255, 255, 255, 0.74)',
-              },
-            ]}
-          />
-          <View
-            pointerEvents="none"
-            style={[
-              styles.glassSheen,
-              {
-                backgroundColor: isDark
-                  ? 'rgba(255, 255, 255, 0.045)'
-                  : 'rgba(255, 255, 255, 0.42)',
-              },
-            ]}
+            style={[StyleSheet.absoluteFill, { backgroundColor: colors.elevated }]}
           />
           <TextInput
             ref={inputRef}
@@ -168,12 +154,12 @@ export const SituationComposer = forwardRef<SituationComposerHandle, SituationCo
             maxLength={1200}
             multiline
             onBlur={() => {
-              setFocused(false);
+              setLocalFocused(false);
               onFocusChange?.(false);
             }}
             onChangeText={onChangeText}
             onFocus={() => {
-              setFocused(true);
+              setLocalFocused(true);
               onFocusChange?.(true);
             }}
             onSubmitEditing={submitSituation}
@@ -290,19 +276,11 @@ const styles = StyleSheet.create({
   writingSurface: {
     minHeight: 132,
     borderRadius: radius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: space.lg,
     paddingTop: space.lg,
     paddingBottom: space.sm,
     gap: space.sm,
     overflow: 'hidden',
-  },
-  glassSheen: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '44%',
   },
   input: {
     fontFamily: fonts.regular,

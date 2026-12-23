@@ -1,3 +1,4 @@
+import { BlurTargetView } from 'expo-blur';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -5,6 +6,7 @@ import {
   Alert,
   AppState,
   Keyboard,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -12,14 +14,22 @@ import {
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
 } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../modules/forefelt-speech';
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
+import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
 import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
@@ -62,53 +72,246 @@ import { TakersAvatarStack } from '@/features/social/components/takers-avatar-st
 import type { SocialAskDetail, SocialComment } from '@/features/social/model';
 import {
   addAskComment,
+  evictVoiceNoteAsset,
   fetchAskComments,
   fetchAskSocialDetail,
-  toggleAskLike,
+  formatCompactCount,
+  purgeAskFromClientCache,
   toggleCommentLike,
 } from '@/features/social/social-service';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
+import {
+  getCachedJson,
+  getMemoryCachedJson,
+  setCachedJson,
+} from '@/lib/persistent-cache';
 import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
+import { ForefeltApiError } from '@/services/forefelt-http';
+
+const MY_ASK_CACHE_TTL_MS = 20 * 60 * 1_000;
+const STABLE_MEDIA_URL_TTL_MS = 22 * 60 * 1_000;
+
+function isDeletedAskError(caught: unknown): boolean {
+  if (!(caught instanceof ForefeltApiError)) return false;
+  return (
+    caught.status === 404
+    || caught.status === 410
+    || caught.status === 403
+    || caught.code === 'not_found'
+    || caught.code === 'test_unavailable'
+  );
+}
+
+type CachedMyAskSnapshot = {
+  result: PerceptionResult;
+  socialDetail: SocialAskDetail | null;
+  askVoiceNote: PerceptionVoiceNote | null;
+  comments: SocialComment[];
+  legacyNotes: PerceptionResponseNote[];
+};
+
+function mergeStableMediaUrls(
+  previous: PerceptionResult | null,
+  next: PerceptionResult,
+  mediaPinnedAt: number,
+): PerceptionResult {
+  if (!previous || Date.now() - mediaPinnedAt > STABLE_MEDIA_URL_TTL_MS) {
+    return next;
+  }
+  const prevById = new Map(previous.media.map((m) => [m.id, m]));
+  let reusedAny = false;
+  const mergedMedia = next.media.map((item) => {
+    const existing = prevById.get(item.id);
+    if (existing?.url) {
+      reusedAny = true;
+      return { ...item, url: existing.url };
+    }
+    return item;
+  });
+  return reusedAny ? { ...next, media: mergedMedia } : next;
+}
 
 export default function PerceptionResultsScreen() {
   const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const keyboard = useReanimatedKeyboardAnimation();
   const { user } = useEntrySession();
   const currentUserId = user?.id ?? null;
   const { testId } = useLocalSearchParams<{ testId?: string }>();
   const { begin } = usePerceptionDraft();
 
-  const [result, setResult] = useState<PerceptionResult | null>(null);
-  const [socialDetail, setSocialDetail] = useState<SocialAskDetail | null>(null);
-  const [askVoiceNote, setAskVoiceNote] = useState<PerceptionVoiceNote | null>(null);
-  const [comments, setComments] = useState<SocialComment[]>([]);
-  const [legacyNotes, setLegacyNotes] = useState<PerceptionResponseNote[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = testId ? `my_ask:${testId}` : null;
+  const initialCached = cacheKey
+    ? getMemoryCachedJson<CachedMyAskSnapshot>(cacheKey, MY_ASK_CACHE_TTL_MS)
+    : null;
+
+  const [result, setResult] = useState<PerceptionResult | null>(initialCached?.result ?? null);
+  const [socialDetail, setSocialDetail] = useState<SocialAskDetail | null>(
+    initialCached?.socialDetail ?? null,
+  );
+  const [askVoiceNote, setAskVoiceNote] = useState<PerceptionVoiceNote | null>(
+    initialCached?.askVoiceNote ?? null,
+  );
+  const [comments, setComments] = useState<SocialComment[]>(initialCached?.comments ?? []);
+  const [legacyNotes, setLegacyNotes] = useState<PerceptionResponseNote[]>(
+    initialCached?.legacyNotes ?? [],
+  );
+  const [loading, setLoading] = useState(!initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<MyAskStatusAction | 'delete' | null>(null);
   const [screenFocused, setScreenFocused] = useState(true);
+  const [composerFocused, setComposerFocused] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [commentVoice, setCommentVoice] = useState<LocalPerceptionVoiceNote | null>(null);
   const [replyTo, setReplyTo] = useState<SocialComment | null>(null);
   const [sendingComment, setSendingComment] = useState(false);
 
   const previousSampleSize = useRef<number | null>(null);
-  const likingPostRef = useRef(false);
+  const resultRef = useRef<PerceptionResult | null>(initialCached?.result ?? null);
+  const socialDetailRef = useRef<SocialAskDetail | null>(initialCached?.socialDetail ?? null);
+  const askVoiceNoteRef = useRef<PerceptionVoiceNote | null>(initialCached?.askVoiceNote ?? null);
+  const commentsRef = useRef<SocialComment[]>(initialCached?.comments ?? []);
+  const legacyNotesRef = useRef<PerceptionResponseNote[]>(initialCached?.legacyNotes ?? []);
+  const mediaPinnedAtRef = useRef<number>(0);
   const likingCommentIdsRef = useRef(new Set<string>());
   const composerRef = useRef<CommentComposerBarHandle>(null);
+  const focusBlurTargetRef = useRef<View>(null);
+  const focusedRef = useRef(false);
+  const focusedAtRef = useRef(0);
+  const screenFocusedSV = useSharedValue(true);
+  const focusProgress = useSharedValue(0);
+  const baseRootHeight = useSharedValue(0);
+  const currentRootHeight = useSharedValue(0);
+
+  const handleComposerFocusChange = useCallback((focused: boolean) => {
+    if (focused) {
+      focusedAtRef.current = Date.now();
+    }
+    focusedRef.current = focused;
+    setComposerFocused(focused);
+  }, []);
+
+  const dismissComposerFocus = useCallback(() => {
+    Keyboard.dismiss();
+    composerRef.current?.blur();
+    handleComposerFocusChange(false);
+  }, [handleComposerFocusChange]);
+
+  useEffect(() => {
+    focusProgress.set(
+      withTiming(composerFocused ? 1 : 0, {
+        duration: reducedMotion ? 130 : 280,
+        easing: Easing.bezier(0.22, 0.72, 0.2, 1),
+      }),
+    );
+    return () => cancelAnimation(focusProgress);
+  }, [composerFocused, focusProgress, reducedMotion]);
+
+  useEffect(() => {
+    const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const sub = Keyboard.addListener(eventName, () => {
+      if (!focusedRef.current) return;
+      if (Date.now() - focusedAtRef.current < 300) return;
+      composerRef.current?.blur();
+      handleComposerFocusChange(false);
+    });
+    return () => sub.remove();
+  }, [handleComposerFocusChange]);
+
+  useEffect(() => {
+    let wasActive = AppState.currentState === 'active';
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const isActive = nextState === 'active';
+      if (isActive === wasActive) return;
+      wasActive = isActive;
+      const latestHeight = currentRootHeight.get();
+      if (isActive && !Keyboard.isVisible() && latestHeight > 0) {
+        baseRootHeight.set(latestHeight);
+      }
+    });
+    return () => sub.remove();
+  }, [baseRootHeight, currentRootHeight]);
+
+  const handleRootLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const nextHeight = Math.round(event.nativeEvent.layout.height);
+      if (nextHeight <= 0) return;
+      currentRootHeight.set(nextHeight);
+      if (Math.abs(keyboard.height.get()) < 8 && !Keyboard.isVisible()) {
+        baseRootHeight.set(nextHeight);
+      }
+    },
+    [baseRootHeight, currentRootHeight, keyboard.height],
+  );
+
+  useEffect(() => {
+    resultRef.current = result;
+    if (result && result.media.length > 0 && mediaPinnedAtRef.current === 0) {
+      mediaPinnedAtRef.current = Date.now();
+    }
+  }, [result]);
+
+  useEffect(() => {
+    socialDetailRef.current = socialDetail;
+  }, [socialDetail]);
+
+  useEffect(() => {
+    askVoiceNoteRef.current = askVoiceNote;
+  }, [askVoiceNote]);
+
+  useEffect(() => {
+    commentsRef.current = comments;
+  }, [comments]);
+
+  useEffect(() => {
+    legacyNotesRef.current = legacyNotes;
+  }, [legacyNotes]);
+
+  useEffect(() => {
+    if (!cacheKey || resultRef.current) return undefined;
+    let active = true;
+    void getCachedJson<CachedMyAskSnapshot>(cacheKey, MY_ASK_CACHE_TTL_MS).then((cached) => {
+      if (!active || !cached || resultRef.current) return;
+      resultRef.current = cached.result;
+      mediaPinnedAtRef.current = Date.now();
+      setResult(cached.result);
+      setSocialDetail(cached.socialDetail);
+      setAskVoiceNote(cached.askVoiceNote);
+      setComments(cached.comments);
+      setLegacyNotes(cached.legacyNotes);
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cacheKey]);
 
   const restingBottom = Math.max(insets.bottom, 12);
-  const keyboardOffsetStyle = useAnimatedStyle(() => ({
-    paddingBottom: Math.max(0, -keyboard.height.value),
-  }));
-  const dockSafePaddingStyle = useAnimatedStyle(() => {
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
+  const dockChromeStyle = useAnimatedStyle(() => ({ opacity: 1 - focusProgress.value }));
+  const composerDockStyle = useAnimatedStyle(() => {
     const progress = Math.max(0, Math.min(1, keyboard.progress.value));
+    const padBottom = 10 + Math.max(0, restingBottom - 10) * (1 - progress);
+    if (!screenFocusedSV.value && focusProgress.value === 0) {
+      return {
+        paddingBottom: padBottom,
+        transform: [{ translateY: 0 }],
+      };
+    }
+    const kbHeight = Math.max(0, -keyboard.height.value);
+    const nativeShrink =
+      baseRootHeight.value > 0 && currentRootHeight.value > 0
+        ? Math.max(0, baseRootHeight.value - currentRootHeight.value)
+        : 0;
+    const effectiveLift = Math.max(0, kbHeight - nativeShrink);
     return {
-      paddingBottom: 8 + Math.max(0, restingBottom - 8) * (1 - progress),
+      paddingBottom: padBottom,
+      transform: [{ translateY: -effectiveLift }],
     };
   }, [restingBottom]);
 
@@ -119,12 +322,17 @@ export default function PerceptionResultsScreen() {
         setLoading(false);
         return;
       }
-      if (!quiet) {
+      const hasCachedResult = Boolean(resultRef.current);
+      if (!quiet && !hasCachedResult) {
         setLoading(true);
+        setError(null);
+      } else if (!quiet) {
         setError(null);
       }
       if (showRefresh) setRefreshing(true);
       try {
+        // On quiet 8s background polls, skip re-calling Worker /perception/tests/results
+        // media signing when socialDetail already has live counts and media is pinned.
         const [value, fetchedSocial, fetchedAskVoice, fetchedComments, fetchedNotes] =
           await Promise.all([
             forefeltApi.perceptionResults(testId),
@@ -133,37 +341,99 @@ export default function PerceptionResultsScreen() {
             fetchAskComments(testId, 60),
             fetchPerceptionResultNotes(testId),
           ]);
-        setResult(value);
+        const stableResult = mergeStableMediaUrls(
+          resultRef.current,
+          value,
+          mediaPinnedAtRef.current,
+        );
+        if (!mediaPinnedAtRef.current || Date.now() - mediaPinnedAtRef.current > STABLE_MEDIA_URL_TTL_MS) {
+          mediaPinnedAtRef.current = Date.now();
+        }
+        // Evict any voice note or comment audio removed server-side since last sync.
+        const prevVoice = askVoiceNoteRef.current;
+        if (prevVoice && (!fetchedAskVoice || fetchedAskVoice.objectPath !== prevVoice.objectPath)) {
+          evictVoiceNoteAsset({ objectPath: prevVoice.objectPath, url: prevVoice.url });
+        }
+        const nextCommentIds = new Set(fetchedComments.map((c) => c.id));
+        for (const prevComment of commentsRef.current) {
+          if (!nextCommentIds.has(prevComment.id)) {
+            evictVoiceNoteAsset({ objectPath: prevComment.objectPath, url: prevComment.url });
+          }
+        }
+        const nextNoteIds = new Set(fetchedNotes.map((n) => n.id));
+        for (const prevNote of legacyNotesRef.current) {
+          if (!nextNoteIds.has(prevNote.id)) {
+            evictVoiceNoteAsset({ objectPath: prevNote.objectPath, url: prevNote.url });
+          }
+        }
+        resultRef.current = stableResult;
+        setResult(stableResult);
         if (fetchedSocial) setSocialDetail(fetchedSocial);
         setAskVoiceNote(fetchedAskVoice);
         setComments(fetchedComments);
         setLegacyNotes(fetchedNotes);
-        if (!quiet) {
-          analytics.track('result_viewed', {
-            sample_size: value.sampleSize,
-            status: value.status,
+        if (cacheKey) {
+          setCachedJson<CachedMyAskSnapshot>(cacheKey, {
+            result: stableResult,
+            socialDetail: fetchedSocial,
+            askVoiceNote: fetchedAskVoice,
+            comments: fetchedComments,
+            legacyNotes: fetchedNotes,
           });
         }
-      } catch {
-        if (!quiet) setError('Couldn’t load this ask. Try again.');
+        if (!quiet) {
+          analytics.track('result_viewed', {
+            sample_size: stableResult.sampleSize,
+            status: stableResult.status,
+          });
+        }
+      } catch (caught) {
+        if (isDeletedAskError(caught)) {
+          void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+          const mediaPaths = (socialDetailRef.current?.media ?? []).map((m) => m.objectPath);
+          const voicePaths = [
+            askVoiceNoteRef.current?.objectPath,
+            ...commentsRef.current.map((c) => c.objectPath),
+            ...legacyNotesRef.current.map((n) => n.objectPath),
+          ];
+          const voiceUrls = [
+            askVoiceNoteRef.current?.url,
+            ...commentsRef.current.map((c) => c.url),
+            ...legacyNotesRef.current.map((n) => n.url),
+          ];
+          void purgeAskFromClientCache(testId, { mediaPaths, voicePaths, voiceUrls });
+          resultRef.current = null;
+          setResult(null);
+          setSocialDetail(null);
+          setAskVoiceNote(null);
+          setComments([]);
+          setLegacyNotes([]);
+          setError('This ask is no longer available.');
+          setLoading(false);
+          return;
+        }
+        if (!quiet && !resultRef.current) setError('Couldn’t load this ask. Try again.');
       } finally {
         if (!quiet) setLoading(false);
         if (showRefresh) setRefreshing(false);
       }
     },
-    [testId],
+    [cacheKey, testId],
   );
 
   useFocusEffect(
     useCallback(() => {
+      screenFocusedSV.set(true);
       setScreenFocused(true);
       void load();
       return () => {
+        screenFocusedSV.set(false);
         setScreenFocused(false);
         composerRef.current?.cancelActiveRecording();
+        dismissComposerFocus();
         void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
       };
-    }, [load]),
+    }, [dismissComposerFocus, load, screenFocusedSV]),
   );
 
   const isCollecting = result?.status === 'collecting';
@@ -203,11 +473,22 @@ export default function PerceptionResultsScreen() {
     setError(null);
     try {
       const updated = await setMyAskStatus(result.id, action);
-      setResult((current) =>
-        current
-          ? { ...current, status: updated.status, completedAt: updated.completedAt }
-          : current,
-      );
+      const nextResult: PerceptionResult = {
+        ...result,
+        status: updated.status,
+        completedAt: updated.completedAt,
+      };
+      resultRef.current = nextResult;
+      setResult(nextResult);
+      if (cacheKey) {
+        setCachedJson<CachedMyAskSnapshot>(cacheKey, {
+          result: nextResult,
+          socialDetail: socialDetailRef.current,
+          askVoiceNote: askVoiceNoteRef.current,
+          comments: commentsRef.current,
+          legacyNotes: legacyNotesRef.current,
+        });
+      }
       confirmationHaptic();
       setActionsOpen(false);
     } catch (caught) {
@@ -238,36 +519,6 @@ export default function PerceptionResultsScreen() {
       setBusyAction(null);
     }
   };
-
-  const handleTogglePostLike = useCallback(async () => {
-    if (!result || likingPostRef.current) return;
-    likingPostRef.current = true;
-    const prevLiked = socialDetail?.likedByMe ?? false;
-    const prevCount = socialDetail?.likesCount ?? 0;
-
-    setSocialDetail((prev) =>
-      prev
-        ? {
-            ...prev,
-            likedByMe: !prevLiked,
-            likesCount: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
-          }
-        : prev,
-    );
-
-    try {
-      const updated = await toggleAskLike(result.id);
-      setSocialDetail((prev) =>
-        prev ? { ...prev, likedByMe: updated.liked, likesCount: updated.likesCount } : prev,
-      );
-    } catch {
-      setSocialDetail((prev) =>
-        prev ? { ...prev, likedByMe: prevLiked, likesCount: prevCount } : prev,
-      );
-    } finally {
-      likingPostRef.current = false;
-    }
-  }, [result, socialDetail]);
 
   const handleToggleCommentLike = useCallback(async (target: SocialComment) => {
     if (!target.canLike || likingCommentIdsRef.current.has(target.id)) return;
@@ -337,7 +588,7 @@ export default function PerceptionResultsScreen() {
     const cleanText = commentText.trim();
     const attachedVoice = commentVoice;
     if (!cleanText && !attachedVoice) return;
-    Keyboard.dismiss();
+    dismissComposerFocus();
     setSendingComment(true);
     setError(null);
     try {
@@ -352,17 +603,28 @@ export default function PerceptionResultsScreen() {
       setCommentText('');
       setCommentVoice(null);
       setReplyTo(null);
-      setComments((prev) => [...prev, added.comment]);
-      setSocialDetail((prev) =>
-        prev ? { ...prev, commentsCount: added.commentsCount } : prev,
-      );
+      const nextComments = [...commentsRef.current, added.comment];
+      const nextSocial = socialDetailRef.current
+        ? { ...socialDetailRef.current, commentsCount: added.commentsCount }
+        : socialDetailRef.current;
+      setComments(nextComments);
+      setSocialDetail(nextSocial);
+      if (cacheKey) {
+        setCachedJson<CachedMyAskSnapshot>(cacheKey, {
+          result,
+          socialDetail: nextSocial,
+          askVoiceNote: askVoiceNoteRef.current,
+          comments: nextComments,
+          legacyNotes: legacyNotesRef.current,
+        });
+      }
       confirmationHaptic();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Comment couldn’t post.');
     } finally {
       setSendingComment(false);
     }
-  }, [commentText, commentVoice, currentUserId, replyTo, result, sendingComment]);
+  }, [cacheKey, commentText, commentVoice, currentUserId, dismissComposerFocus, replyTo, result, sendingComment]);
 
   const askHeadline = useMemo(() => {
     if (!result) return '';
@@ -468,7 +730,9 @@ export default function PerceptionResultsScreen() {
   }
 
   const takesCount = socialDetail?.takesCount ?? result.sampleSize;
-  const likedByMe = socialDetail?.likedByMe ?? false;
+  const commentsCount = Math.max(socialDetail?.commentsCount ?? 0, mergedComments.length);
+  const likesCount = socialDetail?.likesCount ?? 0;
+  const scrollBottomPadding = restingBottom + (commentVoice ? 136 : 86);
   const hideFallbackAskedCard = Boolean(
     askVoiceNote?.url
     && result.media.length === 0
@@ -477,42 +741,51 @@ export default function PerceptionResultsScreen() {
   );
 
   return (
-    <Screen edges={['top', 'left', 'right']}>
-      <Animated.View style={[styles.flex, keyboardOffsetStyle]}>
-        <View style={styles.topBar}>
-          <BackButton onPress={() => router.back()} />
-          <Text style={[styles.topTitle, { color: colors.text }]}>My ask</Text>
-          <Pressable
-            accessibilityLabel="Manage this ask"
-            accessibilityRole="button"
-            onPress={() => {
-              selectionHaptic();
-              setActionsOpen(true);
-            }}
-            style={({ pressed }) => [
-              styles.moreButton,
-              {
-                backgroundColor: isDark ? '#181817' : colors.surface,
-                borderColor: isDark ? 'rgba(255,255,255,0.10)' : colors.border,
-              },
-              pressed && styles.pressed,
-            ]}>
-            <ForefeltIcon color={colors.text} name={icons.more} size={18} />
-          </Pressable>
-        </View>
+    <View
+      onLayout={handleRootLayout}
+      style={[styles.root, { backgroundColor: colors.canvas }]}>
+      <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
+        <View
+          pointerEvents={composerFocused ? 'none' : 'auto'}
+          style={styles.background}>
+          <Screen edges={['top', 'left', 'right']}>
+            <View style={styles.topBar}>
+              <BackButton onPress={() => router.back()} />
+              <Text style={[styles.topTitle, { color: colors.text }]}>My ask</Text>
+              <Pressable
+                accessibilityLabel="Manage this ask"
+                accessibilityRole="button"
+                onPress={() => {
+                  selectionHaptic();
+                  setActionsOpen(true);
+                }}
+                style={({ pressed }) => [
+                  styles.moreButton,
+                  {
+                    backgroundColor: isDark ? '#181817' : colors.surface,
+                    borderColor: isDark ? 'rgba(255,255,255,0.10)' : colors.border,
+                  },
+                  pressed && styles.pressed,
+                ]}>
+                <ForefeltIcon color={colors.text} name={icons.more} size={18} />
+              </Pressable>
+            </View>
 
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          contentInsetAdjustmentBehavior="never"
-          keyboardShouldPersistTaps="handled"
-          refreshControl={
-            <RefreshControl
-              onRefresh={() => void load(true, true)}
-              refreshing={refreshing}
-              tintColor={colors.text}
-            />
-          }
-          showsVerticalScrollIndicator={false}>
+            <ScrollView
+              contentContainerStyle={[
+                styles.scrollContent,
+                { paddingBottom: scrollBottomPadding },
+              ]}
+              contentInsetAdjustmentBehavior="never"
+              keyboardShouldPersistTaps="handled"
+              refreshControl={
+                <RefreshControl
+                  onRefresh={() => void load(true, true)}
+                  refreshing={refreshing}
+                  tintColor={colors.text}
+                />
+              }
+              showsVerticalScrollIndicator={false}>
           {result.status === 'cancelled' ? (
             <View
               style={[
@@ -556,14 +829,17 @@ export default function PerceptionResultsScreen() {
             <View style={styles.mediaWrap}>
               <SocialPhotoPair
                 disabled
-                items={result.media.map((item) => ({
-                  id: item.id,
-                  objectPath: '',
-                  option: item.option,
-                  width: item.width,
-                  height: item.height,
-                  url: item.url,
-                }))}
+                items={result.media.map((item) => {
+                  const socialMediaMatch = socialDetail?.media?.find((m) => m.id === item.id);
+                  return {
+                    id: item.id,
+                    objectPath: socialMediaMatch?.objectPath ?? '',
+                    option: item.option,
+                    width: item.width,
+                    height: item.height,
+                    url: item.url,
+                  };
+                })}
                 results={result.options}
                 resultsRevealed={result.media.length === 2}
                 variant="results"
@@ -626,33 +902,29 @@ export default function PerceptionResultsScreen() {
             />
 
             <View style={styles.engagementActions}>
-              <Pressable
-                accessibilityLabel="Add a comment"
-                accessibilityRole="button"
-                hitSlop={10}
-                onPress={() => {
-                  selectionHaptic();
-                  composerRef.current?.focus();
-                }}
-                style={({ pressed }) => [styles.actionIconBtn, pressed && styles.pressed]}>
-                <ForefeltIcon color={colors.text} name={icons.comment} size={21} />
-              </Pressable>
+              <View
+                accessible
+                accessibilityLabel={`${commentsCount} ${commentsCount === 1 ? 'comment' : 'comments'}`}
+                style={styles.metricCluster}>
+                <ForefeltIcon color={colors.textSecondary} name={icons.comment} size={19} />
+                <Text style={[styles.metricText, { color: colors.textSecondary }]}>
+                  {formatCompactCount(commentsCount)}
+                </Text>
+              </View>
 
-              <Pressable
-                accessibilityLabel={likedByMe ? 'Unlike ask' : 'Like ask'}
-                accessibilityRole="button"
-                hitSlop={10}
-                onPress={() => {
-                  selectionHaptic();
-                  void handleTogglePostLike();
-                }}
-                style={({ pressed }) => [styles.actionIconBtn, pressed && styles.pressed]}>
-                <ForefeltIcon
-                  color={likedByMe ? colors.accent : colors.text}
-                  name={likedByMe ? icons.heartFilled : icons.heart}
-                  size={21}
-                />
-              </Pressable>
+              <View style={[styles.metricDivider, { backgroundColor: colors.hairline }]} />
+
+              <View
+                accessible
+                accessibilityLabel={`${likesCount} ${likesCount === 1 ? 'like' : 'likes'}`}
+                style={styles.metricCluster}>
+                <ForefeltIcon color={colors.textSecondary} name={icons.heart} size={19} />
+                <Text style={[styles.metricText, { color: colors.textSecondary }]}>
+                  {formatCompactCount(likesCount)}
+                </Text>
+              </View>
+
+              <View style={[styles.metricDivider, { backgroundColor: colors.hairline }]} />
 
               <Pressable
                 accessibilityLabel="Share ask"
@@ -660,7 +932,7 @@ export default function PerceptionResultsScreen() {
                 hitSlop={10}
                 onPress={() => void handleShare()}
                 style={({ pressed }) => [styles.actionIconBtn, pressed && styles.pressed]}>
-                <ForefeltIcon color={colors.text} name={icons.share} size={21} />
+                <ForefeltIcon color={colors.text} name={icons.share} size={20} />
               </Pressable>
             </View>
           </View>
@@ -692,30 +964,47 @@ export default function PerceptionResultsScreen() {
               </Text>
             )}
           </View>
-        </ScrollView>
+            </ScrollView>
+          </Screen>
+        </View>
+      </BlurTargetView>
 
+      <FocusBlurBackdrop
+        accessibilityLabel="Close comment input"
+        active={composerFocused}
+        animatedStyle={backdropStyle}
+        blurTarget={focusBlurTargetRef}
+        isDark={isDark}
+        onDismiss={dismissComposerFocus}
+        style={styles.backdrop}
+      />
+
+      <Animated.View style={[styles.composerDock, composerDockStyle]}>
         <Animated.View
+          pointerEvents="none"
           style={[
-            styles.composerDock,
+            StyleSheet.absoluteFill,
+            styles.composerDockChrome,
             {
               backgroundColor: colors.canvas,
               borderTopColor: colors.hairline,
             },
-            dockSafePaddingStyle,
-          ]}>
-          <CommentComposerBar
-            ref={composerRef}
-            disabled={sendingComment}
-            onCancelReply={() => setReplyTo(null)}
-            onChangeText={setCommentText}
-            onChangeVoiceNote={setCommentVoice}
-            onSubmit={() => void handleSubmitComment()}
-            replyTo={replyTo}
-            sending={sendingComment}
-            value={commentText}
-            voiceNote={commentVoice}
-          />
-        </Animated.View>
+            dockChromeStyle,
+          ]}
+        />
+        <CommentComposerBar
+          ref={composerRef}
+          disabled={sendingComment}
+          onCancelReply={() => setReplyTo(null)}
+          onChangeText={setCommentText}
+          onChangeVoiceNote={setCommentVoice}
+          onFocusChange={handleComposerFocusChange}
+          onSubmit={() => void handleSubmitComment()}
+          replyTo={replyTo}
+          sending={sendingComment}
+          value={commentText}
+          voiceNote={commentVoice}
+        />
       </Animated.View>
 
       <AskActionSheet
@@ -731,12 +1020,13 @@ export default function PerceptionResultsScreen() {
           revise();
         }}
       />
-    </Screen>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
+  root: { flex: 1 },
+  background: { flex: 1 },
   topBar: {
     minHeight: 52,
     paddingHorizontal: layout.gutter,
@@ -859,7 +1149,22 @@ const styles = StyleSheet.create({
   engagementActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 18,
+    gap: 12,
+  },
+  metricCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metricDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 14,
+  },
+  metricText: {
+    fontFamily: fonts.medium,
+    fontSize: 14,
+    lineHeight: 18,
+    fontVariant: ['tabular-nums'],
   },
   actionIconBtn: {
     width: 30,
@@ -882,10 +1187,22 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     paddingVertical: 14,
   },
+  backdrop: {
+    zIndex: 1,
+    elevation: 0,
+  },
   composerDock: {
-    borderTopWidth: StyleSheet.hairlineWidth,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     paddingHorizontal: layout.gutter,
     paddingTop: 10,
+    zIndex: 2,
+    backgroundColor: 'transparent',
+  },
+  composerDockChrome: {
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   error: {
     ...type.caption,
