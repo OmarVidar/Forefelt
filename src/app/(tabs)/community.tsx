@@ -36,9 +36,17 @@ import {
 } from '@/features/social/model';
 import {
   castSocialTake,
+  evictAskMediaAssets,
   fetchSocialFeed,
   fetchTopicSummaries,
+  getCachedSocialFeed,
+  getCachedTopicSummaries,
+  getMemoryCachedSocialFeed,
+  getMemoryCachedTopicSummaries,
+  purgeAskFromClientCache,
+  setCachedSocialFeed,
   setPendingJudgeFeedItem,
+  subscribeAskPurged,
   toggleAskLike,
   toggleFollowUser,
 } from '@/features/social/social-service';
@@ -47,6 +55,7 @@ import { forefeltApi } from '@/services/forefelt-api';
 
 type FeedMode = 'for_you' | 'following';
 const PAGE_SIZE = 18;
+const FEED_FOCUS_STALE_MS = 25_000;
 
 export default function CommunityScreen() {
   const { colors, isDark } = useForefeltTheme();
@@ -59,9 +68,15 @@ export default function CommunityScreen() {
   const myAvatarUrl = myProfile?.avatarUrl ?? null;
   const [mode, setMode] = useState<FeedMode>('for_you');
   const [selectedTopic, setSelectedTopic] = useState<AskTopicSlug | null>(null);
-  const [topics, setTopics] = useState<TopicSummary[]>([]);
-  const [items, setItems] = useState<SocialFeedItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [topics, setTopics] = useState<TopicSummary[]>(
+    () => getMemoryCachedTopicSummaries() ?? [],
+  );
+  const [items, setItems] = useState<SocialFeedItem[]>(
+    () => getMemoryCachedSocialFeed('for_you', null) ?? [],
+  );
+  const [loading, setLoading] = useState(
+    () => !getMemoryCachedSocialFeed('for_you', null),
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
@@ -72,18 +87,60 @@ export default function CommunityScreen() {
   const likingIdsRef = useRef(new Set<string>());
   const votingIdsRef = useRef(new Set<string>());
   const requestGenRef = useRef(0);
-  const itemsRef = useRef<SocialFeedItem[]>([]);
+  const itemsRef = useRef<SocialFeedItem[]>(items);
+  const lastFetchedAtRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
 
+  // Drop locally or server-deleted asks immediately across all feed views.
+  useEffect(() => {
+    return subscribeAskPurged((purgedId) => {
+      setItems((prev) => {
+        if (!prev.some((item) => item.id === purgedId)) return prev;
+        const next = prev.filter((item) => item.id !== purgedId);
+        itemsRef.current = next;
+        return next;
+      });
+      setActiveCommentPost((current) => (current?.id === purgedId ? null : current));
+      setMenuPost((current) => (current?.id === purgedId ? null : current));
+    });
+  }, []);
+
+  // Hydrate cached feed + topics from disk on mount or mode/topic switch so
+  // Community opens immediately with zero blank flash while fresh data syncs.
+  useEffect(() => {
+    if (status !== 'authenticated') return undefined;
+    let active = true;
+    const memFeed = getMemoryCachedSocialFeed(mode, selectedTopic);
+    const memTopics = getMemoryCachedTopicSummaries();
+    void Promise.all([
+      memFeed ? Promise.resolve(memFeed) : getCachedSocialFeed(mode, selectedTopic),
+      memTopics ? Promise.resolve(memTopics) : getCachedTopicSummaries(),
+    ]).then(([diskFeed, diskTopics]) => {
+      if (!active) return;
+      if (diskTopics && diskTopics.length > 0) {
+        setTopics((prev) => (prev.length > 0 ? prev : diskTopics));
+      }
+      if (diskFeed && diskFeed.length > 0 && itemsRef.current.length === 0) {
+        itemsRef.current = diskFeed;
+        setItems(diskFeed);
+        setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [mode, selectedTopic, status]);
+
   const loadFeed = useCallback(
-    async (kind: 'initial' | 'refresh' = 'initial') => {
+    async (kind: 'initial' | 'refresh' | 'quiet' = 'initial') => {
       if (status !== 'authenticated') return;
       const gen = ++requestGenRef.current;
-      if (kind === 'initial') setLoading(true);
-      else setRefreshing(true);
+      const fetchKey = `${mode}:${selectedTopic ?? 'all'}`;
+      if (kind === 'initial' && itemsRef.current.length === 0) setLoading(true);
+      else if (kind === 'refresh') setRefreshing(true);
       setError(null);
       try {
         const [nextItems, nextTopics] = await Promise.all([
@@ -91,12 +148,57 @@ export default function CommunityScreen() {
           fetchTopicSummaries(),
         ]);
         if (gen !== requestGenRef.current) return;
+        // Evict cached media & voice notes for any previously cached asks inside
+        // the refreshed top window that were deleted server-side.
+        const previousItems = itemsRef.current;
+        if (previousItems.length > 0) {
+          const nextIds = new Set(nextItems.map((it) => it.id));
+          const hasMoreWindow = nextItems.length >= PAGE_SIZE;
+          const oldestReturnedTs = hasMoreWindow
+            ? Math.min(...nextItems.map((it) => Date.parse(it.createdAt) || 0))
+            : Number.NEGATIVE_INFINITY;
+          const vanishedMediaPaths: string[] = [];
+          const vanishedVoicePaths: string[] = [];
+          const vanishedVoiceUrls: string[] = [];
+          const vanishedIds = new Set<string>();
+          for (const prev of previousItems) {
+            if (nextIds.has(prev.id)) continue;
+            const prevTs = Date.parse(prev.createdAt) || 0;
+            if (!hasMoreWindow || prevTs >= oldestReturnedTs) {
+              vanishedIds.add(prev.id);
+              for (const m of prev.media) {
+                if (m.objectPath) vanishedMediaPaths.push(m.objectPath);
+              }
+              if (prev.voiceNote?.objectPath) vanishedVoicePaths.push(prev.voiceNote.objectPath);
+              if (prev.voiceNote?.url) vanishedVoiceUrls.push(prev.voiceNote.url);
+            }
+          }
+          if (
+            vanishedMediaPaths.length > 0
+            || vanishedVoicePaths.length > 0
+            || vanishedVoiceUrls.length > 0
+          ) {
+            evictAskMediaAssets({
+              mediaPaths: vanishedMediaPaths,
+              voicePaths: vanishedVoicePaths,
+              voiceUrls: vanishedVoiceUrls,
+              clearImages: vanishedMediaPaths.length > 0,
+            });
+          }
+          if (vanishedIds.size > 0) {
+            setActiveCommentPost((cur) => (cur && vanishedIds.has(cur.id) ? null : cur));
+            setMenuPost((cur) => (cur && vanishedIds.has(cur.id) ? null : cur));
+          }
+        }
+        lastFetchedAtRef.current[fetchKey] = Date.now();
         setItems(nextItems);
         setTopics(nextTopics);
         setHasMore(nextItems.length >= PAGE_SIZE);
       } catch (caught) {
         if (gen !== requestGenRef.current) return;
-        setError(caught instanceof Error ? caught.message : 'Couldn’t load the feed.');
+        if (itemsRef.current.length === 0) {
+          setError(caught instanceof Error ? caught.message : 'Couldn’t load the feed.');
+        }
       } finally {
         if (gen === requestGenRef.current) {
           setLoading(false);
@@ -137,11 +239,18 @@ export default function CommunityScreen() {
   useFocusEffect(
     useCallback(() => {
       if (status !== 'authenticated') return undefined;
-      void loadFeed(itemsRef.current.length > 0 ? 'refresh' : 'initial');
+      const fetchKey = `${mode}:${selectedTopic ?? 'all'}`;
+      const lastFetched = lastFetchedAtRef.current[fetchKey] ?? 0;
+      const isStale = Date.now() - lastFetched >= FEED_FOCUS_STALE_MS;
+      if (itemsRef.current.length === 0) {
+        void loadFeed('initial');
+      } else if (isStale) {
+        void loadFeed('quiet');
+      }
       return () => {
         void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
       };
-    }, [loadFeed, status]),
+    }, [loadFeed, mode, selectedTopic, status]),
   );
 
   const handleVote = useCallback(async (post: SocialFeedItem, optionId: string) => {
@@ -152,8 +261,8 @@ export default function CommunityScreen() {
     try {
       const outcome = await castSocialTake({ testId: post.id, optionId });
       confirmationHaptic();
-      setItems((prev) =>
-        prev.map((item) => {
+      setItems((prev) => {
+        const next = prev.map((item) => {
           if (item.id !== post.id) return item;
           const nextTakers =
             currentUserId && !item.recentTakers.some((t) => t.userId === currentUserId)
@@ -174,8 +283,10 @@ export default function CommunityScreen() {
             resultsRevealed: true,
             results: outcome.results,
           };
-        }),
-      );
+        });
+        setCachedSocialFeed(mode, selectedTopic, next);
+        return next;
+      });
       if (outcome.accepted) {
         setTopics((prev) =>
           prev.map((t) =>
@@ -194,7 +305,7 @@ export default function CommunityScreen() {
       votingIdsRef.current.delete(post.id);
       setVotingIds(new Set(votingIdsRef.current));
     }
-  }, [currentUserId, myAvatarUrl, myDisplayName]);
+  }, [currentUserId, mode, myAvatarUrl, myDisplayName, selectedTopic]);
 
   const handleToggleLike = useCallback(async (post: SocialFeedItem) => {
     if (likingIdsRef.current.has(post.id)) return;
@@ -262,6 +373,11 @@ export default function CommunityScreen() {
     setMenuPost(null);
     try {
       await forefeltApi.reportPerceptionTest(post.id, 'other');
+      void purgeAskFromClientCache(post.id, {
+        mediaPaths: post.media.map((m) => m.objectPath),
+        voicePaths: post.voiceNote ? [post.voiceNote.objectPath] : [],
+        voiceUrls: post.voiceNote ? [post.voiceNote.url] : [],
+      });
       setItems((prev) => prev.filter((item) => item.id !== post.id));
       confirmationHaptic();
     } catch {
@@ -270,20 +386,22 @@ export default function CommunityScreen() {
   }, []);
 
   const handleSelectMode = useCallback((nextMode: FeedMode) => {
-    itemsRef.current = [];
-    setItems([]);
+    const cached = getMemoryCachedSocialFeed(nextMode, selectedTopic) ?? [];
+    itemsRef.current = cached;
+    setItems(cached);
     setHasMore(true);
-    setLoading(true);
+    setLoading(cached.length === 0);
     setMode(nextMode);
-  }, []);
+  }, [selectedTopic]);
 
   const handleSelectTopic = useCallback((nextTopic: AskTopicSlug | null) => {
-    itemsRef.current = [];
-    setItems([]);
+    const cached = getMemoryCachedSocialFeed(mode, nextTopic) ?? [];
+    itemsRef.current = cached;
+    setItems(cached);
     setHasMore(true);
-    setLoading(true);
+    setLoading(cached.length === 0);
     setSelectedTopic(nextTopic);
-  }, []);
+  }, [mode]);
 
   const handleVotePress = useCallback(
     (post: SocialFeedItem, optionId: string) => {

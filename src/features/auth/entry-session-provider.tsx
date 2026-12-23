@@ -38,6 +38,10 @@ import {
   saveCompletedEntryMode,
   type CompletedEntryMode,
 } from '@/lib/preferences';
+import { clearAllVoiceNoteCache } from '@/features/perception/voice-note-cache';
+import { clearPendingJudgeFeedItem } from '@/features/social/social-service';
+import { purgeCachedImages } from '@/lib/media-cache';
+import { clearAllPersistentCache, ensureCacheOwner } from '@/lib/persistent-cache';
 import { forefeltApi } from '@/services/forefelt-api';
 
 export type EntrySessionStatus = 'loading' | 'entry' | 'guest' | 'authenticated';
@@ -156,6 +160,12 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!session) return;
     void persistPendingEmailProfile(session).catch(() => undefined);
+    void ensureCacheOwner(session.user.id).then((switchedOwner) => {
+      if (!switchedOwner) return;
+      clearPendingJudgeFeedItem();
+      clearAllVoiceNoteCache();
+      void purgeCachedImages();
+    });
   }, [session]);
 
   useEffect(() => {
@@ -309,7 +319,13 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) throw error;
     }
-    await clearCompletedEntryMode();
+    clearPendingJudgeFeedItem();
+    clearAllVoiceNoteCache();
+    await Promise.all([
+      clearCompletedEntryMode(),
+      clearAllPersistentCache(),
+      purgeCachedImages(),
+    ]);
     setSession(null);
     setAssociatedUserId(null);
     setEntryMode(null);
@@ -321,7 +337,13 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     if (supabase) {
       await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
     }
-    await clearCompletedEntryMode();
+    clearPendingJudgeFeedItem();
+    clearAllVoiceNoteCache();
+    await Promise.all([
+      clearCompletedEntryMode(),
+      clearAllPersistentCache(),
+      purgeCachedImages(),
+    ]);
     setSession(null);
     setAssociatedUserId(null);
     setEntryMode(null);

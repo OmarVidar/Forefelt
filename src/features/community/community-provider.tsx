@@ -233,9 +233,19 @@ export function CommunityProvider({ children }: PropsWithChildren) {
           })
           .on('broadcast', { event: 'message' }, ({ payload }) => {
             const operation = realtimeOperation(payload as Record<string, unknown>);
+            const normalizedOp =
+              operation === 'INSERT' || operation === 'DELETE' ? operation : 'UPDATE';
+            // If Inbox is not currently mounted on this channel, drop the cached
+            // page immediately on edits/deletes so deleted messages never flash on open.
+            if (
+              (normalizedOp === 'DELETE' || normalizedOp === 'UPDATE')
+              && !(listenersRef.current.get(channelId)?.size)
+            ) {
+              communityService.clearCachedMessages(channelId);
+            }
             notify(channelId, {
               kind: 'message',
-              operation: operation === 'INSERT' || operation === 'DELETE' ? operation : 'UPDATE',
+              operation: normalizedOp,
             });
             scheduleRefresh();
           })

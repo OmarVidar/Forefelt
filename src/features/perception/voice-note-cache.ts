@@ -2,10 +2,51 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 const CACHE_DIR_NAME = 'forefelt-voice-notes';
 const MAX_CONCURRENT_PREFETCHES = 2;
+const MAX_CACHED_FILES = 120;
 
 const inFlightDownloads = new Map<string, Promise<string>>();
 let activePrefetches = 0;
+let pruneScheduled = false;
 const prefetchQueue: { uri: string; key: string }[] = [];
+
+function schedulePruneCache() {
+  if (pruneScheduled) return;
+  pruneScheduled = true;
+  setTimeout(() => {
+    pruneScheduled = false;
+    try {
+      const dir = new Directory(Paths.cache, CACHE_DIR_NAME);
+      if (!dir.exists) return;
+      const entries = dir.list().filter((item): item is File => item instanceof File);
+      // Clean leftover .part files and cap persistent audio cache to MAX_CACHED_FILES.
+      const completed: File[] = [];
+      for (const entry of entries) {
+        if (entry.name.endsWith('.part')) {
+          try {
+            entry.delete();
+          } catch {
+            // ignore
+          }
+        } else {
+          completed.push(entry);
+        }
+      }
+      if (completed.length > MAX_CACHED_FILES) {
+        completed.sort((a, b) => (a.modificationTime ?? 0) - (b.modificationTime ?? 0));
+        const excess = completed.length - MAX_CACHED_FILES;
+        for (let i = 0; i < excess; i += 1) {
+          try {
+            completed[i]?.delete();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      // Best-effort cache maintenance.
+    }
+  }, 5_000);
+}
 
 function hashKey(input: string): string {
   let hash = 2166136261;
@@ -86,6 +127,7 @@ export async function resolveCachedVoiceNoteUri(
       await File.downloadFileAsync(uri, temp, { idempotent: true });
       if (temp.exists && temp.size > 0) {
         await temp.move(target, { overwrite: true });
+        schedulePruneCache();
         return target.uri;
       }
       return uri;
@@ -122,4 +164,62 @@ export function prefetchVoiceNote(uri: string | null | undefined, idHint?: strin
   if (prefetchQueue.some((item) => item.key === key)) return;
   prefetchQueue.push({ uri, key });
   drainPrefetchQueue();
+}
+
+/**
+ * Immediately deletes a cached voice-note file from disk whether addressed by
+ * its signed remote URL or its storage objectPath (e.g. on local or server-side delete).
+ */
+export function evictCachedVoiceNote(
+  uriOrObjectPath: string | null | undefined,
+  idHint?: string,
+): void {
+  const raw = uriOrObjectPath?.trim();
+  if (!raw) return;
+
+  try {
+    if (isRemoteUri(raw)) {
+      const key = stableCacheKey(raw, idHint);
+      for (let i = prefetchQueue.length - 1; i >= 0; i -= 1) {
+        if (prefetchQueue[i]?.key === key) prefetchQueue.splice(i, 1);
+      }
+      const file = getCacheFile(raw, idHint);
+      if (file.exists) file.delete();
+      return;
+    }
+
+    // Match by sanitized path tail when only storage objectPath is available.
+    const cleanTail = raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-24);
+    if (!cleanTail) return;
+    const expectedSuffix = cleanTail.endsWith('.m4a') ? cleanTail : `${cleanTail}.m4a`;
+    const dir = new Directory(Paths.cache, CACHE_DIR_NAME);
+    if (!dir.exists) return;
+    for (const entry of dir.list()) {
+      if (entry instanceof File && entry.name.endsWith(expectedSuffix)) {
+        try {
+          entry.delete();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // Best-effort local eviction.
+  }
+}
+
+/**
+ * Deletes every cached voice note on disk (used on sign-out, account deletion,
+ * or account switch so no private audio ever persists across sessions).
+ */
+export function clearAllVoiceNoteCache(): void {
+  prefetchQueue.length = 0;
+  try {
+    const dir = new Directory(Paths.cache, CACHE_DIR_NAME);
+    if (dir.exists) {
+      dir.delete();
+    }
+  } catch {
+    // Best-effort cleanup.
+  }
 }

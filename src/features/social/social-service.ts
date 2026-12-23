@@ -18,13 +18,176 @@ import type {
   SocialTakerAvatar,
   TopicSummary,
 } from '@/features/social/model';
+import { evictCachedVoiceNote } from '@/features/perception/voice-note-cache';
+import { prefetchCachedImages, purgeCachedImages } from '@/lib/media-cache';
+import {
+  getCachedJson,
+  getCachedSignedUrl,
+  getMemoryCachedJson,
+  mutateCachedJsonByPrefix,
+  removeCachedJson,
+  removeCachedSignedUrl,
+  setCachedJson,
+  setCachedSignedUrl,
+} from '@/lib/persistent-cache';
 
 const ASK_MEDIA_BUCKET = 'forefelt-ask-media';
 const VOICE_NOTES_BUCKET = 'forefelt-voice-notes';
 const MAX_VOICE_NOTE_BYTES = 10_485_760;
+const FEED_CACHE_TTL_MS = 15 * 60 * 1_000;
+const TOPICS_CACHE_TTL_MS = 20 * 60 * 1_000;
+const SIGNED_URL_TTL_MS = 25 * 60 * 1_000;
 
-const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 let pendingJudgeItem: SocialFeedItem | null = null;
+const askPurgeListeners = new Set<(testId: string) => void>();
+
+export function subscribeAskPurged(listener: (testId: string) => void): () => void {
+  askPurgeListeners.add(listener);
+  return () => {
+    askPurgeListeners.delete(listener);
+  };
+}
+
+export function evictVoiceNoteAsset(input: {
+  objectPath?: string | null;
+  url?: string | null;
+}): void {
+  if (input.objectPath) {
+    removeCachedSignedUrl(`${VOICE_NOTES_BUCKET}:${input.objectPath}`);
+    evictCachedVoiceNote(input.objectPath);
+  }
+  if (input.url) {
+    evictCachedVoiceNote(input.url);
+  }
+}
+
+export function evictAskMediaAssets(input: {
+  mediaPaths?: (string | null | undefined)[];
+  voicePaths?: (string | null | undefined)[];
+  voiceUrls?: (string | null | undefined)[];
+  clearImages?: boolean;
+}): void {
+  let evictedImage = false;
+  for (const path of input.mediaPaths ?? []) {
+    if (!path) continue;
+    removeCachedSignedUrl(`${ASK_MEDIA_BUCKET}:${path}`);
+    evictedImage = true;
+  }
+  for (const path of input.voicePaths ?? []) {
+    if (!path) continue;
+    removeCachedSignedUrl(`${VOICE_NOTES_BUCKET}:${path}`);
+    evictCachedVoiceNote(path);
+  }
+  for (const url of input.voiceUrls ?? []) {
+    if (!url) continue;
+    evictCachedVoiceNote(url);
+  }
+  if (evictedImage || input.clearImages) {
+    void purgeCachedImages();
+  }
+}
+
+/**
+ * Immediately strips a deleted or unavailable ask from every client cache
+ * (L1 RAM, L2 AsyncStorage feeds/details, signed URLs, local voice-note disk
+ * files, and expo-image caches) and notifies active screens to remove it at once.
+ */
+export async function purgeAskFromClientCache(
+  testId: string,
+  options?: {
+    mediaPaths?: (string | null | undefined)[];
+    voicePaths?: (string | null | undefined)[];
+    voiceUrls?: (string | null | undefined)[];
+  },
+): Promise<void> {
+  clearPendingJudgeFeedItem(testId);
+  removeCachedJson(`my_ask:${testId}`);
+  removeCachedJson('social_topics');
+
+  const collectedMediaPaths = new Set<string>(
+    (options?.mediaPaths ?? []).filter((p): p is string => Boolean(p)),
+  );
+  const collectedVoicePaths = new Set<string>(
+    (options?.voicePaths ?? []).filter((p): p is string => Boolean(p)),
+  );
+  const collectedVoiceUrls = new Set<string>(
+    (options?.voiceUrls ?? []).filter((u): u is string => Boolean(u)),
+  );
+  let hadMedia = collectedMediaPaths.size > 0;
+
+  await mutateCachedJsonByPrefix<SocialFeedItem[]>('social_feed:', (items) => {
+    if (!Array.isArray(items)) return items;
+    let changed = false;
+    const filtered: SocialFeedItem[] = [];
+    for (const item of items) {
+      if (item.id === testId) {
+        changed = true;
+        for (const m of item.media ?? []) {
+          if (m.objectPath) collectedMediaPaths.add(m.objectPath);
+          if (m.url) hadMedia = true;
+        }
+        if (item.voiceNote?.objectPath) collectedVoicePaths.add(item.voiceNote.objectPath);
+        if (item.voiceNote?.url) collectedVoiceUrls.add(item.voiceNote.url);
+      } else {
+        filtered.push(item);
+      }
+    }
+    return changed ? filtered : items;
+  });
+
+  evictAskMediaAssets({
+    mediaPaths: [...collectedMediaPaths],
+    voicePaths: [...collectedVoicePaths],
+    voiceUrls: [...collectedVoiceUrls],
+    clearImages: hadMedia,
+  });
+
+  askPurgeListeners.forEach((listener) => {
+    try {
+      listener(testId);
+    } catch {
+      // Ignore individual screen listener errors.
+    }
+  });
+}
+
+function feedCacheKey(mode: 'for_you' | 'following', topic: AskTopicSlug | null): string {
+  return `social_feed:${mode}:${topic ?? 'all'}`;
+}
+
+export function getMemoryCachedSocialFeed(
+  mode: 'for_you' | 'following',
+  topic: AskTopicSlug | null,
+): SocialFeedItem[] | null {
+  return getMemoryCachedJson<SocialFeedItem[]>(feedCacheKey(mode, topic), FEED_CACHE_TTL_MS);
+}
+
+export function getCachedSocialFeed(
+  mode: 'for_you' | 'following',
+  topic: AskTopicSlug | null,
+): Promise<SocialFeedItem[] | null> {
+  return getCachedJson<SocialFeedItem[]>(feedCacheKey(mode, topic), FEED_CACHE_TTL_MS);
+}
+
+export function setCachedSocialFeed(
+  mode: 'for_you' | 'following',
+  topic: AskTopicSlug | null,
+  items: SocialFeedItem[],
+): void {
+  setCachedJson(feedCacheKey(mode, topic), items.slice(0, 24));
+}
+
+export function getMemoryCachedTopicSummaries(): TopicSummary[] | null {
+  return getMemoryCachedJson<TopicSummary[]>('social_topics', TOPICS_CACHE_TTL_MS);
+}
+
+export function getCachedTopicSummaries(): Promise<TopicSummary[] | null> {
+  return getCachedJson<TopicSummary[]>('social_topics', TOPICS_CACHE_TTL_MS);
+}
+
+export function setCachedTopicSummaries(topics: TopicSummary[]): void {
+  setCachedJson('social_topics', topics);
+}
 
 export function setPendingJudgeFeedItem(item: SocialFeedItem | null) {
   pendingJudgeItem = item;
@@ -89,18 +252,13 @@ async function signStorageObject(
 ): Promise<string | undefined> {
   if (!objectPath) return undefined;
   const cacheKey = `${bucket}:${objectPath}`;
-  const cached = signedUrlCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.url;
-  }
+  const cached = await getCachedSignedUrl(cacheKey);
+  if (cached) return cached;
   const { data, error } = await requireSupabase().storage
     .from(bucket)
     .createSignedUrl(objectPath, 3_600);
   if (error || !data?.signedUrl) return undefined;
-  signedUrlCache.set(cacheKey, {
-    url: data.signedUrl,
-    expiresAt: Date.now() + 55 * 60 * 1_000,
-  });
+  setCachedSignedUrl(cacheKey, data.signedUrl, SIGNED_URL_TTL_MS);
   return data.signedUrl;
 }
 
@@ -167,7 +325,7 @@ export async function fetchTopicSummaries(): Promise<TopicSummary[]> {
   const { data, error } = await supabase.rpc('forefelt_topic_summaries');
   if (error || !Array.isArray(data)) return [];
   const rows = data as TopicSummary[];
-  return Promise.all(
+  const hydratedTopics = await Promise.all(
     rows.map(async (row) => ({
       ...row,
       asksCount: Number(row.asksCount ?? 0),
@@ -175,6 +333,11 @@ export async function fetchTopicSummaries(): Promise<TopicSummary[]> {
       coverUrl: await signStorageObject(ASK_MEDIA_BUCKET, row.coverPath),
     })),
   );
+  setCachedTopicSummaries(hydratedTopics);
+  prefetchCachedImages(
+    hydratedTopics.map((t) => ({ objectPath: t.coverPath, uri: t.coverUrl, prefix: 'topic-cover' })),
+  );
+  return hydratedTopics;
 }
 
 export async function fetchSocialFeed({
@@ -204,7 +367,7 @@ export async function fetchSocialFeed({
     ? ((data as { items: SocialFeedItem[] }).items)
     : [];
 
-  return Promise.all(
+  const hydratedItems = await Promise.all(
     rawItems.map(async (item) => {
       const signedMedia = await Promise.all(
         (item.media ?? []).map(async (m) => ({
@@ -232,6 +395,18 @@ export async function fetchSocialFeed({
       };
     }),
   );
+
+  if (!cursorCreatedAt && !cursorId) {
+    setCachedSocialFeed(mode, topic, hydratedItems);
+  }
+  prefetchCachedImages(
+    hydratedItems
+      .slice(0, 8)
+      .flatMap((it) =>
+        it.media.map((m) => ({ id: m.id, objectPath: m.objectPath, uri: m.url, prefix: 'ask-photo' })),
+      ),
+  );
+  return hydratedItems;
 }
 
 export async function fetchAskSocialDetail(testId: string): Promise<SocialAskDetail | null> {

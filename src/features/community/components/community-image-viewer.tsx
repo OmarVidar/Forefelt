@@ -28,6 +28,7 @@ import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { layout, motion, opacity, palette, space, type } from '@/design/tokens';
 import type { CommunityMessage } from '@/features/community/model';
 import { selectionHaptic } from '@/lib/haptics';
+import { stableImageCacheKey } from '@/lib/media-cache';
 
 const previewTimeFormatter = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -46,6 +47,14 @@ export function CommunityImageViewer({
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const imageUrl = message?.deletedAt ? undefined : message?.attachment?.url;
+  const imageCacheKey = imageUrl
+    ? stableImageCacheKey({
+        id: message?.attachment?.id,
+        objectPath: message?.attachment?.objectPath,
+        uri: imageUrl,
+        prefix: 'chat-img',
+      })
+    : undefined;
   const open = Boolean(imageUrl);
 
   const scale = useSharedValue(1);
@@ -206,9 +215,10 @@ export function CommunityImageViewer({
                   accessibilityLabel="Full screen photo preview"
                   cachePolicy="memory-disk"
                   contentFit="contain"
-                  source={{ uri: imageUrl }}
+                  recyclingKey={imageCacheKey ?? imageUrl}
+                  source={imageCacheKey ? { uri: imageUrl, cacheKey: imageCacheKey } : { uri: imageUrl }}
                   style={{ width, height: height * 0.78 }}
-                  transition={motion.duration.response}
+                  transition={0}
                 />
               ) : null}
             </Animated.View>

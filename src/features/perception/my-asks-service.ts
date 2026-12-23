@@ -5,10 +5,12 @@ import type {
   MyAsksResponse,
   MyAsksSummary,
 } from '@/features/perception/model';
+import { purgeAskFromClientCache } from '@/features/social/social-service';
+import { getCachedSignedUrl, setCachedSignedUrl } from '@/lib/persistent-cache';
 
 const ASK_MEDIA_BUCKET = 'forefelt-ask-media';
 const VOICE_NOTES_BUCKET = 'forefelt-voice-notes';
-const signedAskImageCache = new Map<string, { url: string; expiresAt: number }>();
+const SIGNED_URL_TTL_MS = 25 * 60 * 1_000;
 
 function requireSupabase() {
   if (!supabase) {
@@ -18,18 +20,14 @@ function requireSupabase() {
 }
 
 async function signedAskMediaUrl(objectPath: string): Promise<string | undefined> {
-  const cached = signedAskImageCache.get(objectPath);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.url;
-  }
+  const cacheKey = `${ASK_MEDIA_BUCKET}:${objectPath}`;
+  const cached = await getCachedSignedUrl(cacheKey);
+  if (cached) return cached;
   const { data, error } = await requireSupabase().storage
     .from(ASK_MEDIA_BUCKET)
     .createSignedUrl(objectPath, 3_600);
   if (error || !data?.signedUrl) return undefined;
-  signedAskImageCache.set(objectPath, {
-    url: data.signedUrl,
-    expiresAt: Date.now() + 55 * 60 * 1_000,
-  });
+  setCachedSignedUrl(cacheKey, data.signedUrl, SIGNED_URL_TTL_MS);
   return data.signedUrl;
 }
 
@@ -138,6 +136,10 @@ export async function deleteMyAsk(testId: string): Promise<{
   if (voicePaths.length > 0) {
     void client.storage.from(VOICE_NOTES_BUCKET).remove(voicePaths).catch(() => undefined);
   }
+
+  // Immediately wipe this ask from all client caches (feed, detail, signed URLs,
+  // local voice-note disk cache, and image cache).
+  await purgeAskFromClientCache(testId, { mediaPaths, voicePaths });
 
   return {
     deleted: Boolean(result.deleted),

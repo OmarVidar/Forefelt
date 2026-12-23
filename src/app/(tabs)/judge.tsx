@@ -68,12 +68,15 @@ import {
   addAskComment,
   castSocialTake,
   clearPendingJudgeFeedItem,
+  evictVoiceNoteAsset,
   fetchAskComments,
   fetchAskSocialDetail,
   formatCompactCount,
   formatCompactRelativeTime,
   judgeTestFromSocialDetail,
   peekPendingJudgeFeedItem,
+  purgeAskFromClientCache,
+  subscribeAskPurged,
   toggleAskLike,
   toggleCommentLike,
   toggleFollowUser,
@@ -127,6 +130,8 @@ export default function JudgeScreen() {
   const hasResolvedQueue = useRef(false);
   const handledDeepLinkKeyRef = useRef<string | null>(null);
   const loadStateRef = useRef<LoadState>('loading');
+  const testIdRef = useRef<string | null>(null);
+  const commentsRef = useRef<SocialComment[]>([]);
   const votingLockRef = useRef(false);
   const likingPostRef = useRef(false);
   const likingCommentIdsRef = useRef(new Set<string>());
@@ -150,6 +155,26 @@ export default function JudgeScreen() {
   useEffect(() => {
     loadStateRef.current = loadState;
   }, [loadState]);
+
+  useEffect(() => {
+    testIdRef.current = test?.id ?? null;
+  }, [test?.id]);
+
+  useEffect(() => {
+    commentsRef.current = comments;
+  }, [comments]);
+
+  useEffect(() => {
+    return subscribeAskPurged((purgedId) => {
+      if (testIdRef.current !== purgedId) return;
+      setTest(null);
+      setSocialDetail(null);
+      setAskVoiceNote(null);
+      setComments([]);
+      setLoadState('error');
+      setError('This ask is no longer available.');
+    });
+  }, []);
 
   const handleComposerFocusChange = useCallback((focused: boolean) => {
     if (focused) {
@@ -213,13 +238,33 @@ export default function JudgeScreen() {
     };
   }, [composerRestingBottom]);
 
-  const hydrateTestSocial = useCallback(async (targetTestId: string, seq: number) => {
+  const hydrateTestSocial = useCallback(async (targetTestId: string, seq: number, purgeIfMissing = false) => {
     const [detail, voice, list] = await Promise.all([
       fetchAskSocialDetail(targetTestId),
       fetchAskVoiceNote(targetTestId),
       fetchAskComments(targetTestId, 20),
     ]);
     if (seq !== requestSequence.current) return;
+    if (!detail && purgeIfMissing) {
+      void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+      void purgeAskFromClientCache(targetTestId, {
+        voicePaths: commentsRef.current.map((c) => c.objectPath),
+        voiceUrls: commentsRef.current.map((c) => c.url),
+      });
+      setTest(null);
+      setSocialDetail(null);
+      setAskVoiceNote(null);
+      setComments([]);
+      setLoadState('error');
+      setError('This ask is no longer available.');
+      return;
+    }
+    const nextCommentIds = new Set(list.map((c) => c.id));
+    for (const prev of commentsRef.current) {
+      if (prev.testId === targetTestId && !nextCommentIds.has(prev.id)) {
+        evictVoiceNoteAsset({ objectPath: prev.objectPath, url: prev.url });
+      }
+    }
     if (detail) setSocialDetail(detail);
     setAskVoiceNote(voice);
     setComments(list);
@@ -288,7 +333,7 @@ export default function JudgeScreen() {
         setLoadState('ready');
         if (showRefresh) setRefreshing(true);
         try {
-          await hydrateTestSocial(targetTestId, seq);
+          await hydrateTestSocial(targetTestId, seq, true);
         } finally {
           if (seq === requestSequence.current) setRefreshing(false);
         }
@@ -307,8 +352,13 @@ export default function JudgeScreen() {
         if (seq !== requestSequence.current) return;
         const hydratedTest = detail ? judgeTestFromSocialDetail(detail) : null;
         if (!detail || !hydratedTest) {
+          void purgeAskFromClientCache(targetTestId);
+          setTest(null);
+          setSocialDetail(null);
+          setAskVoiceNote(null);
+          setComments([]);
           setLoadState('error');
-          setError('Couldn’t open that ask right now.');
+          setError('This ask is no longer available.');
           return;
         }
         hasResolvedQueue.current = true;
@@ -609,6 +659,11 @@ export default function JudgeScreen() {
     resetDraft();
     try {
       await forefeltApi.reportPerceptionTest(test.id, 'other');
+      void purgeAskFromClientCache(test.id, {
+        mediaPaths: (socialDetail?.media ?? []).map((m) => m.objectPath),
+        voicePaths: askVoiceNote ? [askVoiceNote.objectPath] : [],
+        voiceUrls: askVoiceNote ? [askVoiceNote.url] : [],
+      });
       if (requestedTestId) {
         handledDeepLinkKeyRef.current = null;
         router.setParams({ testId: undefined, openTs: undefined });
@@ -617,7 +672,7 @@ export default function JudgeScreen() {
     } catch {
       setError('Couldn’t submit report.');
     }
-  }, [loadNext, requestedTestId, resetDraft, test]);
+  }, [askVoiceNote, loadNext, requestedTestId, resetDraft, socialDetail, test]);
 
   const handleToggleFollowAuthor = useCallback(async () => {
     const authorId = socialDetail?.author.userId;

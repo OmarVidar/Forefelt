@@ -12,6 +12,7 @@ import type {
   CommunityProfile,
 } from '@/features/community/model';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { stableImageCacheKey } from '@/lib/media-cache';
 
 const shortTimeFormatter = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
@@ -89,6 +90,14 @@ export const CommunityMessageRow = memo(function CommunityMessageRow({
   const reducedMotion = useReducedMotion();
   const deleted = Boolean(message.deletedAt);
   const hasAttachment = Boolean(message.attachment?.url && !deleted);
+  const attachmentCacheKey = hasAttachment
+    ? stableImageCacheKey({
+        id: message.attachment?.id,
+        objectPath: message.attachment?.objectPath,
+        uri: message.attachment?.url,
+        prefix: 'chat-img',
+      })
+    : undefined;
   const formattedTime = useMemo(() => shortTime(message.createdAt), [message.createdAt]);
 
   return (
@@ -183,8 +192,14 @@ export const CommunityMessageRow = memo(function CommunityMessageRow({
                 accessibilityLabel="Shared photo"
                 cachePolicy="memory-disk"
                 contentFit="cover"
-                recyclingKey={message.attachment?.id ?? message.attachment?.url}
-                source={{ uri: message.attachment?.url }}
+                recyclingKey={attachmentCacheKey ?? message.attachment?.id ?? message.attachment?.url}
+                source={
+                  message.attachment?.url
+                    ? attachmentCacheKey
+                      ? { uri: message.attachment.url, cacheKey: attachmentCacheKey }
+                      : { uri: message.attachment.url }
+                    : undefined
+                }
                 style={[
                   styles.attachment,
                   {
@@ -194,7 +209,7 @@ export const CommunityMessageRow = memo(function CommunityMessageRow({
                     ),
                   },
                 ]}
-                transition={motion.duration.fast}
+                transition={0}
               />
             </Pressable>
           ) : null}

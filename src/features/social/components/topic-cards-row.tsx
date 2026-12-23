@@ -8,6 +8,7 @@ import { useForefeltTheme } from '@/design/theme-provider';
 import type { AskTopicSlug, TopicSummary } from '@/features/social/model';
 import { formatCompactCount } from '@/features/social/social-service';
 import { selectionHaptic } from '@/lib/haptics';
+import { stableImageCacheKey } from '@/lib/media-cache';
 
 const FALLBACK_COVERS: Record<AskTopicSlug, number> = {
   tonight: require('../../../../assets/environments/party.png'),
@@ -40,8 +41,17 @@ export const TopicCardsRow = memo(function TopicCardsRow({
       showsHorizontalScrollIndicator={false}>
       {topics.map((topic) => {
         const active = selectedTopic === topic.slug;
+        const coverCacheKey = topic.coverUrl
+          ? stableImageCacheKey({
+              objectPath: topic.coverPath,
+              uri: topic.coverUrl,
+              prefix: 'topic-cover',
+            })
+          : undefined;
         const source = topic.coverUrl
-          ? { uri: topic.coverUrl }
+          ? coverCacheKey
+            ? { uri: topic.coverUrl, cacheKey: coverCacheKey }
+            : { uri: topic.coverUrl }
           : FALLBACK_COVERS[topic.slug];
 
         return (
@@ -67,11 +77,12 @@ export const TopicCardsRow = memo(function TopicCardsRow({
               accessibilityIgnoresInvertColors
               cachePolicy="memory-disk"
               contentFit="cover"
+              recyclingKey={coverCacheKey ?? topic.slug}
               source={source}
               style={StyleSheet.absoluteFill}
+              transition={0}
             />
-            <View pointerEvents="none" style={styles.topVeil} />
-            <View pointerEvents="none" style={styles.bottomVeil} />
+            <View pointerEvents="none" style={styles.smoothVeil} />
 
             <View style={styles.footer}>
               <View style={styles.copy}>
@@ -108,21 +119,24 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'flex-end',
   },
-  topVeil: {
+  smoothVeil: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: 0,
     bottom: 0,
-    backgroundColor: 'rgba(8, 8, 8, 0.18)',
-  },
-  bottomVeil: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 64,
-    backgroundColor: 'rgba(8, 8, 8, 0.56)',
+    experimental_backgroundImage: [
+      {
+        type: 'linear-gradient',
+        direction: '180deg',
+        colorStops: [
+          { color: 'rgba(8, 8, 8, 0.08)', positions: ['0%'] },
+          { color: 'rgba(8, 8, 8, 0.22)', positions: ['42%'] },
+          { color: 'rgba(8, 8, 8, 0.62)', positions: ['76%'] },
+          { color: 'rgba(8, 8, 8, 0.86)', positions: ['100%'] },
+        ],
+      },
+    ],
   },
   footer: {
     flexDirection: 'row',

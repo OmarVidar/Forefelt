@@ -10,10 +10,11 @@ import type {
   PerceptionResponseNote,
   PerceptionVoiceNote,
 } from '@/features/perception/model';
+import { getCachedSignedUrl, setCachedSignedUrl } from '@/lib/persistent-cache';
 
 const VOICE_NOTES_BUCKET = 'forefelt-voice-notes';
 const MAX_VOICE_NOTE_BYTES = 10_485_760;
-const signedAudioCache = new Map<string, { url: string; expiresAt: number }>();
+const SIGNED_AUDIO_TTL_MS = 25 * 60 * 1_000;
 
 export const VOICE_NOTE_ONLY_FALLBACK = 'Listen to this voice note.';
 
@@ -87,18 +88,14 @@ export function deleteLocalVoiceNote(uri: string | null | undefined) {
 }
 
 async function signedVoiceNoteUrl(objectPath: string): Promise<string | undefined> {
-  const cached = signedAudioCache.get(objectPath);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.url;
-  }
+  const cacheKey = `${VOICE_NOTES_BUCKET}:${objectPath}`;
+  const cached = await getCachedSignedUrl(cacheKey);
+  if (cached) return cached;
   const { data, error } = await requireSupabase().storage
     .from(VOICE_NOTES_BUCKET)
     .createSignedUrl(objectPath, 3_600);
   if (error || !data?.signedUrl) return undefined;
-  signedAudioCache.set(objectPath, {
-    url: data.signedUrl,
-    expiresAt: Date.now() + 55 * 60 * 1_000,
-  });
+  setCachedSignedUrl(cacheKey, data.signedUrl, SIGNED_AUDIO_TTL_MS);
   return data.signedUrl;
 }
 

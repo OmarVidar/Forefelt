@@ -23,6 +23,7 @@ import type { PerceptionResultOption } from '@/features/perception/model';
 import type { SocialMediaItem } from '@/features/social/model';
 import { formatCompactCount } from '@/features/social/social-service';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { buildCachedImageSource, stableImageCacheKey } from '@/lib/media-cache';
 
 type Variant = 'feed' | 'judge' | 'results';
 
@@ -87,6 +88,12 @@ export const SocialPhotoPair = memo(function SocialPhotoPair({
         return (
           <PhotoTile
             key={item.id}
+            cacheKey={stableImageCacheKey({
+              id: item.id,
+              objectPath: item.objectPath,
+              uri: item.url,
+              prefix: 'ask-photo',
+            })}
             count={result ? result.count : null}
             height={cardHeight}
             interactive={interactive}
@@ -112,6 +119,7 @@ export const SocialPhotoPair = memo(function SocialPhotoPair({
 });
 
 const PhotoTile = memo(function PhotoTile({
+  cacheKey,
   count,
   height,
   interactive,
@@ -123,6 +131,7 @@ const PhotoTile = memo(function PhotoTile({
   uri,
   variant,
 }: {
+  cacheKey?: string;
   count: number | null;
   height: number;
   interactive: boolean;
@@ -166,6 +175,7 @@ const PhotoTile = memo(function PhotoTile({
   const showWarmBorder = isResultsVariant ? isLeading : selected;
   const showProgressBar = !isResultsVariant && percentage !== null;
   const showInlineCheck = !isResultsVariant && selected;
+  const imageSource = buildCachedImageSource({ uri, prefix: 'ask-photo', id: cacheKey });
 
   return (
     <Animated.View style={[isPair ? styles.pairTile : styles.singleTile, { height }, animStyle]}>
@@ -203,13 +213,13 @@ const PhotoTile = memo(function PhotoTile({
             borderWidth: showWarmBorder ? 1.5 : StyleSheet.hairlineWidth,
           },
         ]}>
-        {uri ? (
+        {imageSource ? (
           <Image
             accessibilityIgnoresInvertColors
             cachePolicy="memory-disk"
             contentFit="cover"
-            recyclingKey={uri}
-            source={{ uri }}
+            recyclingKey={cacheKey ?? imageSource.uri}
+            source={cacheKey ? { uri: imageSource.uri, cacheKey } : imageSource}
             style={StyleSheet.absoluteFill}
             transition={0}
           />
@@ -220,11 +230,8 @@ const PhotoTile = memo(function PhotoTile({
             entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}
             pointerEvents="none"
             style={styles.scrimContainer}>
-            {/* Smooth multi-stop dark fade without a harsh solid box seam */}
-            <View style={[styles.scrimBand, { height: '100%', backgroundColor: 'rgba(6, 6, 6, 0.08)' }]} />
-            <View style={[styles.scrimBand, { height: '74%', backgroundColor: 'rgba(6, 6, 6, 0.16)' }]} />
-            <View style={[styles.scrimBand, { height: '50%', backgroundColor: 'rgba(6, 6, 6, 0.28)' }]} />
-            <View style={[styles.scrimBand, { height: '28%', backgroundColor: 'rgba(6, 6, 6, 0.42)' }]} />
+            {/* True native GPU linear-gradient shader — completely seamless fade with zero banding or cuts */}
+            <View pointerEvents="none" style={styles.smoothFadeGradient} />
 
             {isResultsVariant ? (
               <View style={styles.resultsOverlayContent}>
@@ -308,14 +315,28 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    height: 112,
+    height: '62%',
     justifyContent: 'flex-end',
   },
-  scrimBand: {
+  smoothFadeGradient: {
     position: 'absolute',
-    left: 0,
+    top: 0,
     right: 0,
     bottom: 0,
+    left: 0,
+    experimental_backgroundImage: [
+      {
+        type: 'linear-gradient',
+        direction: '180deg',
+        colorStops: [
+          { color: 'rgba(6, 6, 6, 0)', positions: ['0%'] },
+          { color: 'rgba(6, 6, 6, 0.05)', positions: ['24%'] },
+          { color: 'rgba(6, 6, 6, 0.26)', positions: ['54%'] },
+          { color: 'rgba(6, 6, 6, 0.62)', positions: ['80%'] },
+          { color: 'rgba(6, 6, 6, 0.88)', positions: ['100%'] },
+        ],
+      },
+    ],
   },
   resultsOverlayContent: {
     paddingHorizontal: 14,

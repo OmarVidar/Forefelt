@@ -12,9 +12,36 @@ import type {
   CommunityProfile,
   CommunityReportReason,
 } from '@/features/community/model';
+import { prefetchCachedImages, purgeCachedImages } from '@/lib/media-cache';
+import {
+  getCachedJson,
+  getCachedSignedUrl,
+  getMemoryCachedJson,
+  removeCachedJson,
+  removeCachedSignedUrl,
+  setCachedJson,
+  setCachedSignedUrl,
+} from '@/lib/persistent-cache';
 
 const COMMUNITY_MEDIA_BUCKET = 'forefelt-community';
-const signedMediaCache = new Map<string, { url: string; expiresAt: number }>();
+const CHAT_MESSAGES_CACHE_TTL_MS = 30 * 60 * 1_000;
+const CHAT_CHANNELS_CACHE_TTL_MS = 20 * 60 * 1_000;
+const SIGNED_MEDIA_TTL_MS = 25 * 60 * 1_000;
+
+function channelMessagesCacheKey(channelId: string): string {
+  return `community_msgs:${channelId}`;
+}
+
+function sanitizeCommunityMessage(message: CommunityMessage): CommunityMessage {
+  if (!message.deletedAt) return message;
+  return {
+    ...message,
+    body: '',
+    mentionUserIds: [],
+    attachment: null,
+    reactions: [],
+  };
+}
 
 function client() {
   if (!supabase) throw new Error('Community is unavailable until account services are configured.');
@@ -37,26 +64,25 @@ function communityErrorMessage(message: string) {
 }
 
 async function signedAttachmentUrl(objectPath: string) {
-  const cached = signedMediaCache.get(objectPath);
-  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  const cacheKey = `${COMMUNITY_MEDIA_BUCKET}:${objectPath}`;
+  const cached = await getCachedSignedUrl(cacheKey);
+  if (cached) return cached;
 
   const { data, error } = await client().storage
     .from(COMMUNITY_MEDIA_BUCKET)
     .createSignedUrl(objectPath, 3_600);
-  if (error) return undefined;
-  signedMediaCache.set(objectPath, {
-    url: data.signedUrl,
-    expiresAt: Date.now() + 55 * 60 * 1_000,
-  });
+  if (error || !data?.signedUrl) return undefined;
+  setCachedSignedUrl(cacheKey, data.signedUrl, SIGNED_MEDIA_TTL_MS);
   return data.signedUrl;
 }
 
 async function hydrateMessage(message: CommunityMessage) {
-  if (!message.attachment) return message;
-  const url = await signedAttachmentUrl(message.attachment.objectPath);
+  const clean = sanitizeCommunityMessage(message);
+  if (!clean.attachment) return clean;
+  const url = await signedAttachmentUrl(clean.attachment.objectPath);
   return {
-    ...message,
-    attachment: { ...message.attachment, url },
+    ...clean,
+    attachment: { ...clean.attachment, url },
   };
 }
 
@@ -97,9 +123,58 @@ async function hydrateMessages(messages: CommunityMessage[]) {
 }
 
 export const communityService = {
+  getMemoryCachedMessages(channelId: string): CommunityMessage[] | null {
+    const cached = getMemoryCachedJson<CommunityMessage[]>(
+      channelMessagesCacheKey(channelId),
+      CHAT_MESSAGES_CACHE_TTL_MS,
+    );
+    return cached ? cached.map(sanitizeCommunityMessage) : null;
+  },
+
+  async getCachedMessages(channelId: string): Promise<CommunityMessage[] | null> {
+    const cached = await getCachedJson<CommunityMessage[]>(
+      channelMessagesCacheKey(channelId),
+      CHAT_MESSAGES_CACHE_TTL_MS,
+    );
+    return cached ? cached.map(sanitizeCommunityMessage) : null;
+  },
+
+  setCachedMessages(channelId: string, messages: CommunityMessage[]): void {
+    const persistable = messages
+      .filter((message) => !message.id.startsWith('optimistic:'))
+      .slice(0, 35)
+      .map(sanitizeCommunityMessage);
+    setCachedJson(channelMessagesCacheKey(channelId), persistable);
+  },
+
+  clearCachedMessages(channelId: string): void {
+    removeCachedJson(channelMessagesCacheKey(channelId));
+  },
+
+  evictAttachments(objectPaths: (string | null | undefined)[]): void {
+    let evicted = false;
+    for (const objectPath of objectPaths) {
+      if (!objectPath) continue;
+      removeCachedSignedUrl(`${COMMUNITY_MEDIA_BUCKET}:${objectPath}`);
+      evicted = true;
+    }
+    if (evicted) {
+      void purgeCachedImages();
+    }
+  },
+
+  getCachedChannels(): Promise<CommunityChannel[] | null> {
+    return getCachedJson<CommunityChannel[]>('community_channels', CHAT_CHANNELS_CACHE_TTL_MS);
+  },
+
+  setCachedChannels(channels: CommunityChannel[]): void {
+    setCachedJson('community_channels', channels);
+  },
+
   async bootstrap() {
     const bootstrap = await rpc<CommunityBootstrap>('forefelt_community_bootstrap');
     const identities = await socialProfiles([bootstrap.profile.id]);
+    setCachedJson('community_channels', bootstrap.channels);
     return {
       ...bootstrap,
       profile: identities.has(bootstrap.profile.id)
@@ -108,8 +183,10 @@ export const communityService = {
     };
   },
 
-  channels() {
-    return rpc<CommunityChannel[]>('forefelt_community_channels');
+  async channels() {
+    const list = await rpc<CommunityChannel[]>('forefelt_community_channels');
+    setCachedJson('community_channels', list);
+    return list;
   },
 
   async messages(input: {
@@ -123,7 +200,22 @@ export const communityService = {
       p_before_id: input.before?.id ?? null,
       p_limit: input.limit ?? 30,
     });
-    return hydrateMessages(messages);
+    const hydrated = await hydrateMessages(messages);
+    if (!input.before) {
+      this.setCachedMessages(input.channelId, hydrated);
+    }
+    prefetchCachedImages(
+      hydrated
+        .filter((m) => Boolean(m.attachment?.url && !m.deletedAt))
+        .slice(0, 12)
+        .map((m) => ({
+          id: m.attachment?.id,
+          objectPath: m.attachment?.objectPath,
+          uri: m.attachment?.url,
+          prefix: 'chat-img',
+        })),
+    );
+    return hydrated;
   },
 
   async sendMessage(input: {
