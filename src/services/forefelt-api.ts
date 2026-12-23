@@ -404,4 +404,8 @@ export const forefeltApi = {
       },
     });
   },
+
+  deleteAccount() {
+    return protectedRequest<{ deleted: true }>('/v1/account/delete', {});
+  },
 };

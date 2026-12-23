@@ -36,6 +36,14 @@ export type SocialAuthor = {
   isFollowing: boolean;
 };
 
+export type SocialTakerAvatar = {
+  userId: string;
+  displayName: string;
+  avatarPath?: string | null;
+  avatarVersion?: number;
+  avatarUrl: string | null;
+};
+
 export type SocialMediaItem = {
   id: string;
   objectPath: string;
@@ -72,6 +80,7 @@ export type SocialFeedItem = {
   responseOptions: PerceptionResponseOption[];
   takesCount: number;
   targetResponseCount: number;
+  recentTakers: SocialTakerAvatar[];
   commentsCount: number;
   likesCount: number;
   likedByMe: boolean;
@@ -82,6 +91,15 @@ export type SocialFeedItem = {
 
 export type SocialAskDetail = {
   id: string;
+  testType?: PerceptionTestType;
+  contentType?: 'text' | 'image';
+  contentA?: string;
+  contentB?: string | null;
+  displayContext?: string;
+  question?: string;
+  responseOptions?: PerceptionResponseOption[];
+  versionNumber?: number;
+  media?: SocialMediaItem[];
   topic: AskTopicSlug;
   createdAt: string;
   status: string;
@@ -89,6 +107,7 @@ export type SocialAskDetail = {
   author: SocialAuthor;
   takesCount: number;
   targetResponseCount: number;
+  recentTakers: SocialTakerAvatar[];
   commentsCount: number;
   likesCount: number;
   likedByMe: boolean;

@@ -4,6 +4,7 @@ import { File } from 'expo-file-system';
 import { supabase } from '@/features/auth/supabase';
 import { profileAvatarUrl } from '@/features/auth/user-profile';
 import type {
+  JudgeTest,
   LocalPerceptionVoiceNote,
   PerceptionResultOption,
 } from '@/features/perception/model';
@@ -14,6 +15,7 @@ import type {
   SocialAuthor,
   SocialComment,
   SocialFeedItem,
+  SocialTakerAvatar,
   TopicSummary,
 } from '@/features/social/model';
 
@@ -22,6 +24,22 @@ const VOICE_NOTES_BUCKET = 'forefelt-voice-notes';
 const MAX_VOICE_NOTE_BYTES = 10_485_760;
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+let pendingJudgeItem: SocialFeedItem | null = null;
+
+export function setPendingJudgeFeedItem(item: SocialFeedItem | null) {
+  pendingJudgeItem = item;
+}
+
+export function peekPendingJudgeFeedItem(testId: string): SocialFeedItem | null {
+  if (!pendingJudgeItem || pendingJudgeItem.id !== testId) return null;
+  return pendingJudgeItem;
+}
+
+export function clearPendingJudgeFeedItem(testId?: string) {
+  if (!testId || pendingJudgeItem?.id === testId) {
+    pendingJudgeItem = null;
+  }
+}
 
 function requireSupabase() {
   if (!supabase) {
@@ -43,6 +61,26 @@ function hydrateAuthor(author: SocialAuthor): SocialAuthor {
     ...author,
     avatarUrl: resolved,
   };
+}
+
+function hydrateTaker(taker: SocialTakerAvatar): SocialTakerAvatar {
+  const resolved =
+    profileAvatarUrl(taker.avatarPath ?? null, taker.avatarVersion ?? 0)
+    ?? taker.avatarUrl
+    ?? null;
+  return {
+    ...taker,
+    displayName: taker.displayName || 'Member',
+    avatarUrl: resolved,
+  };
+}
+
+function hydrateTakers(list: unknown): SocialTakerAvatar[] {
+  if (!Array.isArray(list)) return [];
+  return (list as SocialTakerAvatar[])
+    .filter((entry) => Boolean(entry && entry.userId))
+    .slice(0, 3)
+    .map(hydrateTaker);
 }
 
 async function signStorageObject(
@@ -88,6 +126,21 @@ export function formatShortRelativeTime(iso: string): string {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d ago`;
+  const date = new Date(ts);
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function formatCompactRelativeTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1_000));
+  if (diffSec < 45) return 'now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
   const date = new Date(ts);
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
@@ -172,6 +225,7 @@ export async function fetchSocialFeed({
         media: signedMedia,
         voiceNote,
         takesCount: Number(item.takesCount ?? 0),
+        recentTakers: hydrateTakers(item.recentTakers),
         commentsCount: Number(item.commentsCount ?? 0),
         likesCount: Number(item.likesCount ?? 0),
         results: Array.isArray(item.results) ? item.results : [],
@@ -188,10 +242,20 @@ export async function fetchAskSocialDetail(testId: string): Promise<SocialAskDet
     });
     if (error || !data) return null;
     const raw = data as SocialAskDetail;
+    const signedMedia = Array.isArray(raw.media)
+      ? await Promise.all(
+          raw.media.map(async (m) => ({
+            ...m,
+            url: await signStorageObject(ASK_MEDIA_BUCKET, m.objectPath),
+          })),
+        )
+      : undefined;
     return {
       ...raw,
       author: hydrateAuthor(raw.author),
+      media: signedMedia,
       takesCount: Number(raw.takesCount ?? 0),
+      recentTakers: hydrateTakers(raw.recentTakers),
       commentsCount: Number(raw.commentsCount ?? 0),
       likesCount: Number(raw.likesCount ?? 0),
       results: Array.isArray(raw.results) ? raw.results : [],
@@ -199,6 +263,35 @@ export async function fetchAskSocialDetail(testId: string): Promise<SocialAskDet
   } catch {
     return null;
   }
+}
+
+export function judgeTestFromSocialDetail(detail: SocialAskDetail): JudgeTest | null {
+  if (!detail.testType || typeof detail.contentA !== 'string' || !Array.isArray(detail.responseOptions)) {
+    return null;
+  }
+  return {
+    id: detail.id,
+    testType: detail.testType,
+    contentType: detail.contentType === 'image' ? 'image' : 'text',
+    contentA: detail.contentA,
+    contentB: detail.contentB ?? null,
+    displayContext: detail.displayContext ?? '',
+    question: detail.question ?? detail.contentA,
+    responseOptions: detail.responseOptions,
+    versionNumber: Number(detail.versionNumber ?? 1),
+    media: (detail.media ?? [])
+      .filter((m) => Boolean(m.url))
+      .map((m) => ({
+        id: m.id,
+        kind: 'image' as const,
+        option: m.option,
+        mimeType: 'image/jpeg',
+        byteSize: 0,
+        width: m.width,
+        height: m.height,
+        url: m.url as string,
+      })),
+  };
 }
 
 export async function castSocialTake({
