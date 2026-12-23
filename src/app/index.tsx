@@ -15,8 +15,11 @@ export default function EntryScreen() {
   const { height } = useWindowDimensions();
   const compact = height < 720;
 
-  if (status === 'guest' || status === 'authenticated') {
-    return <Redirect href="/(tabs)" />;
+  if (status === 'authenticated') {
+    return <Redirect href="/(tabs)/community" />;
+  }
+  if (status === 'guest') {
+    return <Redirect href="/(tabs)/practice" />;
   }
 
   return (

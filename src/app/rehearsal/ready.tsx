@@ -12,6 +12,8 @@ import { capabilities } from '@/config/env';
 import { layout, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { useActiveVoiceCall } from '@/features/rehearsal/active-voice-call-provider';
+import { loadNotifications } from '@/features/rehearsal/notifications-client';
 import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
 import { saveRehearsalContext } from '@/features/rehearsal/training-repository';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
@@ -27,6 +29,7 @@ export default function RehearsalReadyScreen() {
   const { ownerKey } = useEntrySession();
   const { interpretation } = useSituationDraft();
   const { prepareLiveToken } = useRehearsal();
+  const voiceCall = useActiveVoiceCall();
   const [loadingMode, setLoadingMode] = useState<RehearsalMode | null>(null);
   const [cameraDenied, setCameraDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,12 +66,39 @@ export default function RehearsalReadyScreen() {
         }
       }
 
+      if (voiceCall.active) {
+        await voiceCall.endCall({ navigateToResult: false });
+      }
+
+      if (mode === 'voice' && Platform.OS === 'android') {
+        try {
+          const Notifications = await loadNotifications();
+          if (Notifications) {
+            const current = await Notifications.getPermissionsAsync();
+            if (current.status === 'undetermined') {
+              await Notifications.requestPermissionsAsync();
+            }
+          }
+        } catch {
+          // Never block starting a voice call if notifications are unavailable.
+        }
+      }
+
       const token = await forefeltApi.issueLiveToken({
         simulationToken: interpretation.simulationToken,
         locale: 'en-US',
         difficulty: 'standard',
       });
-      prepareLiveToken(token);
+
+      if (mode === 'voice') {
+        voiceCall.startCall(token, {
+          counterpartName: interpretation.counterpartName?.trim() || 'Your Actor',
+          counterpartRole: interpretation.counterpartRole?.trim() || 'Voice rehearsal',
+          ambientTint: visualScenario?.environment.palette.midground ?? '#2C2A27',
+        });
+      } else {
+        prepareLiveToken(token);
+      }
       analytics.track('rehearsal_mode_selected', { mode });
 
       if (ownerKey && visualScenario) {

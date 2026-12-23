@@ -1,56 +1,61 @@
-import { BlurTargetView, BlurView } from 'expo-blur';
-import { Image } from 'expo-image';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import * as Crypto from 'expo-crypto';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
+  Linking,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
-  type LayoutChangeEvent,
-  type ViewStyle,
-  useWindowDimensions,
 } from 'react-native';
 import Animated, {
-  type AnimatedStyle,
   FadeIn,
-  LinearTransition,
+  FadeOut,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
 } from 'react-native-reanimated';
 
+import ForefeltSpeech from '../../../../modules/forefelt-speech';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { ForefeltMaterial } from '@/components/core/forefelt-material';
-import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
+import { fonts, layout, motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
-import { transitionHaptic } from '@/lib/haptics';
-import type { LocalPerceptionMedia } from '@/features/perception/model';
-import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
+import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
+import type { LocalPerceptionVoiceNote } from '@/features/perception/model';
+import { VoiceNotePlayer } from '@/features/perception/components/voice-note-player';
+import {
+  compressWaveform,
+  deleteLocalVoiceNote,
+  formatVoiceDuration,
+  requestVoiceNoteMicrophonePermission,
+} from '@/features/perception/voice-note-service';
+
+const RECORDING_CRIMSON = '#C93B32';
+const ASK_LIVE_BARS = 16;
 
 type Props = {
   compactEmpty?: boolean;
   contentA: string;
-  focusBackdropStyle?: AnimatedStyle<ViewStyle>;
   focused?: boolean;
-  media: LocalPerceptionMedia[];
+  isScreenActive?: boolean;
+  mediaCount: number;
   onChangeA: (value: string) => void;
-  onCamera?: () => void;
   onFocusChange?: (focused: boolean) => void;
-  onPhotos?: () => void;
-  onRemoveMedia?: (index: number) => void;
-  onReplaceMedia?: (index: number) => void;
-  onRetakeMedia?: (index: number) => void;
-  onDismissFocus?: () => void;
-  onQuestionLayout?: (event: LayoutChangeEvent) => void;
   onSubmit: () => void;
-  questionAnimatedStyle?: AnimatedStyle<ViewStyle>;
+  onChangeVoiceNote?: (next: LocalPerceptionVoiceNote | null) => void;
+  voiceNote?: LocalPerceptionVoiceNote | null;
 };
 
 export type PerceptionComposerHandle = {
   blur: () => void;
   focus: () => void;
+  cancelActiveRecording: () => void;
 };
 
 export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
@@ -58,407 +63,376 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     {
       compactEmpty = false,
       contentA,
-      focusBackdropStyle,
       focused = false,
-      media,
+      isScreenActive = true,
+      mediaCount,
       onChangeA,
-      onCamera,
       onFocusChange,
-      onPhotos,
-      onRemoveMedia,
-      onReplaceMedia,
-      onRetakeMedia,
-      onDismissFocus,
-      onQuestionLayout,
       onSubmit,
-      questionAnimatedStyle,
+      onChangeVoiceNote,
+      voiceNote = null,
     },
     forwardedRef,
   ) {
     const { colors, isDark } = useForefeltTheme();
-    const { height: windowHeight, width: windowWidth } = useWindowDimensions();
     const reducedMotion = useReducedMotion();
-    const reduceTransparency = useReduceTransparency();
     const firstInput = useRef<TextInput>(null);
-    const mediaBlurTargetRef = useRef<View>(null);
-    const mediaComparison = media.length === 2;
-    const hasMedia = media.length > 0;
+    const mediaComparison = mediaCount === 2;
+    const hasMedia = mediaCount > 0;
     const effectiveContentA = mediaComparison && !contentA.trim() ? 'Which one?' : contentA.trim();
-    const canSubmit = Boolean(effectiveContentA);
+    const canSubmit = Boolean(effectiveContentA || voiceNote);
     const [placeholderIndex, setPlaceholderIndex] = useState(0);
+    const [recording, setRecording] = useState(false);
+    const [recordingMs, setRecordingMs] = useState(0);
+    const [liveBars, setLiveBars] = useState<number[]>(() => Array(ASK_LIVE_BARS).fill(18));
+    const samplesRef = useRef<number[]>([]);
+    const recordingRef = useRef(false);
+    const pulse = useSharedValue(1);
     const placeholderOptions = mediaComparison
-      ? ['Which one?']
-      : media.length === 1
+      ? ['Which one should I pick?', 'Which one works better?']
+      : mediaCount === 1
         ? ['Does this look good?', 'Should I go with this?', 'Would you pick this?']
         : ['Which one should I wear?', 'Should I send this?', 'New kicks or the old ones?'];
-    const placeholder = placeholderOptions[placeholderIndex % placeholderOptions.length] ?? 'What do you want to ask?';
+    const placeholder = voiceNote
+      ? 'Add context (optional)…'
+      : placeholderOptions[placeholderIndex % placeholderOptions.length] ?? 'What do you want to ask?';
+
+    const cancelRecording = useCallback(() => {
+      if (!recordingRef.current) return;
+      recordingRef.current = false;
+      setRecording(false);
+      setRecordingMs(0);
+      samplesRef.current = [];
+      void ForefeltSpeech.cancelVoiceNoteRecordingAsync().catch(() => undefined);
+    }, []);
 
     useEffect(() => {
-      if (reducedMotion || contentA.trim() || placeholderOptions.length < 2) return;
+      if (!isScreenActive || reducedMotion || contentA.trim() || placeholderOptions.length < 2) return;
       const timer = setInterval(() => {
         setPlaceholderIndex((value) => value + 1);
       }, 8_500);
       return () => clearInterval(timer);
-    }, [contentA, placeholderOptions.length, reducedMotion]);
+    }, [contentA, isScreenActive, placeholderOptions.length, reducedMotion]);
+
+    useEffect(() => {
+      if (!recording) {
+        cancelAnimation(pulse);
+        pulse.set(1);
+        return undefined;
+      }
+      pulse.set(withRepeat(withTiming(0.28, { duration: 640 }), -1, true));
+      return () => cancelAnimation(pulse);
+    }, [pulse, recording]);
+
+    useEffect(() => {
+      if (!recording) return undefined;
+      const sub = ForefeltSpeech.addListener('onVoiceNoteMeter', (event) => {
+        if (!recordingRef.current) return;
+        samplesRef.current.push(event.level);
+        setRecordingMs(event.durationMs);
+        const scaled = Math.max(16, Math.min(100, Math.round(16 + event.level * 84)));
+        setLiveBars((prev) => [...prev.slice(1), scaled]);
+      });
+      return () => sub.remove();
+    }, [recording]);
+
+    useEffect(() => () => {
+      if (recordingRef.current) {
+        recordingRef.current = false;
+        void ForefeltSpeech.cancelVoiceNoteRecordingAsync().catch(() => undefined);
+      }
+    }, []);
+
+    const pulseStyle = useAnimatedStyle(() => ({
+      opacity: pulse.value,
+    }));
 
     useImperativeHandle(forwardedRef, () => ({
       blur: () => {
         firstInput.current?.blur();
       },
       focus: () => firstInput.current?.focus(),
-    }), []);
+      cancelActiveRecording: cancelRecording,
+    }), [cancelRecording]);
+
+    const startRecording = useCallback(async () => {
+      if (!onChangeVoiceNote || recordingRef.current) return;
+      const granted = await requestVoiceNoteMicrophonePermission().catch(() => false);
+      if (!granted) {
+        Alert.alert(
+          'Microphone access is off',
+          'Allow microphone access to record a voice note for your ask.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Settings', onPress: () => void Linking.openSettings() },
+          ],
+        );
+        return;
+      }
+      Keyboard.dismiss();
+      firstInput.current?.blur();
+      onFocusChange?.(false);
+      void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+      if (voiceNote) {
+        deleteLocalVoiceNote(voiceNote.uri);
+        onChangeVoiceNote(null);
+      }
+      samplesRef.current = [];
+      setLiveBars(Array(ASK_LIVE_BARS).fill(18));
+      setRecordingMs(0);
+      try {
+        await ForefeltSpeech.startVoiceNoteRecordingAsync();
+        recordingRef.current = true;
+        setRecording(true);
+        transitionHaptic();
+      } catch {
+        Alert.alert('Couldn’t start recording', 'Try again in a moment.');
+      }
+    }, [onChangeVoiceNote, onFocusChange, voiceNote]);
+
+    const finishRecording = useCallback(async () => {
+      if (!recordingRef.current || !onChangeVoiceNote) return;
+      recordingRef.current = false;
+      setRecording(false);
+      const collected = [...samplesRef.current];
+      samplesRef.current = [];
+      try {
+        const result = await ForefeltSpeech.stopVoiceNoteRecordingAsync();
+        onChangeVoiceNote({
+          localId: Crypto.randomUUID(),
+          uri: result.uri,
+          mimeType: result.mimeType,
+          byteSize: result.byteSize,
+          durationMs: result.durationMs,
+          waveform: compressWaveform(collected, 32),
+        });
+        confirmationHaptic();
+      } catch {
+        // Short tap (<250ms) quietly discards.
+      } finally {
+        setRecordingMs(0);
+      }
+    }, [onChangeVoiceNote]);
+
+    const discardRecording = useCallback(() => {
+      selectionHaptic();
+      cancelRecording();
+    }, [cancelRecording]);
 
     const submit = () => {
-      if (!canSubmit) return;
+      if (!canSubmit || recording) return;
       Keyboard.dismiss();
       firstInput.current?.blur();
       transitionHaptic();
       onSubmit();
     };
 
-    const addComparison = () => {
-      if (onCamera && onPhotos) {
-        Alert.alert('Compare another', undefined, [
-          { text: 'Take another', onPress: onCamera },
-          { text: 'Choose one', onPress: onPhotos },
-          { text: 'Cancel', style: 'cancel' },
-        ]);
-        return;
-      }
-      if (onCamera) onCamera();
-      else onPhotos?.();
-    };
-
     return (
-      <Animated.View
-        accessibilityLabel="Ask people composer"
-        layout={reducedMotion ? undefined : LinearTransition.duration(motion.duration.standard)}
-        style={[
-          styles.root,
-          hasMedia ? styles.mediaRoot : styles.emptyRoot,
-          !hasMedia && compactEmpty && styles.emptyRootCompact,
-        ]}>
-        {hasMedia ? (
-          <Animated.View entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}>
-            <PerceptionMediaGrid
-              items={media.map((item) => ({
-                id: item.localId,
-                uri: item.uri,
-                width: item.width,
-                height: item.height,
-                option: item.option,
-              }))}
-              mode="compose"
-              onAddComparison={media.length === 1 ? addComparison : undefined}
-              onRemove={onRemoveMedia}
-              onReplace={onReplaceMedia}
-              onRetake={onRetakeMedia}
-              showCompareSlot={media.length === 1}
-            />
-          </Animated.View>
-        ) : (
-          <Pressable
-            accessibilityHint="Opens the camera. Use the photo button inside this area to choose from your library."
-            accessibilityLabel="Show people"
-            accessibilityRole="button"
-            disabled={!onCamera}
-            onPress={onCamera}
-            style={({ pressed }) => [
-              styles.photoWell,
-              compactEmpty && styles.photoWellCompact,
-              focused && styles.photoWellFocused,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-              pressed && styles.pressed,
-            ]}>
-            <View
-              style={[
-                styles.wellIcon,
-                compactEmpty && styles.wellIconCompact,
-                { backgroundColor: colors.inverse },
-              ]}>
-              <ForefeltIcon color={colors.inverseText} name={icons.camera} size={focused ? 18 : 24} />
-            </View>
-            <View style={styles.wellCopy}>
-              <Text style={[styles.wellTitle, { color: colors.text }]}>Show people</Text>
-              {!focused ? (
-                <Text style={[styles.wellHint, { color: colors.textSecondary }]}>Take a picture</Text>
-              ) : null}
-            </View>
-            {onPhotos ? (
-              <Pressable
-                accessibilityLabel="Choose from library"
-                accessibilityRole="button"
-                onPress={(event) => {
-                  event.stopPropagation();
-                  onPhotos();
-                }}
-                style={({ pressed }) => [
-                  styles.libraryAction,
-                  { backgroundColor: colors.canvas, borderColor: colors.border },
-                  pressed && styles.pressed,
-                ]}>
-                <ForefeltIcon color={colors.text} name={icons.photo} size={18} />
-                {!focused ? <Text style={[styles.libraryLabel, { color: colors.text }]}>Photos</Text> : null}
-              </Pressable>
-            ) : null}
-          </Pressable>
-        )}
-
-        {hasMedia ? (
-          <Animated.View
-            pointerEvents={focused ? 'auto' : 'none'}
-            style={[
-              styles.mediaFocusBackdrop,
-              {
-                bottom: -(layout.tabBarHeight + windowHeight * 0.1),
-                height: windowHeight * 1.34,
-                left: -(windowWidth * 0.18 + space.sm),
-                width: windowWidth * 1.36,
-              },
-              focusBackdropStyle,
-            ]}>
-            <BlurTargetView
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              pointerEvents="none"
-              ref={mediaBlurTargetRef}
-              style={StyleSheet.absoluteFill}>
-              {media.map((item, index) => (
-                <Image
-                  key={`focus-atmosphere-${item.localId}`}
-                  blurRadius={reduceTransparency ? 42 : 34}
-                  contentFit="cover"
-                  source={{ uri: item.uri }}
-                  style={[
-                    StyleSheet.absoluteFill,
-                    styles.atmosphereImage,
-                    {
-                      opacity: reduceTransparency
-                        ? media.length === 2 ? 0.16 : 0.22
-                        : media.length === 2 ? 0.32 : 0.48,
-                      transform: [
-                        { translateX: media.length === 2 ? (index === 0 ? -windowWidth * 0.1 : windowWidth * 0.1) : 0 },
-                        { scale: media.length === 2 ? 1.12 : 1.08 },
-                      ],
-                    },
-                  ]}
-                />
-              ))}
-            </BlurTargetView>
-            {!reduceTransparency ? (
-              <BlurView
-                blurMethod="dimezisBlurViewSdk31Plus"
-                blurReductionFactor={2.5}
-                blurTarget={mediaBlurTargetRef}
-                intensity={54}
-                pointerEvents="none"
-                style={StyleSheet.absoluteFill}
-                tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-              />
-            ) : null}
-            <View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  backgroundColor: colors.canvas,
-                  opacity: reduceTransparency ? 0.74 : isDark ? 0.56 : 0.6,
-                },
-              ]}
-            />
-            <Pressable
-              accessibilityLabel="Close question editor"
-              accessibilityRole="button"
-              onPress={onDismissFocus}
-              style={StyleSheet.absoluteFill}
-            />
-          </Animated.View>
-        ) : null}
-
-        <Animated.View
-          onLayout={onQuestionLayout}
+      <View style={focused && styles.focusedShadow}>
+        <ForefeltMaterial
+          accessibilityLabel="Ask people question composer"
+          materialStyle="regular"
           style={[
-            styles.questionComposition,
-            focused && styles.questionCompositionFocused,
-            questionAnimatedStyle,
+            styles.questionPanel,
+            !hasMedia && compactEmpty && styles.questionPanelCompact,
+            {
+              borderColor: focused ? colors.accent : colors.border,
+              borderWidth: focused ? 1 : StyleSheet.hairlineWidth,
+            },
           ]}>
-          <ForefeltMaterial
-            accessibilityLabel="Ask people question composer"
-            materialStyle="regular"
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: colors.elevated }]}
+          />
+          <TextInput
+            ref={firstInput}
+            accessibilityHint={
+              mediaComparison && !contentA.trim()
+                ? 'If left blank, Forefelt will ask Which one?'
+                : undefined
+            }
+            accessibilityLabel="What you want to ask people"
+            autoCapitalize="sentences"
+            editable={!recording}
+            enablesReturnKeyAutomatically
+            keyboardAppearance={isDark ? 'dark' : 'light'}
+            maxLength={2000}
+            multiline
+            onBlur={() => onFocusChange?.(false)}
+            onChangeText={onChangeA}
+            onFocus={() => onFocusChange?.(true)}
+            onSubmitEditing={submit}
+            placeholder={placeholder}
+            placeholderTextColor={colors.textTertiary}
+            returnKeyType="send"
+            selectionColor={colors.text}
             style={[
-              styles.questionPanel,
-              !hasMedia && compactEmpty && styles.questionPanelCompact,
-              focused && styles.questionPanelFocused,
-              { borderColor: focused ? colors.textSecondary : colors.border },
-            ]}>
-            <View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]}
-            />
-            <TextInput
-              ref={firstInput}
-              accessibilityHint={mediaComparison && !contentA.trim() ? 'If left blank, Forefelt will ask Which one?' : undefined}
-              accessibilityLabel="What you want to ask people"
-              autoCapitalize="sentences"
-              enablesReturnKeyAutomatically
-              keyboardAppearance={isDark ? 'dark' : 'light'}
-              maxLength={2000}
-              multiline
-              onBlur={() => onFocusChange?.(false)}
-              onChangeText={onChangeA}
-              onFocus={() => onFocusChange?.(true)}
-              onSubmitEditing={submit}
-              placeholder={placeholder}
-              placeholderTextColor={colors.textTertiary}
-              returnKeyType="send"
-              selectionColor={colors.text}
-              style={[
-                styles.input,
-                !hasMedia && compactEmpty && styles.inputCompact,
-                { color: colors.text },
-              ]}
-              submitBehavior="submit"
-              testID="perception-input-a"
-              textAlignVertical="top"
-              value={contentA}
-            />
+              styles.input,
+              !hasMedia && compactEmpty && styles.inputCompact,
+              { color: colors.text },
+            ]}
+            submitBehavior="submit"
+            testID="perception-input-a"
+            textAlignVertical="top"
+            value={contentA}
+          />
 
-            <View style={styles.toolbar}>
-              <View />
-              {canSubmit ? (
+          {voiceNote && !recording ? (
+            <Animated.View
+              entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
+              exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
+              style={styles.voicePreview}>
+              <VoiceNotePlayer
+                durationMs={voiceNote.durationMs}
+                id={`ask-draft-${voiceNote.localId}`}
+                onRemove={() => {
+                  deleteLocalVoiceNote(voiceNote.uri);
+                  onChangeVoiceNote?.(null);
+                }}
+                uri={voiceNote.uri}
+                variant="compact"
+                waveform={voiceNote.waveform}
+              />
+            </Animated.View>
+          ) : null}
+
+          <View style={styles.toolbar}>
+            {recording ? (
+              <Animated.View
+                entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.response)}
+                style={styles.recordingRow}>
                 <Pressable
-                  accessibilityLabel="Ask real people"
+                  accessibilityLabel="Discard voice note"
                   accessibilityRole="button"
-                  onPress={submit}
+                  onPress={discardRecording}
                   style={({ pressed }) => [
-                    styles.submit,
+                    styles.voiceCircleAction,
+                    { backgroundColor: colors.canvas, borderColor: colors.border },
+                    pressed && styles.pressed,
+                  ]}>
+                  <ForefeltIcon color={colors.danger} name={icons.delete} size={17} />
+                </Pressable>
+
+                <View style={styles.recordingCenter}>
+                  <Animated.View style={[styles.recordDot, pulseStyle]} />
+                  <Text style={[styles.recordTimer, { color: colors.text }]}>
+                    {formatVoiceDuration(recordingMs)}
+                  </Text>
+                  <View style={styles.liveWaveRow}>
+                    {liveBars.map((heightPct, idx) => (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.liveBar,
+                          {
+                            height: Math.round(4 + (heightPct / 100) * 16),
+                            backgroundColor: colors.text,
+                          },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                </View>
+
+                <Pressable
+                  accessibilityLabel="Finish voice note"
+                  accessibilityRole="button"
+                  onPress={() => void finishRecording()}
+                  style={({ pressed }) => [
+                    styles.finishRecordButton,
                     { backgroundColor: colors.inverse },
                     pressed && styles.pressed,
                   ]}>
-                  <Text style={[styles.submitLabel, { color: colors.inverseText }]}>Ask people</Text>
-                  <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={16} />
+                  <ForefeltIcon color={colors.inverseText} name={icons.check} size={17} />
                 </Pressable>
-              ) : null}
-            </View>
-          </ForefeltMaterial>
-        </Animated.View>
-      </Animated.View>
+              </Animated.View>
+            ) : (
+              <>
+                {onChangeVoiceNote ? (
+                  voiceNote ? (
+                    <Pressable
+                      accessibilityLabel="Re-record voice note"
+                      accessibilityRole="button"
+                      onPress={() => void startRecording()}
+                      style={({ pressed }) => [
+                        styles.voiceCircleAction,
+                        { backgroundColor: colors.canvas, borderColor: colors.border },
+                        pressed && styles.pressed,
+                      ]}>
+                      <ForefeltIcon color={colors.textSecondary} name={icons.microphone} size={17} />
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      accessibilityLabel="Record a voice note"
+                      accessibilityRole="button"
+                      onPress={() => void startRecording()}
+                      style={({ pressed }) => [
+                        styles.voiceAction,
+                        { backgroundColor: colors.canvas, borderColor: colors.border },
+                        pressed && styles.pressed,
+                      ]}>
+                      <ForefeltIcon color={colors.text} name={icons.microphone} size={16} />
+                      <Text style={[styles.voiceActionLabel, { color: colors.text }]}>Voice</Text>
+                    </Pressable>
+                  )
+                ) : (
+                  <View />
+                )}
+
+                {canSubmit ? (
+                  <Pressable
+                    accessibilityLabel="Ask real people"
+                    accessibilityRole="button"
+                    onPress={submit}
+                    style={({ pressed }) => [
+                      styles.submit,
+                      { backgroundColor: colors.inverse },
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text style={[styles.submitLabel, { color: colors.inverseText }]}>
+                      Ask people
+                    </Text>
+                    <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={15} />
+                  </Pressable>
+                ) : null}
+              </>
+            )}
+          </View>
+        </ForefeltMaterial>
+      </View>
     );
   },
 );
 
 const styles = StyleSheet.create({
-  root: {
-    gap: space.sm,
-    overflow: 'visible',
-  },
-  emptyRoot: {
-    minHeight: 248,
-  },
-  emptyRootCompact: {
-    gap: space.xs,
-  },
-  mediaRoot: {
-    minHeight: 0,
-  },
-  mediaFocusBackdrop: {
-    position: 'absolute',
-    overflow: 'hidden',
-    zIndex: 1,
-  },
-  atmosphereImage: {
-    backfaceVisibility: 'hidden',
-  },
-  photoWell: {
-    minHeight: 224,
-    borderRadius: radius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: space.sm,
-    overflow: 'hidden',
-    padding: space.lg,
-  },
-  photoWellCompact: {
-    minHeight: 176,
-    padding: space.md,
-  },
-  photoWellFocused: {
-    minHeight: 82,
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    paddingRight: 64,
-  },
-  wellIcon: {
-    width: 62,
-    height: 62,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wellIconCompact: {
-    width: 52,
-    height: 52,
-  },
-  wellCopy: {
-    alignItems: 'center',
-    gap: space.xxs,
-  },
-  wellTitle: {
-    ...type.bodyStrong,
-  },
-  wellHint: {
-    ...type.caption,
-  },
-  libraryAction: {
-    position: 'absolute',
-    right: space.md,
-    bottom: space.md,
-    minWidth: layout.minimumTouchTarget,
-    height: layout.minimumTouchTarget,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: space.xs,
-    paddingHorizontal: space.md,
-  },
-  libraryLabel: { ...type.caption },
-  questionComposition: {
-    zIndex: 2,
-  },
-  questionCompositionFocused: {
+  focusedShadow: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.16,
+    shadowOpacity: 0.24,
     shadowRadius: 24,
-    elevation: 8,
+    elevation: 10,
   },
   questionPanel: {
-    minHeight: 126,
+    minHeight: 118,
     borderRadius: radius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: space.lg,
-    paddingTop: space.lg,
+    paddingHorizontal: space.md,
+    paddingTop: space.md,
     paddingBottom: space.xs,
+    overflow: 'hidden',
   },
   questionPanelCompact: {
-    minHeight: 112,
-    paddingTop: space.md,
-  },
-  questionPanelFocused: {
-    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 108,
+    paddingTop: space.sm,
   },
   input: {
     ...type.body,
-    minHeight: 54,
-    maxHeight: 128,
+    minHeight: 48,
+    maxHeight: 120,
     padding: 0,
-    paddingBottom: space.sm,
+    paddingBottom: space.xs,
   },
   inputCompact: {
-    minHeight: 46,
+    minHeight: 42,
   },
   toolbar: {
     minHeight: layout.minimumTouchTarget,
@@ -467,17 +441,92 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: space.sm,
   },
-  submit: {
-    minWidth: 132,
-    height: 40,
+  voicePreview: {
+    marginBottom: space.xs,
+  },
+  voiceAction: {
+    height: 38,
     borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    gap: space.xs,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: space.md,
+    gap: 6,
+    paddingHorizontal: 14,
   },
-  submitLabel: { ...type.caption },
+  voiceActionLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    lineHeight: 17,
+  },
+  voiceCircleAction: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recordingRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+  },
+  recordingCenter: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 4,
+  },
+  recordDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: RECORDING_CRIMSON,
+  },
+  recordTimer: {
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    minWidth: 34,
+  },
+  liveWaveRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 2.5,
+  },
+  liveBar: {
+    flex: 1,
+    maxWidth: 3,
+    borderRadius: 2,
+    opacity: 0.85,
+  },
+  finishRecordButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  submit: {
+    minWidth: 124,
+    height: 38,
+    borderRadius: radius.pill,
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 15,
+  },
+  submitLabel: {
+    fontFamily: fonts.semibold,
+    fontSize: 13.5,
+    lineHeight: 17,
+  },
   pressed: {
     opacity: opacity.pressed,
   },

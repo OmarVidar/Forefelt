@@ -1,6 +1,6 @@
 import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
-import type { RefObject } from 'react';
+import { memo, type RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
@@ -22,7 +22,7 @@ export type PendingCommunityImage = {
 
 export const communityMessageInputNativeId = 'forefelt-community-message-input';
 
-export function CommunityComposer({
+export const CommunityComposer = memo(function CommunityComposer({
   blurTarget,
   value,
   channelName,
@@ -255,7 +255,7 @@ export function CommunityComposer({
       </ForefeltMaterial>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: { gap: space.xs },

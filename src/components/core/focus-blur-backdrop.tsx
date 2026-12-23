@@ -1,5 +1,5 @@
 import { BlurView } from 'expo-blur';
-import type { RefObject } from 'react';
+import { type RefObject, useEffect, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -11,6 +11,8 @@ import {
 import Animated, { type AnimatedStyle } from 'react-native-reanimated';
 
 import { useReduceTransparency } from '@/hooks/use-reduce-transparency';
+
+const BLUR_FADEOUT_SETTLE_MS = 380;
 
 type FocusBlurBackdropProps = {
   accessibilityLabel: string;
@@ -32,12 +34,28 @@ export function FocusBlurBackdrop({
   style,
 }: FocusBlurBackdropProps) {
   const reduceTransparency = useReduceTransparency();
+  const [keepMounted, setKeepMounted] = useState(active);
+
+  useEffect(() => {
+    if (active) {
+      queueMicrotask(() => setKeepMounted(true));
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setKeepMounted(false);
+    }, BLUR_FADEOUT_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [active]);
+
+  const shouldRender = active || keepMounted;
+  if (!shouldRender) return null;
 
   return (
     <Animated.View
       accessibilityElementsHidden={!active}
       importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
       pointerEvents={active ? 'auto' : 'none'}
+      renderToHardwareTextureAndroid
       style={[StyleSheet.absoluteFill, styles.root, style, animatedStyle]}>
       {!reduceTransparency ? (
         <BlurView

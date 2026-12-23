@@ -10,7 +10,7 @@
     "icon": "./assets/icons/app-icon.png",
     "scheme": "forefelt",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#050505",
+    "backgroundColor": "#080808",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.forefelt",
@@ -24,14 +24,17 @@
         "NSCameraUsageDescription": "Forefelt uses your camera so you can quickly ask people about what you're seeing.",
         "NSMicrophoneUsageDescription": "Forefelt uses your microphone only when you choose to speak a situation, rehearsal, or debrief out loud.",
         "NSPhotoLibraryUsageDescription": "Forefelt uses selected photos so people can help you decide.",
-        "NSSpeechRecognitionUsageDescription": "Forefelt turns what you choose to say into editable text. Recognition stays on this device where supported."
+        "NSSpeechRecognitionUsageDescription": "Forefelt turns what you choose to say into editable text. Recognition stays on this device where supported.",
+        "UIBackgroundModes": [
+          "audio"
+        ]
       }
     },
     "android": {
       "package": "com.forefelt",
       "predictiveBackGestureEnabled": true,
       "adaptiveIcon": {
-        "backgroundColor": "#050505",
+        "backgroundColor": "#080808",
         "foregroundImage": "./assets/brand/forefelt-mark.png",
         "monochromeImage": "./assets/brand/forefelt-mark.png"
       },
@@ -39,7 +42,11 @@
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.WAKE_LOCK"
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.POST_NOTIFICATIONS"
       ]
     },
     "web": {
@@ -61,10 +68,10 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#050505",
+          "backgroundColor": "#080808",
           "image": "./assets/brand/forefelt-mark.png",
           "dark": {
-            "backgroundColor": "#050505",
+            "backgroundColor": "#080808",
             "image": "./assets/brand/forefelt-mark.png"
           }
         }

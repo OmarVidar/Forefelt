@@ -7,6 +7,8 @@ import {
   Linking,
   Modal,
   Platform,
+  Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -14,6 +16,8 @@ import {
 } from 'react-native';
 import Animated, {
   Easing,
+  FadeIn,
+  cancelAnimation,
   interpolate,
   useAnimatedKeyboard,
   useAnimatedStyle,
@@ -24,26 +28,40 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, type CameraCapturedPicture } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 
-import { Screen } from '@/components/core/screen';
+import ForefeltSpeech from '../../../modules/forefelt-speech';
 import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
-import { layout, space, type } from '@/design/tokens';
+import { ForefeltHeader } from '@/components/core/forefelt-header';
+import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
+import { Screen } from '@/components/core/screen';
+import { fonts, layout, motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { AskCameraCapture } from '@/features/perception/components/ask-camera-capture';
+import { ForefeltApertureTransition } from '@/features/perception/components/forefelt-aperture-transition';
 import {
   PerceptionComposer,
   type PerceptionComposerHandle,
 } from '@/features/perception/components/perception-composer';
-import { AskCameraCapture } from '@/features/perception/components/ask-camera-capture';
-import { ForefeltApertureTransition } from '@/features/perception/components/forefelt-aperture-transition';
+import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 import {
   applyStableMediaOptions,
   createLocalPerceptionMedia,
   type SourceImage,
 } from '@/features/perception/media';
-import type { LocalPerceptionMedia } from '@/features/perception/model';
+import type {
+  LocalPerceptionMedia,
+  LocalPerceptionVoiceNote,
+  MyAsksSummary,
+} from '@/features/perception/model';
+import { fetchMyAsksSummary } from '@/features/perception/my-asks-service';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import {
+  VOICE_NOTE_ONLY_FALLBACK,
+  localVoiceNoteExists,
+} from '@/features/perception/voice-note-service';
+import { ASK_TOPICS, type AskTopicSlug } from '@/features/social/model';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { transitionHaptic } from '@/lib/haptics';
+import { selectionHaptic, transitionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
 
@@ -62,11 +80,16 @@ export default function HomeScreen() {
   const { begin } = usePerceptionDraft();
   const [contentA, setContentA] = useState('');
   const [media, setMedia] = useState<LocalPerceptionMedia[]>([]);
+  const [voiceNote, setVoiceNote] = useState<LocalPerceptionVoiceNote | null>(null);
+  const [selectedTopic, setSelectedTopic] = useState<AskTopicSlug | null>(null);
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [asksSummary, setAsksSummary] = useState<MyAsksSummary | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [apertureActive, setApertureActive] = useState(false);
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
-  const [restingComposerHeight, setRestingComposerHeight] = useState(compact ? 310 : 374);
+  const [screenActive, setScreenActive] = useState(true);
+  const [restingComposerHeight, setRestingComposerHeight] = useState(124);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusBlurTargetRef = useRef<View>(null);
   const focusedRef = useRef(false);
@@ -76,33 +99,34 @@ export default function HomeScreen() {
   const navigationPendingRef = useRef(false);
   const reducedMotion = useReducedMotion();
   const keyboard = useAnimatedKeyboard();
+  const screenFocused = useSharedValue(true);
   const focusProgress = useSharedValue(0);
-  const containerHeight = useSharedValue(0);
+  const containerHeight = useSharedValue(height);
   const composerY = useSharedValue(0);
   const currentComposerY = useSharedValue(0);
-  const composerHeight = useSharedValue(248);
-  const questionY = useSharedValue(0);
-  const currentQuestionY = useSharedValue(0);
-  const questionHeight = useSharedValue(126);
+  const composerHeight = useSharedValue(124);
   const mediaMode = media.length > 0;
-
-  const composerSpacerHeight = media.length === 0
-    ? restingComposerHeight + space.lg
-    : Math.round(Math.min(
-      height * 0.64,
-      560,
-    ));
+  const composerRestingBottom = (layout.tabBarHeight ?? 80) + Math.max(insets.bottom, 6) + space.xs;
 
   const handleComposerFocusChange = useCallback((focused: boolean) => {
     focusedRef.current = focused;
     setComposerFocused(focused);
   }, []);
 
+  const dismissComposerFocus = useCallback(() => {
+    Keyboard.dismiss();
+    composerRef.current?.blur();
+    handleComposerFocusChange(false);
+  }, [handleComposerFocusChange]);
+
   useEffect(() => {
-    focusProgress.set(withTiming(composerFocused ? 1 : 0, {
-      duration: reducedMotion ? 130 : 320,
-      easing: Easing.bezier(0.22, 0.72, 0.2, 1),
-    }));
+    focusProgress.set(
+      withTiming(composerFocused ? 1 : 0, {
+        duration: reducedMotion ? 130 : 300,
+        easing: Easing.bezier(0.22, 0.72, 0.2, 1),
+      }),
+    );
+    return () => cancelAnimation(focusProgress);
   }, [composerFocused, focusProgress, reducedMotion]);
 
   useEffect(() => {
@@ -116,25 +140,24 @@ export default function HomeScreen() {
   }, [handleComposerFocusChange]);
 
   const backgroundStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.68]),
+    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.64]),
     transform: [{ scale: interpolate(focusProgress.value, [0, 1], [1, 0.985]) }],
   }));
+
   const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
-  const mediaAtmosphereStyle = useAnimatedStyle(() => ({
-    opacity: focusProgress.value,
-    transform: [{
-      scale: reducedMotion
-        ? 1
-        : interpolate(focusProgress.value, [0, 1], [1.02, 1.075]),
-    }],
-  }), [reducedMotion]);
+
   const composerStyle = useAnimatedStyle(() => {
+    if (!screenFocused.value && focusProgress.value === 0) {
+      return {
+        transform: [{ translateY: 0 }, { scale: 1 }],
+      };
+    }
     const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
     const compositionHeight = composerHeight.value;
     const centeredTop = (availableHeight - compositionHeight) / 2;
     const targetTop = Math.max(
-      insets.top + space.lg,
-      Math.min(centeredTop, availableHeight - compositionHeight - space.lg),
+      insets.top + space.xl,
+      Math.min(centeredTop, availableHeight - compositionHeight - space.md),
     );
     return {
       transform: [
@@ -147,50 +170,47 @@ export default function HomeScreen() {
       ],
     };
   }, [insets.top, reducedMotion]);
-  const questionComposerStyle = useAnimatedStyle(() => {
-    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
-    const centeredTop = (availableHeight - questionHeight.value) / 2;
-    const targetTop = Math.max(
-      insets.top + space.lg,
-      Math.min(centeredTop, availableHeight - questionHeight.value - space.lg),
-    );
-    const restingTop = composerY.value + questionY.value;
-    const currentTop = currentComposerY.value + currentQuestionY.value;
-    return {
-      transform: [
-        {
-          translateY:
-            restingTop - currentTop
-            + (targetTop - restingTop) * focusProgress.value,
-        },
-        { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.015]) },
-      ],
-    };
-  }, [insets.top, reducedMotion]);
+
   useFocusEffect(
     useCallback(() => {
+      let active = true;
+      screenFocused.set(true);
+      setScreenActive(true);
       navigationPendingRef.current = false;
+      setVoiceNote((current) => (current && !localVoiceNoteExists(current.uri) ? null : current));
+      if (status === 'authenticated') {
+        void fetchMyAsksSummary().then((summary) => {
+          if (active && summary) setAsksSummary(summary);
+        });
+      }
       return () => {
+        active = false;
+        screenFocused.set(false);
+        setScreenActive(false);
         Keyboard.dismiss();
+        composerRef.current?.cancelActiveRecording();
         composerRef.current?.blur();
+        void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
         handleComposerFocusChange(false);
       };
-    }, [handleComposerFocusChange]),
+    }, [handleComposerFocusChange, screenFocused, status]),
   );
 
   const submit = () => {
     if (navigationPendingRef.current) return;
     const first = contentA.trim();
-    const effectiveFirst = media.length === 2 && !first ? 'Which one?' : first;
+    const effectiveFirst = first
+      || (media.length === 2 ? 'Which one?' : voiceNote ? VOICE_NOTE_ONLY_FALLBACK : '');
     if (!effectiveFirst) return;
     if (status !== 'authenticated') {
       navigationPendingRef.current = true;
       router.push('/(tabs)/you');
       return;
     }
+    void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
     analytics.track('perception_submission_started', {
       test_type: media.length === 2 ? 'ab_choice' : 'single_perception',
-      content_type: media.length > 0 ? 'image' : 'text',
+      content_type: media.length > 0 ? 'image' : voiceNote ? 'voice_note' : 'text',
     });
     begin({
       contentA: effectiveFirst,
@@ -198,6 +218,9 @@ export default function HomeScreen() {
       contextOverride: null,
       parentTestId: null,
       media: applyStableMediaOptions(media),
+      voiceNote,
+      topic: selectedTopic,
+      isAnonymous,
     });
     handleComposerFocusChange(false);
     navigationPendingRef.current = true;
@@ -241,7 +264,9 @@ export default function HomeScreen() {
     if (cameraOpeningRef.current || apertureActive) return;
     cameraOpeningRef.current = true;
     Keyboard.dismiss();
+    composerRef.current?.cancelActiveRecording();
     composerRef.current?.blur();
+    void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
     handleComposerFocusChange(false);
     transitionHaptic();
     try {
@@ -268,7 +293,9 @@ export default function HomeScreen() {
   const pickPhotos = async (replaceIndex: number | null = null, fromCamera = false) => {
     if (pickingPhotosRef.current) return;
     Keyboard.dismiss();
+    composerRef.current?.cancelActiveRecording();
     composerRef.current?.blur();
+    void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
     handleComposerFocusChange(false);
     pickingPhotosRef.current = true;
     if (!fromCamera) transitionHaptic();
@@ -279,7 +306,8 @@ export default function HomeScreen() {
         mediaTypes: ['images'],
         allowsMultipleSelection: remainingSlots > 1,
         selectionLimit: remainingSlots,
-        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        preferredAssetRepresentationMode:
+          ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
         quality: 0.92,
       });
       if (result.canceled) return;
@@ -318,7 +346,9 @@ export default function HomeScreen() {
   };
 
   const removeMedia = (index: number) => {
-    setMedia((current) => applyStableMediaOptions(current.filter((_, itemIndex) => itemIndex !== index)));
+    setMedia((current) =>
+      applyStableMediaOptions(current.filter((_, itemIndex) => itemIndex !== index)),
+    );
   };
 
   const beginAperture = (intent: ApertureIntent) => {
@@ -335,10 +365,7 @@ export default function HomeScreen() {
   const captureAndroidPhoto = async (photo: CameraCapturedPicture) => {
     const index = replaceMediaIndex;
     closeAndroidCamera();
-    await addPreparedMedia(
-      { uri: photo.uri, width: photo.width, height: photo.height },
-      index,
-    );
+    await addPreparedMedia({ uri: photo.uri, width: photo.width, height: photo.height }, index);
   };
 
   const openAndroidPhotos = async () => {
@@ -384,15 +411,51 @@ export default function HomeScreen() {
       onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
       style={[styles.root, { backgroundColor: colors.canvas }]}>
       <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
-        <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-          <Animated.View pointerEvents={composerFocused ? 'none' : 'auto'} style={[styles.homeContent, backgroundStyle]}>
-            <View style={[styles.thresholdLine, { backgroundColor: colors.textTertiary }]} />
-            <Reveal style={[styles.prompt, mediaMode && styles.mediaPrompt]}>
-              <View style={[styles.promptTopLine, mediaMode && styles.mediaPromptTopLine]}>
-                <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>ASK PEOPLE</Text>
-              </View>
+        <Screen edges={['top', 'left', 'right']}>
+          <Animated.View
+            pointerEvents={composerFocused ? 'none' : 'auto'}
+            renderToHardwareTextureAndroid
+            style={[styles.homeContent, backgroundStyle]}>
+            <ForefeltHeader
+              rightSlot={
+                status === 'authenticated' && asksSummary && asksSummary.totalCount > 0 ? (
+                  <Pressable
+                    accessibilityHint="View results, pause, or delete your asks"
+                    accessibilityLabel="Your asks"
+                    accessibilityRole="button"
+                    onPress={() => {
+                      transitionHaptic();
+                      router.push('/perception/history');
+                    }}
+                    style={({ pressed }) => [
+                      styles.myAsksChip,
+                      { backgroundColor: colors.elevated, borderColor: colors.border },
+                      pressed && styles.pressed,
+                    ]}>
+                    {asksSummary.liveCount > 0 ? (
+                      <View style={[styles.liveSignalDot, { backgroundColor: colors.accent }]} />
+                    ) : null}
+                    <Text style={[styles.myAsksLabel, { color: colors.text }]}>
+                      {asksSummary.liveCount > 0
+                        ? `${asksSummary.liveCount} live`
+                        : `${asksSummary.totalCount} asks`}
+                    </Text>
+                  </Pressable>
+                ) : null
+              }
+              title="Ask"
+            />
+
+            <ScrollView
+              contentContainerStyle={[
+                styles.scrollContent,
+                { paddingBottom: composerRestingBottom + restingComposerHeight + space.lg },
+              ]}
+              contentInsetAdjustmentBehavior="never"
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}>
               {!mediaMode ? (
-                <>
+                <Reveal style={styles.headingBlock}>
                   <Text
                     maxFontSizeMultiplier={1.12}
                     style={[
@@ -402,25 +465,158 @@ export default function HomeScreen() {
                     ]}>
                     What you gonna do?
                   </Text>
-                </>
+                  <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                    Share a photo, voice note, or question for honest human takes.
+                  </Text>
+                </Reveal>
               ) : null}
-            </Reveal>
+
+              <View style={styles.metaControls}>
+                <Pressable
+                  accessibilityLabel={
+                    isAnonymous ? 'Audience: Anonymous' : 'Audience: Public profile'
+                  }
+                  accessibilityRole="button"
+                  onPress={() => {
+                    selectionHaptic();
+                    setIsAnonymous((prev) => !prev);
+                  }}
+                  style={({ pressed }) => [
+                    styles.privacyPill,
+                    {
+                      backgroundColor: isAnonymous ? colors.accentSoft : colors.elevated,
+                      borderColor: isAnonymous ? colors.accent : colors.border,
+                    },
+                    pressed && styles.pressed,
+                  ]}>
+                  <ForefeltIcon
+                    color={isAnonymous ? colors.accent : colors.textSecondary}
+                    name={isAnonymous ? icons.eyeOff : icons.globe}
+                    size={13}
+                  />
+                  <Text
+                    style={[
+                      styles.metaChipLabel,
+                      { color: isAnonymous ? colors.text : colors.textSecondary },
+                    ]}>
+                    {isAnonymous ? 'Anonymous' : 'Public'}
+                  </Text>
+                </Pressable>
+
+                <ScrollView
+                  contentContainerStyle={styles.topicRail}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}>
+                  {ASK_TOPICS.map((topic) => {
+                    const active = selectedTopic === topic.slug;
+                    return (
+                      <Pressable
+                        key={topic.slug}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => {
+                          selectionHaptic();
+                          setSelectedTopic(active ? null : topic.slug);
+                        }}
+                        style={({ pressed }) => [
+                          styles.topicPill,
+                          {
+                            backgroundColor: active ? colors.inverse : colors.elevated,
+                            borderColor: active ? colors.inverse : colors.border,
+                          },
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text
+                          style={[
+                            styles.metaChipLabel,
+                            { color: active ? colors.inverseText : colors.textSecondary },
+                          ]}>
+                          {topic.title}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              {mediaMode ? (
+                <Animated.View
+                  entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}
+                  style={styles.mediaStage}>
+                  <PerceptionMediaGrid
+                    items={media.map((item) => ({
+                      id: item.localId,
+                      uri: item.uri,
+                      width: item.width,
+                      height: item.height,
+                      option: item.option,
+                    }))}
+                    mode="compose"
+                    onAddComparison={media.length === 1 ? () => void openCamera() : undefined}
+                    onRemove={removeMedia}
+                    onReplace={(index) => void pickPhotos(index)}
+                    onRetake={(index) => void openCamera(index)}
+                    showCompareSlot={media.length === 1}
+                  />
+                  <Text style={[styles.mediaHint, { color: colors.textTertiary }]}>
+                    Hold a photo to retake, swap, or remove.
+                  </Text>
+                </Animated.View>
+              ) : (
+                <Pressable
+                  accessibilityHint="Opens the camera. Use the photo button inside this area to choose from your library."
+                  accessibilityLabel="Show people"
+                  accessibilityRole="button"
+                  onPress={() => void openCamera()}
+                  style={({ pressed }) => [
+                    styles.photoWell,
+                    compact && styles.photoWellCompact,
+                    { backgroundColor: colors.elevated, borderColor: colors.border },
+                    pressed && styles.pressed,
+                  ]}>
+                  <View
+                    style={[
+                      styles.wellIcon,
+                      compact && styles.wellIconCompact,
+                      { backgroundColor: colors.inverse },
+                    ]}>
+                    <ForefeltIcon color={colors.inverseText} name={icons.camera} size={22} />
+                  </View>
+                  <View style={styles.wellCopy}>
+                    <Text style={[styles.wellTitle, { color: colors.text }]}>Show people</Text>
+                    <Text style={[styles.wellHint, { color: colors.textSecondary }]}>
+                      Take a picture
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityLabel="Choose from library"
+                    accessibilityRole="button"
+                    onPress={(event) => {
+                      event.stopPropagation();
+                      void pickPhotos();
+                    }}
+                    style={({ pressed }) => [
+                      styles.libraryAction,
+                      { backgroundColor: colors.canvas, borderColor: colors.border },
+                      pressed && styles.pressed,
+                    ]}>
+                    <ForefeltIcon color={colors.text} name={icons.photo} size={17} />
+                    <Text style={[styles.libraryLabel, { color: colors.text }]}>Photos</Text>
+                  </Pressable>
+                </Pressable>
+              )}
+            </ScrollView>
           </Animated.View>
-          <Animated.View style={{ height: composerSpacerHeight }} />
         </Screen>
       </BlurTargetView>
 
       <FocusBlurBackdrop
-        accessibilityLabel="Close preview editor"
+        accessibilityLabel="Close question editor"
         active={composerFocused}
         animatedStyle={backdropStyle}
         blurTarget={focusBlurTargetRef}
         isDark={isDark}
-        onDismiss={() => {
-          Keyboard.dismiss();
-          composerRef.current?.blur();
-          handleComposerFocusChange(false);
-        }}
+        onDismiss={dismissComposerFocus}
         style={styles.backdrop}
       />
 
@@ -431,72 +627,59 @@ export default function HomeScreen() {
           currentComposerY.set(nextY);
           if (!focusedRef.current) composerY.set(nextY);
           composerHeight.set(measuredHeight);
-          if (!composerFocused && !mediaMode) {
-            setRestingComposerHeight((current) => (
-              Math.abs(current - measuredHeight) > 0.5 ? measuredHeight : current
-            ));
+          if (!composerFocused) {
+            setRestingComposerHeight((current) =>
+              Math.abs(current - measuredHeight) > 0.5 ? measuredHeight : current,
+            );
           }
         }}
         style={[
           styles.composerWrap,
-          mediaMode && styles.mediaComposerWrap,
-          !mediaMode && composerStyle,
+          { bottom: composerRestingBottom },
+          composerStyle,
         ]}>
-        <Reveal delay={110}>
-          <PerceptionComposer
-            ref={composerRef}
-            compactEmpty={compact}
-            contentA={contentA}
-            focused={composerFocused}
-            focusBackdropStyle={mediaAtmosphereStyle}
-            media={media}
-            onChangeA={setContentA}
-            onCamera={media.length < 2 ? () => void openCamera() : undefined}
-            onDismissFocus={() => {
-              Keyboard.dismiss();
-              composerRef.current?.blur();
-              handleComposerFocusChange(false);
-            }}
-            onFocusChange={handleComposerFocusChange}
-            onPhotos={media.length < 2 ? () => void pickPhotos() : undefined}
-            onQuestionLayout={(event) => {
-              const nextY = event.nativeEvent.layout.y;
-              currentQuestionY.set(nextY);
-              if (!focusedRef.current) questionY.set(nextY);
-              questionHeight.set(event.nativeEvent.layout.height);
-            }}
-            onRemoveMedia={removeMedia}
-            onReplaceMedia={(index) => void pickPhotos(index)}
-            onRetakeMedia={(index) => void openCamera(index)}
-            onSubmit={submit}
-            questionAnimatedStyle={mediaMode ? questionComposerStyle : undefined}
-          />
-        </Reveal>
-      </Animated.View>
-      {cameraOpen ? Platform.OS === 'android' ? (
-        <Modal
-          animationType="fade"
-          hardwareAccelerated
-          navigationBarTranslucent
-          onRequestClose={closeAndroidCamera}
-          presentationStyle="fullScreen"
-          statusBarTranslucent
-          visible>
-          <View style={styles.cameraModal}>
-            <AskCameraCapture
-              onCancel={closeAndroidCamera}
-              onCapture={(photo) => void captureAndroidPhoto(photo)}
-              onPhotos={() => void openAndroidPhotos()}
-            />
-          </View>
-        </Modal>
-      ) : (
-        <AskCameraCapture
-          onCancel={() => beginAperture({ type: 'cancel-camera' })}
-          onCapture={(photo) => beginAperture({ type: 'capture', photo })}
-          onPhotos={() => beginAperture({ type: 'open-photos', replaceIndex: replaceMediaIndex })}
+        <PerceptionComposer
+          ref={composerRef}
+          compactEmpty={compact}
+          contentA={contentA}
+          focused={composerFocused}
+          isScreenActive={screenActive}
+          mediaCount={media.length}
+          onChangeA={setContentA}
+          onChangeVoiceNote={setVoiceNote}
+          onFocusChange={handleComposerFocusChange}
+          onSubmit={submit}
+          voiceNote={voiceNote}
         />
+      </Animated.View>
+
+      {cameraOpen ? (
+        Platform.OS === 'android' ? (
+          <Modal
+            animationType="fade"
+            hardwareAccelerated
+            navigationBarTranslucent
+            onRequestClose={closeAndroidCamera}
+            presentationStyle="fullScreen"
+            statusBarTranslucent
+            visible>
+            <View style={styles.cameraModal}>
+              <AskCameraCapture
+                onCancel={closeAndroidCamera}
+                onCapture={(photo) => void captureAndroidPhoto(photo)}
+                onPhotos={() => void openAndroidPhotos()}
+              />
+            </View>
+          </Modal>
+        ) : (
+          <AskCameraCapture
+            onCancel={() => beginAperture({ type: 'cancel-camera' })}
+            onCapture={(photo) => beginAperture({ type: 'capture', photo })}
+            onPhotos={() => beginAperture({ type: 'open-photos', replaceIndex: replaceMediaIndex })}
+          />
+        )
       ) : null}
+
       <ForefeltApertureTransition
         active={apertureActive}
         onCovered={() => void handleApertureCovered()}
@@ -509,30 +692,157 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   background: { flex: 1 },
   cameraModal: { flex: 1, backgroundColor: '#000000' },
-  screen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.sm },
   homeContent: { flex: 1 },
-  thresholdLine: { width: 34, height: 2, marginTop: space.xl, borderRadius: 1 },
-  prompt: { flex: 1, justifyContent: 'flex-end', paddingTop: space.xl, paddingBottom: space.xl },
-  mediaPrompt: { justifyContent: 'flex-start', paddingTop: space.lg },
-  promptTopLine: { minHeight: 28, marginBottom: space.md, justifyContent: 'center' },
-  mediaPromptTopLine: { marginBottom: 0 },
-  eyebrow: { ...type.eyebrow },
-  title: { ...type.display, marginBottom: 0, maxWidth: 520, flexShrink: 1 },
-  compactTitle: { fontSize: 43, lineHeight: 46 },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: layout.gutter,
+    paddingTop: space.sm,
+    gap: space.md,
+  },
+  myAsksChip: {
+    height: 30,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  liveSignalDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  myAsksLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    lineHeight: 15,
+  },
+  headingBlock: {
+    gap: 6,
+    paddingTop: space.xs,
+  },
+  title: {
+    ...type.display,
+    fontSize: 34,
+    lineHeight: 38,
+    maxWidth: 420,
+  },
+  compactTitle: {
+    fontSize: 30,
+    lineHeight: 34,
+  },
+  subtitle: {
+    ...type.body,
+    fontSize: 14.5,
+    lineHeight: 20,
+    maxWidth: 340,
+  },
+  metaControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  privacyPill: {
+    height: 32,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  topicRail: {
+    gap: 6,
+    paddingRight: space.md,
+  },
+  topicPill: {
+    height: 32,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  metaChipLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 12.5,
+    lineHeight: 16,
+  },
+  mediaStage: {
+    gap: space.xs,
+    paddingTop: 2,
+  },
+  mediaHint: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  photoWell: {
+    minHeight: 196,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.sm,
+    overflow: 'hidden',
+    padding: space.lg,
+    marginTop: space.xs,
+  },
+  photoWellCompact: {
+    minHeight: 164,
+    padding: space.md,
+  },
+  wellIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wellIconCompact: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+  },
+  wellCopy: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  wellTitle: {
+    ...type.bodyStrong,
+  },
+  wellHint: {
+    ...type.caption,
+  },
+  libraryAction: {
+    position: 'absolute',
+    right: space.md,
+    bottom: space.md,
+    minWidth: layout.minimumTouchTarget,
+    height: 38,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 13,
+  },
+  libraryLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+  },
   composerWrap: {
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: layout.tabBarHeight + space.sm,
     width: '100%',
     maxWidth: layout.maxContentWidth,
     alignSelf: 'center',
     paddingHorizontal: layout.gutter,
-    paddingBottom: space.sm,
     zIndex: 2,
   },
-  mediaComposerWrap: {
-    paddingHorizontal: space.sm,
-  },
   backdrop: { zIndex: 1 },
+  pressed: { opacity: opacity.pressed },
 });

@@ -12,6 +12,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
@@ -26,6 +27,8 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import java.io.File
+import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,6 +52,29 @@ internal class LiveAudioStartOptions : Record {
 
   @Field
   var proximitySensor: Boolean? = null
+
+  @Field
+  var backgroundCall: Boolean? = null
+
+  @Field
+  var callTitle: String? = null
+
+  @Field
+  var callSubtitle: String? = null
+}
+
+internal class LiveCallNotificationUpdate : Record {
+  @Field
+  var title: String? = null
+
+  @Field
+  var subtitle: String? = null
+
+  @Field
+  var muted: Boolean? = null
+
+  @Field
+  var speakerOn: Boolean? = null
 }
 
 private class BiquadFilter {
@@ -200,7 +226,7 @@ private sealed class PlaybackCommand {
   object Shutdown : PlaybackCommand()
 }
 
-class ForefeltSpeechModule : Module() {
+class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
@@ -220,6 +246,9 @@ class ForefeltSpeechModule : Module() {
 
   @Volatile
   private var liveProximityEnabled = false
+
+  @Volatile
+  private var liveBackgroundCall = false
 
   private var audioRecord: AudioRecord? = null
   private var acousticEchoCanceler: AcousticEchoCanceler? = null
@@ -244,6 +273,20 @@ class ForefeltSpeechModule : Module() {
 
   private val proximityLock = Any()
   private var proximityWakeLock: PowerManager.WakeLock? = null
+  private var cpuWakeLock: PowerManager.WakeLock? = null
+
+  private val voiceNoteLock = Any()
+  private val voiceNoteHandler = Handler(Looper.getMainLooper())
+  private var voiceNoteRecorder: MediaRecorder? = null
+  private var voiceNoteFile: File? = null
+  private var voiceNoteStartedAtMs = 0L
+  private var voiceNoteMeterRunnable: Runnable? = null
+
+  private var voiceNotePlayer: MediaPlayer? = null
+  private var voiceNotePlayingId: String? = null
+  private var voiceNotePlayingUri: String? = null
+  private var voiceNotePlayerPrepared = false
+  private var voiceNoteProgressRunnable: Runnable? = null
 
   override fun definition() = ModuleDefinition {
     Name("ForefeltSpeech")
@@ -254,7 +297,10 @@ class ForefeltSpeechModule : Module() {
       "onSpeechError",
       "onLiveAudioChunk",
       "onLiveAudioState",
-      "onLiveAudioRouteChange"
+      "onLiveAudioRouteChange",
+      "onLiveCallControl",
+      "onVoiceNoteMeter",
+      "onVoiceNotePlayback"
     )
 
     AsyncFunction("requestPermissionsAsync") {
@@ -314,6 +360,10 @@ class ForefeltSpeechModule : Module() {
 
     AsyncFunction("setLiveMutedAsync") { muted: Boolean ->
       liveMuted = muted
+      if (liveBackgroundCall) {
+        ForefeltCallBridge.muted = muted
+        ForefeltCallForegroundService.refreshNotification(context)
+      }
 
       emitEvent(
         "onLiveAudioState",
@@ -332,6 +382,11 @@ class ForefeltSpeechModule : Module() {
       } else {
         liveResolvedRoute = if (enabled) "speaker" else "earpiece"
       }
+      if (liveBackgroundCall) {
+        ForefeltCallBridge.speakerOn = liveSpeakerOn
+        ForefeltCallBridge.audioRoute = liveResolvedRoute
+        ForefeltCallForegroundService.refreshNotification(context)
+      }
       liveSpeakerOn
     }
 
@@ -340,6 +395,26 @@ class ForefeltSpeechModule : Module() {
       synchronized(dspLock) {
         cellphoneProcessor.reset()
       }
+    }
+
+    AsyncFunction("updateLiveCallNotificationAsync") { update: LiveCallNotificationUpdate? ->
+      if (!liveAudioActive.get() || !liveBackgroundCall || update == null) {
+        return@AsyncFunction
+      }
+      update.title?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        ForefeltCallBridge.callerTitle = it
+      }
+      update.subtitle?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        ForefeltCallBridge.statusSubtitle = it
+      }
+      update.muted?.let {
+        ForefeltCallBridge.muted = it
+      }
+      update.speakerOn?.let {
+        ForefeltCallBridge.speakerOn = it
+      }
+      ForefeltCallBridge.audioRoute = liveResolvedRoute
+      ForefeltCallForegroundService.refreshNotification(context)
     }
 
     AsyncFunction("playLiveAudioAsync") {
@@ -377,7 +452,54 @@ class ForefeltSpeechModule : Module() {
       stopLiveAudioInternal(emitStopped = true)
     }
 
+    AsyncFunction("startVoiceNoteRecordingAsync") { promise: Promise ->
+      try {
+        startVoiceNoteRecording()
+        promise.resolve(null)
+      } catch (error: Throwable) {
+        cancelVoiceNoteRecordingInternal()
+        promise.reject("ERR_VOICE_NOTE_RECORD", error.message ?: "Voice note recording could not start.", error)
+      }
+    }
+
+    AsyncFunction("stopVoiceNoteRecordingAsync") { promise: Promise ->
+      try {
+        promise.resolve(stopVoiceNoteRecording())
+      } catch (error: Throwable) {
+        cancelVoiceNoteRecordingInternal()
+        promise.reject("ERR_VOICE_NOTE_STOP", error.message ?: "Voice note could not be saved.", error)
+      }
+    }
+
+    AsyncFunction("cancelVoiceNoteRecordingAsync") {
+      cancelVoiceNoteRecordingInternal()
+    }
+
+    AsyncFunction("playVoiceNoteAsync") { id: String, uri: String, promise: Promise ->
+      try {
+        playVoiceNote(id, uri)
+        promise.resolve(null)
+      } catch (error: Throwable) {
+        stopVoiceNotePlaybackInternal(emitIdle = true)
+        promise.reject("ERR_VOICE_NOTE_PLAY", error.message ?: "Voice note could not play.", error)
+      }
+    }
+
+    AsyncFunction("pauseVoiceNoteAsync") {
+      pauseVoiceNotePlayback()
+    }
+
+    AsyncFunction("seekVoiceNoteAsync") { positionMs: Double ->
+      seekVoiceNotePlayback(positionMs.toInt())
+    }
+
+    AsyncFunction("stopVoiceNotePlaybackAsync") {
+      stopVoiceNotePlaybackInternal(emitIdle = true)
+    }
+
     OnDestroy {
+      cancelVoiceNoteRecordingInternal()
+      stopVoiceNotePlaybackInternal(emitIdle = false)
       stopLiveAudioInternal(emitStopped = false)
       shutdownPlaybackWorker()
     }
@@ -402,6 +524,7 @@ class ForefeltSpeechModule : Module() {
     liveSpeakerOn = initialRoute == "speaker"
     liveCellphoneEffect = options?.cellphoneEffect ?: false
     liveProximityEnabled = options?.proximitySensor ?: false
+    liveBackgroundCall = options?.backgroundCall ?: false
     synchronized(dspLock) {
       cellphoneProcessor.reset()
     }
@@ -505,6 +628,20 @@ class ForefeltSpeechModule : Module() {
     liveAudioActive.set(true)
     updateProximityMonitoring()
     emitCurrentRoute()
+
+    if (liveBackgroundCall) {
+      acquireCpuWakeLock()
+      ForefeltCallBridge.callerTitle =
+        options?.callTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Forefelt"
+      ForefeltCallBridge.statusSubtitle =
+        options?.callSubtitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Calling"
+      ForefeltCallBridge.muted = false
+      ForefeltCallBridge.speakerOn = liveSpeakerOn
+      ForefeltCallBridge.audioRoute = liveResolvedRoute
+      ForefeltCallBridge.startedAtMs = System.currentTimeMillis()
+      ForefeltCallBridge.callbacks = this
+      ForefeltCallForegroundService.start(context)
+    }
 
     val thread = Thread(
       {
@@ -922,12 +1059,23 @@ class ForefeltSpeechModule : Module() {
   private fun stopLiveAudioInternal(
     emitStopped: Boolean
   ) {
+    val wasBackgroundCall = liveBackgroundCall
     liveAudioActive.set(false)
     liveMuted = false
     liveProximityEnabled = false
     liveCellphoneEffect = false
+    liveBackgroundCall = false
 
     releaseProximityWakeLock()
+    releaseCpuWakeLock()
+
+    if (wasBackgroundCall || ForefeltCallBridge.callbacks === this) {
+      if (ForefeltCallBridge.callbacks === this) {
+        ForefeltCallBridge.callbacks = null
+      }
+      ForefeltCallBridge.resetMetadata()
+      runCatching { ForefeltCallForegroundService.stop(context) }
+    }
 
     val record = audioRecord
     audioRecord = null
@@ -1063,6 +1211,11 @@ class ForefeltSpeechModule : Module() {
 
   private fun emitCurrentRoute() {
     val (speakerOn, route) = currentRouteInfo()
+    if (liveBackgroundCall) {
+      ForefeltCallBridge.speakerOn = speakerOn
+      ForefeltCallBridge.audioRoute = route
+      runCatching { ForefeltCallForegroundService.refreshNotification(context) }
+    }
     emitEvent(
       "onLiveAudioRouteChange",
       mapOf(
@@ -1070,6 +1223,82 @@ class ForefeltSpeechModule : Module() {
         "route" to route
       )
     )
+  }
+
+  override fun onNotificationToggleMute() {
+    if (!liveAudioActive.get()) return
+    val nextMuted = !liveMuted
+    liveMuted = nextMuted
+    ForefeltCallBridge.muted = nextMuted
+    emitEvent(
+      "onLiveAudioState",
+      mapOf("state" to if (nextMuted) "muted" else "listening")
+    )
+    emitEvent(
+      "onLiveCallControl",
+      mapOf(
+        "action" to "toggle_mute",
+        "muted" to nextMuted
+      )
+    )
+  }
+
+  override fun onNotificationToggleSpeaker() {
+    if (!liveAudioActive.get()) return
+    val nextSpeaker = !liveSpeakerOn
+    liveSpeakerOn = nextSpeaker
+    applyCommunicationRoute(nextSpeaker)
+    updateProximityMonitoring()
+    ForefeltCallBridge.speakerOn = liveSpeakerOn
+    ForefeltCallBridge.audioRoute = liveResolvedRoute
+    emitCurrentRoute()
+    emitEvent(
+      "onLiveCallControl",
+      mapOf(
+        "action" to "toggle_speaker",
+        "speakerOn" to liveSpeakerOn,
+        "route" to liveResolvedRoute
+      )
+    )
+  }
+
+  override fun onNotificationEndCall() {
+    emitEvent(
+      "onLiveCallControl",
+      mapOf("action" to "end")
+    )
+    stopLiveAudioInternal(emitStopped = true)
+  }
+
+  @SuppressLint("WakelockTimeout")
+  private fun acquireCpuWakeLock() {
+    synchronized(proximityLock) {
+      val existing = cpuWakeLock
+      if (existing != null && existing.isHeld) return
+      val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      runCatching {
+        val wakeLock = powerManager.newWakeLock(
+          PowerManager.PARTIAL_WAKE_LOCK,
+          "Forefelt:VoiceCallCpu"
+        )
+        wakeLock.setReferenceCounted(false)
+        wakeLock.acquire(30 * 60 * 1000L)
+        cpuWakeLock = wakeLock
+      }
+    }
+  }
+
+  private fun releaseCpuWakeLock() {
+    synchronized(proximityLock) {
+      cpuWakeLock?.let { lock ->
+        runCatching {
+          if (lock.isHeld) {
+            lock.release()
+          }
+        }
+      }
+      cpuWakeLock = null
+    }
   }
 
   @SuppressLint("WakelockTimeout")
@@ -1167,6 +1396,321 @@ class ForefeltSpeechModule : Module() {
     sendEvent(
       name,
       body
+    )
+  }
+
+  private fun startVoiceNoteRecording() {
+    if (!hasMicrophonePermission()) {
+      throw SecurityException("Microphone permission is required.")
+    }
+    stopVoiceNotePlaybackInternal(emitIdle = true)
+    cancelVoiceNoteRecordingInternal()
+
+    val file = File(context.cacheDir, "forefelt-vn-${UUID.randomUUID()}.m4a")
+    val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      MediaRecorder(context)
+    } else {
+      @Suppress("DEPRECATION")
+      MediaRecorder()
+    }
+
+    recorder.apply {
+      setAudioSource(MediaRecorder.AudioSource.MIC)
+      setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+      setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+      setAudioSamplingRate(44_100)
+      setAudioEncodingBitRate(64_000)
+      setAudioChannels(1)
+      setMaxDuration(120_000)
+      setOutputFile(file.absolutePath)
+      prepare()
+      start()
+    }
+
+    synchronized(voiceNoteLock) {
+      voiceNoteRecorder = recorder
+      voiceNoteFile = file
+      voiceNoteStartedAtMs = System.currentTimeMillis()
+    }
+
+    val meterRunnable = object : Runnable {
+      override fun run() {
+        val activeRecorder: MediaRecorder?
+        val startedAt: Long
+        synchronized(voiceNoteLock) {
+          activeRecorder = voiceNoteRecorder
+          startedAt = voiceNoteStartedAtMs
+        }
+        if (activeRecorder == null) return
+
+        val amp = runCatching { activeRecorder.maxAmplitude }.getOrDefault(0)
+        val normalized = min(1.0, max(0.0, (amp / 16_000.0).pow(0.62)))
+        val durationMs = max(0L, System.currentTimeMillis() - startedAt)
+        emitEvent(
+          "onVoiceNoteMeter",
+          mapOf(
+            "level" to normalized,
+            "durationMs" to durationMs.toDouble()
+          )
+        )
+        voiceNoteHandler.postDelayed(this, 65L)
+      }
+    }
+
+    synchronized(voiceNoteLock) {
+      voiceNoteMeterRunnable = meterRunnable
+    }
+    voiceNoteHandler.postDelayed(meterRunnable, 65L)
+  }
+
+  private fun stopVoiceNoteRecording(): Map<String, Any> {
+    val recorder: MediaRecorder?
+    val file: File?
+    val startedAt: Long
+    val meterRunnable: Runnable?
+
+    synchronized(voiceNoteLock) {
+      recorder = voiceNoteRecorder
+      file = voiceNoteFile
+      startedAt = voiceNoteStartedAtMs
+      meterRunnable = voiceNoteMeterRunnable
+      voiceNoteRecorder = null
+      voiceNoteFile = null
+      voiceNoteStartedAtMs = 0L
+      voiceNoteMeterRunnable = null
+    }
+
+    meterRunnable?.let { voiceNoteHandler.removeCallbacks(it) }
+
+    if (recorder == null || file == null) {
+      throw IllegalStateException("No voice note is currently recording.")
+    }
+
+    val durationMs = max(0L, System.currentTimeMillis() - startedAt).toInt()
+    val stopped = runCatching { recorder.stop() }.isSuccess
+    runCatching { recorder.reset() }
+    runCatching { recorder.release() }
+
+    if (!stopped || !file.exists() || file.length() <= 0L || durationMs < 250) {
+      runCatching { file.delete() }
+      throw IllegalStateException("Voice note was too short.")
+    }
+
+    return mapOf(
+      "uri" to "file://${file.absolutePath}",
+      "mimeType" to "audio/mp4",
+      "byteSize" to file.length().toInt(),
+      "durationMs" to durationMs
+    )
+  }
+
+  private fun cancelVoiceNoteRecordingInternal() {
+    val recorder: MediaRecorder?
+    val file: File?
+    val meterRunnable: Runnable?
+
+    synchronized(voiceNoteLock) {
+      recorder = voiceNoteRecorder
+      file = voiceNoteFile
+      meterRunnable = voiceNoteMeterRunnable
+      voiceNoteRecorder = null
+      voiceNoteFile = null
+      voiceNoteStartedAtMs = 0L
+      voiceNoteMeterRunnable = null
+    }
+
+    meterRunnable?.let { voiceNoteHandler.removeCallbacks(it) }
+    recorder?.let { active ->
+      runCatching { active.stop() }
+      runCatching { active.reset() }
+      runCatching { active.release() }
+    }
+    file?.let { temp ->
+      runCatching { if (temp.exists()) temp.delete() }
+    }
+  }
+
+  private fun playVoiceNote(id: String, uri: String) {
+    synchronized(voiceNoteLock) {
+      val existing = voiceNotePlayer
+      if (existing != null && voiceNotePlayingId == id && voiceNotePlayingUri == uri && voiceNotePlayerPrepared) {
+        if (!existing.isPlaying) {
+          existing.start()
+          startVoiceNoteProgressLoopLocked()
+          emitVoiceNotePlaybackSnapshotLocked(playing = true, finished = false)
+        }
+        return
+      }
+    }
+
+    stopVoiceNotePlaybackInternal(emitIdle = true)
+
+    val player = MediaPlayer().apply {
+      setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+      )
+      setDataSource(uri)
+      setOnPreparedListener { ready ->
+        synchronized(voiceNoteLock) {
+          if (voiceNotePlayer !== ready) {
+            runCatching { ready.release() }
+            return@synchronized
+          }
+          voiceNotePlayerPrepared = true
+          ready.start()
+          startVoiceNoteProgressLoopLocked()
+          emitVoiceNotePlaybackSnapshotLocked(playing = true, finished = false)
+        }
+      }
+      setOnCompletionListener { done ->
+        synchronized(voiceNoteLock) {
+          if (voiceNotePlayer !== done) return@synchronized
+          stopVoiceNoteProgressLoopLocked()
+          val finishedId = voiceNotePlayingId ?: id
+          val totalDuration = max(0, runCatching { done.duration }.getOrDefault(0))
+          runCatching { done.seekTo(0) }
+          emitEvent(
+            "onVoiceNotePlayback",
+            mapOf(
+              "id" to finishedId,
+              "playing" to false,
+              "positionMs" to 0,
+              "durationMs" to totalDuration,
+              "finished" to true
+            )
+          )
+        }
+      }
+      setOnErrorListener { failed, _, _ ->
+        synchronized(voiceNoteLock) {
+          if (voiceNotePlayer === failed) {
+            stopVoiceNotePlaybackLocked(emitIdle = true)
+          }
+        }
+        true
+      }
+    }
+
+    synchronized(voiceNoteLock) {
+      voiceNotePlayer = player
+      voiceNotePlayingId = id
+      voiceNotePlayingUri = uri
+      voiceNotePlayerPrepared = false
+    }
+    player.prepareAsync()
+  }
+
+  private fun pauseVoiceNotePlayback() {
+    synchronized(voiceNoteLock) {
+      val player = voiceNotePlayer ?: return
+      if (voiceNotePlayerPrepared && player.isPlaying) {
+        runCatching { player.pause() }
+      }
+      stopVoiceNoteProgressLoopLocked()
+      emitVoiceNotePlaybackSnapshotLocked(playing = false, finished = false)
+    }
+  }
+
+  private fun seekVoiceNotePlayback(positionMs: Int) {
+    synchronized(voiceNoteLock) {
+      val player = voiceNotePlayer ?: return
+      if (!voiceNotePlayerPrepared) return
+      val duration = max(0, runCatching { player.duration }.getOrDefault(0))
+      val clamped = max(0, min(positionMs, duration))
+      runCatching { player.seekTo(clamped) }
+      emitEvent(
+        "onVoiceNotePlayback",
+        mapOf(
+          "id" to (voiceNotePlayingId ?: ""),
+          "playing" to runCatching { player.isPlaying }.getOrDefault(false),
+          "positionMs" to clamped,
+          "durationMs" to duration,
+          "finished" to false
+        )
+      )
+    }
+  }
+
+  private fun stopVoiceNotePlaybackInternal(emitIdle: Boolean) {
+    synchronized(voiceNoteLock) {
+      stopVoiceNotePlaybackLocked(emitIdle)
+    }
+  }
+
+  private fun stopVoiceNotePlaybackLocked(emitIdle: Boolean) {
+    stopVoiceNoteProgressLoopLocked()
+    val previousId = voiceNotePlayingId
+    val player = voiceNotePlayer
+    val previousDuration = if (player != null && voiceNotePlayerPrepared) {
+      max(0, runCatching { player.duration }.getOrDefault(0))
+    } else {
+      0
+    }
+    voiceNotePlayer = null
+    voiceNotePlayingId = null
+    voiceNotePlayingUri = null
+    voiceNotePlayerPrepared = false
+
+    player?.let { active ->
+      runCatching { if (active.isPlaying) active.stop() }
+      runCatching { active.reset() }
+      runCatching { active.release() }
+    }
+
+    if (emitIdle && previousId != null) {
+      emitEvent(
+        "onVoiceNotePlayback",
+        mapOf(
+          "id" to previousId,
+          "playing" to false,
+          "positionMs" to 0,
+          "durationMs" to previousDuration,
+          "finished" to false
+        )
+      )
+    }
+  }
+
+  private fun startVoiceNoteProgressLoopLocked() {
+    stopVoiceNoteProgressLoopLocked()
+    val runnable = object : Runnable {
+      override fun run() {
+        synchronized(voiceNoteLock) {
+          val player = voiceNotePlayer ?: return
+          if (!voiceNotePlayerPrepared || !runCatching { player.isPlaying }.getOrDefault(false)) {
+            return
+          }
+          emitVoiceNotePlaybackSnapshotLocked(playing = true, finished = false)
+          voiceNoteHandler.postDelayed(this, 80L)
+        }
+      }
+    }
+    voiceNoteProgressRunnable = runnable
+    voiceNoteHandler.postDelayed(runnable, 80L)
+  }
+
+  private fun stopVoiceNoteProgressLoopLocked() {
+    voiceNoteProgressRunnable?.let { voiceNoteHandler.removeCallbacks(it) }
+    voiceNoteProgressRunnable = null
+  }
+
+  private fun emitVoiceNotePlaybackSnapshotLocked(playing: Boolean, finished: Boolean) {
+    val player = voiceNotePlayer ?: return
+    val id = voiceNotePlayingId ?: return
+    val position = if (voiceNotePlayerPrepared) max(0, runCatching { player.currentPosition }.getOrDefault(0)) else 0
+    val duration = if (voiceNotePlayerPrepared) max(0, runCatching { player.duration }.getOrDefault(0)) else 0
+    emitEvent(
+      "onVoiceNotePlayback",
+      mapOf(
+        "id" to id,
+        "playing" to playing,
+        "positionMs" to position,
+        "durationMs" to duration,
+        "finished" to finished
+      )
     )
   }
 

@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -33,12 +34,13 @@ export function Reveal({
   useEffect(() => {
     if (reducedMotion) {
       progress.set(1);
-      return;
+      return undefined;
     }
     progress.set(withDelay(
       delay,
       withSpring(1, motion.spring.soft),
     ));
+    return () => cancelAnimation(progress);
   }, [delay, progress, reducedMotion]);
 
   const animatedStyle = useAnimatedStyle(() => {
@@ -49,7 +51,11 @@ export function Reveal({
     };
   });
 
-  return <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>;
+  return (
+    <Animated.View renderToHardwareTextureAndroid style={[style, animatedStyle]}>
+      {children}
+    </Animated.View>
+  );
 }
 
 type QuietPresenceProps = PropsWithChildren<{
@@ -66,6 +72,7 @@ export function QuietPresence({ children, visible, style }: QuietPresenceProps) 
       duration: reducedMotion ? motion.duration.response : motion.duration.standard,
       easing: Easing.out(Easing.cubic),
     }));
+    return () => cancelAnimation(progress);
   }, [progress, reducedMotion, visible]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -73,5 +80,9 @@ export function QuietPresence({ children, visible, style }: QuietPresenceProps) 
     transform: [{ scale: reducedMotion ? 1 : 0.985 + progress.value * 0.015 }],
   }));
 
-  return <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>;
+  return (
+    <Animated.View renderToHardwareTextureAndroid style={[style, animatedStyle]}>
+      {children}
+    </Animated.View>
+  );
 }

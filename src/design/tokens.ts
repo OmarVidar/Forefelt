@@ -1,14 +1,23 @@
 import { Platform } from 'react-native';
 
+export const fonts = {
+  regular: 'InterTight_400Regular',
+  medium: 'InterTight_500Medium',
+  semibold: 'InterTight_600SemiBold',
+  bold: 'InterTight_700Bold',
+} as const;
+
 export const palette = {
   black: '#000000',
-  ink: '#050505',
-  charcoal: '#101010',
-  graphite: '#1A1A19',
-  ash: '#6F6D68',
-  mist: '#AAA7A0',
-  bone: '#E8E5DE',
-  paper: '#F5F3EE',
+  ink: '#080808',
+  charcoal: '#111111',
+  elevated: '#141414',
+  graphite: '#1B1B1A',
+  ash: '#6E6C67',
+  mist: '#A09E98',
+  bone: '#E6E2D8',
+  paper: '#F3F1EB',
+  champagne: '#D0B99A',
   white: '#FFFFFF',
 } as const;
 
@@ -28,54 +37,78 @@ export const space = {
 
 export const radius = {
   sm: 10,
-  md: 16,
-  lg: 22,
-  xl: 30,
+  md: 14,
+  lg: 18,
+  xl: 24,
   pill: 999,
 } as const;
 
 export const type = {
   eyebrow: {
+    fontFamily: fonts.semibold,
     fontSize: 11,
     lineHeight: 14,
-    letterSpacing: 1.6,
-    fontWeight: '600' as const,
+    letterSpacing: 1.4,
+  },
+  micro: {
+    fontFamily: fonts.medium,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0,
   },
   caption: {
+    fontFamily: fonts.medium,
     fontSize: 13,
-    lineHeight: 18,
-    letterSpacing: 0.1,
-    fontWeight: '500' as const,
+    lineHeight: 17,
+    letterSpacing: -0.05,
   },
   body: {
-    fontSize: 17,
-    lineHeight: 25,
-    letterSpacing: -0.15,
-    fontWeight: '400' as const,
+    fontFamily: fonts.regular,
+    fontSize: 15.5,
+    lineHeight: 22,
+    letterSpacing: -0.1,
   },
   bodyStrong: {
-    fontSize: 17,
-    lineHeight: 23,
+    fontFamily: fonts.semibold,
+    fontSize: 15.5,
+    lineHeight: 21,
     letterSpacing: -0.2,
-    fontWeight: '600' as const,
+  },
+  question: {
+    fontFamily: fonts.semibold,
+    fontSize: 19,
+    lineHeight: 24,
+    letterSpacing: -0.35,
+  },
+  screenTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 25,
+    lineHeight: 30,
+    letterSpacing: -0.6,
+  },
+  wordmark: {
+    fontFamily: fonts.bold,
+    fontSize: 25,
+    lineHeight: 30,
+    letterSpacing: -0.9,
   },
   title: {
-    fontSize: 34,
-    lineHeight: 38,
-    letterSpacing: -1.1,
-    fontWeight: '600' as const,
+    fontFamily: fonts.semibold,
+    fontSize: 28,
+    lineHeight: 33,
+    letterSpacing: -0.75,
   },
   display: {
-    fontSize: 52,
-    lineHeight: 55,
-    letterSpacing: -2.2,
-    fontWeight: '600' as const,
+    fontFamily: fonts.semibold,
+    fontSize: 38,
+    lineHeight: 42,
+    letterSpacing: -1.35,
   },
   metric: {
-    fontSize: 64,
-    lineHeight: 66,
-    letterSpacing: -3,
-    fontWeight: '500' as const,
+    fontFamily: fonts.semibold,
+    fontSize: 52,
+    lineHeight: 56,
+    letterSpacing: -2.0,
   },
 } as const;
 
@@ -83,19 +116,19 @@ export const motion = {
   duration: {
     response: 110,
     fast: 170,
-    standard: 300,
-    deliberate: 520,
-    ceremonial: 900,
+    standard: 280,
+    deliberate: 480,
+    ceremonial: 860,
   },
   spring: {
     soft: {
       damping: 20,
-      stiffness: 170,
+      stiffness: 175,
       mass: 0.9,
     },
     confident: {
       damping: 22,
-      stiffness: 260,
+      stiffness: 265,
       mass: 0.78,
     },
     press: {
@@ -105,22 +138,19 @@ export const motion = {
     },
   },
   distance: {
-    content: 14,
-    forward: 22,
-    modal: 28,
+    content: 12,
+    forward: 20,
+    modal: 26,
   },
 } as const;
 
 export const layout = {
-  gutter: 24,
-  compactGutter: 20,
+  gutter: 18,
+  compactGutter: 16,
   maxContentWidth: 620,
-  minimumTouchTarget: 48,
-  androidFloatingTabBarHeight: 72,
-  // Android's floating tab bar is always absolute so keyboard visibility never
-  // changes the scene's measured height. This clearance includes the bar and
-  // the largest common system-navigation inset.
-  tabBarHeight: Platform.select({ ios: 84, android: 120, default: 76 }),
+  minimumTouchTarget: 44,
+  androidFloatingTabBarHeight: 68,
+  tabBarHeight: Platform.select({ ios: 84, android: 78, default: 74 }),
 } as const;
 
 export const opacity = {

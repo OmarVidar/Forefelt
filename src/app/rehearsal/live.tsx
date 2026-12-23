@@ -1,4 +1,3 @@
-import { router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
 import {
@@ -26,9 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LiveAudioRoute } from '../../../modules/forefelt-speech';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { layout, motion, opacity, palette, radius, space, type } from '@/design/tokens';
-import { useLiveRehearsalSession } from '@/features/rehearsal/hooks/use-live-rehearsal-session';
-import { useSituationDraft } from '@/features/situation/situation-draft-provider';
-import { resolveVisualScenario } from '@/features/visual-rehearsal/scenario/visual-scenario-resolver';
+import { useActiveVoiceCall } from '@/features/rehearsal/active-voice-call-provider';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { rehearsalHaptic, selectionHaptic } from '@/lib/haptics';
 
@@ -82,32 +79,28 @@ function speakerControlLabel(route: LiveAudioRoute, speakerOn: boolean) {
 
 export default function LiveRehearsalScreen() {
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const { interpretation } = useSituationDraft();
   const {
+    active,
     actorAudioLevel,
+    ambientTint,
     audioRoute,
-    end: endSession,
+    counterpartName,
+    counterpartRole,
+    endCall,
     ending,
     error,
     muted,
+    popOut,
     sessionState,
     speakerOn,
     time,
     toggleMute,
     toggleSpeaker,
-  } = useLiveRehearsalSession({ mode: 'voice' });
+  } = useActiveVoiceCall();
 
-  const visualScenario = useMemo(
-    () => (interpretation ? resolveVisualScenario(interpretation, width) : null),
-    [interpretation, width],
-  );
-  const ambientTint = visualScenario?.environment.palette.midground ?? '#2C2A27';
   const compact = height < 740;
-
-  const counterpartName = interpretation?.counterpartName?.trim() || 'Your Actor';
-  const counterpartRole = interpretation?.counterpartRole?.trim() || 'Voice rehearsal';
   const initials = useMemo(() => callerInitials(counterpartName), [counterpartName]);
 
   const innerRingScale = useSharedValue(1);
@@ -234,6 +227,14 @@ export default function LiveRehearsalScreen() {
         duration: motion.duration.standard,
       }),
     );
+
+    return () => {
+      cancelAnimation(innerRingScale);
+      cancelAnimation(innerRingOpacity);
+      cancelAnimation(outerRingScale);
+      cancelAnimation(outerRingOpacity);
+      cancelAnimation(haloOpacity);
+    };
   }, [
     haloOpacity,
     innerRingOpacity,
@@ -285,8 +286,12 @@ export default function LiveRehearsalScreen() {
   const end = async () => {
     if (ending) return;
     rehearsalHaptic();
-    await endSession();
-    router.replace('/rehearsal/result' as Href);
+    await endCall({ navigateToResult: true });
+  };
+
+  const handlePopOut = () => {
+    selectionHaptic();
+    popOut();
   };
 
   const handleMutePress = () => {
@@ -342,10 +347,23 @@ export default function LiveRehearsalScreen() {
         {/* Minimal architectural call header */}
         <View style={styles.topBar}>
           <View style={styles.topLeft}>
-            <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
-            <Text style={styles.timerText}>
-              {isConnected ? time : sessionState === 'connecting' ? 'VOICE CALL' : 'ENDED'}
-            </Text>
+            {active ? (
+              <Pressable
+                accessibilityHint="Minimizes the call into a floating bar while keeping audio running"
+                accessibilityLabel="Pop out call"
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={handlePopOut}
+                style={({ pressed }) => [styles.popoutButton, pressed && styles.popoutPressed]}>
+                <ForefeltIcon color={palette.paper} name={icons.popout} size={17} />
+              </Pressable>
+            ) : null}
+            <View style={styles.timerCluster}>
+              <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
+              <Text style={styles.timerText}>
+                {isConnected ? time : sessionState === 'connecting' ? 'VOICE CALL' : 'ENDED'}
+              </Text>
+            </View>
           </View>
 
           <View style={styles.topRight}>
@@ -362,13 +380,16 @@ export default function LiveRehearsalScreen() {
         <View style={[styles.callerStage, compact && styles.callerStageCompact]}>
           <View style={[styles.apertureStage, compact && styles.apertureStageCompact]}>
             {/* Multi-layer feathered scenario-tinted aura centered on the medallion */}
-            <Animated.View pointerEvents="none" style={[styles.haloGroup, haloStyle]}>
+            <Animated.View
+              pointerEvents="none"
+              renderToHardwareTextureAndroid
+              style={[styles.haloGroup, haloStyle]}>
               <View style={[styles.haloOuter, { backgroundColor: hexAlpha(ambientTint, 0.24) }]} />
               <View style={[styles.haloMid, { backgroundColor: hexAlpha(ambientTint, 0.34) }]} />
               <View style={[styles.haloCore, { backgroundColor: hexAlpha(ambientTint, 0.44) }]} />
             </Animated.View>
-            <Animated.View style={[styles.apertureRingOuter, outerRingStyle]} />
-            <Animated.View style={[styles.apertureRingInner, innerRingStyle]} />
+            <Animated.View renderToHardwareTextureAndroid style={[styles.apertureRingOuter, outerRingStyle]} />
+            <Animated.View renderToHardwareTextureAndroid style={[styles.apertureRingInner, innerRingStyle]} />
             <View
               style={[
                 styles.medallion,
@@ -570,6 +591,24 @@ const styles = StyleSheet.create({
     paddingVertical: space.xxs,
   },
   topLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  popoutButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(245, 243, 238, 0.08)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(245, 243, 238, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popoutPressed: {
+    opacity: 0.72,
+  },
+  timerCluster: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

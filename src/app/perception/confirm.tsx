@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   interpolate,
   useAnimatedKeyboard,
   useAnimatedStyle,
@@ -24,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import ForefeltSpeech from '../../../modules/forefelt-speech';
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
 import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
@@ -36,6 +38,7 @@ import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { AskCameraCapture } from '@/features/perception/components/ask-camera-capture';
 import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
+import { VoiceNotePlayer } from '@/features/perception/components/voice-note-player';
 import {
   applyStableMediaOptions,
   cleanupRegisteredPerceptionMedia,
@@ -44,6 +47,12 @@ import {
 } from '@/features/perception/media';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { audienceDisplayName } from '@/features/perception/presentation';
+import {
+  attachAskVoiceNote,
+  deleteLocalVoiceNote,
+  isVoiceNoteFallbackText,
+} from '@/features/perception/voice-note-service';
+import { setAskMeta } from '@/features/social/social-service';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { goLiveHaptic } from '@/lib/haptics';
 import { analytics } from '@/services/analytics';
@@ -53,7 +62,7 @@ import { ForefeltApiError } from '@/services/forefelt-http';
 export default function PerceptionConfirmScreen() {
   const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
-  const { status } = useEntrySession();
+  const { status, user } = useEntrySession();
   const reducedMotion = useReducedMotion();
   const {
     submission,
@@ -106,6 +115,7 @@ export default function PerceptionConfirmScreen() {
       duration: reducedMotion ? motion.duration.response : motion.duration.standard,
       easing: Easing.bezier(0.22, 0.72, 0.2, 1),
     }));
+    return () => cancelAnimation(focusProgress);
   }, [contextFocused, focusProgress, reducedMotion]);
 
   useEffect(() => {
@@ -120,13 +130,16 @@ export default function PerceptionConfirmScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!profileCompletionPendingRef.current) return;
-
-      profileCompletionPendingRef.current = false;
-      setProfileRequired(false);
-      setError(null);
-      setLoading(true);
-      setAttempt((value) => value + 1);
+      if (profileCompletionPendingRef.current) {
+        profileCompletionPendingRef.current = false;
+        setProfileRequired(false);
+        setError(null);
+        setLoading(true);
+        setAttempt((value) => value + 1);
+      }
+      return () => {
+        void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+      };
     }, []),
   );
 
@@ -263,6 +276,9 @@ export default function PerceptionConfirmScreen() {
       contextOverride: answer,
       parentTestId: submission.parentTestId,
       media: submission.media,
+      voiceNote: submission.voiceNote ?? null,
+      topic: submission.topic ?? null,
+      isAnonymous: Boolean(submission.isAnonymous),
     });
   };
 
@@ -280,6 +296,9 @@ export default function PerceptionConfirmScreen() {
       contextOverride: next,
       parentTestId: submission.parentTestId,
       media: submission.media,
+      voiceNote: submission.voiceNote ?? null,
+      topic: submission.topic ?? null,
+      isAnonymous: Boolean(submission.isAnonymous),
     });
   };
 
@@ -297,6 +316,9 @@ export default function PerceptionConfirmScreen() {
       contextOverride: submission.contextOverride,
       parentTestId: submission.parentTestId,
       media: applyStableMediaOptions(media),
+      voiceNote: submission.voiceNote ?? null,
+      topic: submission.topic ?? null,
+      isAnonymous: Boolean(submission.isAnonymous),
     });
   };
 
@@ -356,12 +378,36 @@ export default function PerceptionConfirmScreen() {
     setLaunching(true);
     setError(null);
     goLiveHaptic();
+    void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
     try {
       const result = await forefeltApi.launchPerceptionTest({
         idempotencyKey: submission.idempotencyKey,
         interpretationToken: interpretation.interpretationToken,
         parentTestId: submission.parentTestId,
       });
+      await setAskMeta({
+        testId: result.testId,
+        topic: submission.topic ?? null,
+        isAnonymous: Boolean(submission.isAnonymous),
+      }).catch(() => undefined);
+      if (submission.voiceNote && user?.id) {
+        let attached = false;
+        for (let tryIndex = 0; tryIndex < 2 && !attached; tryIndex += 1) {
+          try {
+            await attachAskVoiceNote({
+              userId: user.id,
+              testId: result.testId,
+              note: submission.voiceNote,
+            });
+            attached = true;
+          } catch {
+            // Retry once before continuing so the launched ask isn't stranded.
+          }
+        }
+        if (attached) {
+          deleteLocalVoiceNote(submission.voiceNote.uri);
+        }
+      }
       analytics.track('test_launched', { test_type: interpretation.interpretation.testType });
       router.replace({ pathname: '/perception/results', params: { testId: result.testId } });
     } catch (caught) {
@@ -378,6 +424,13 @@ export default function PerceptionConfirmScreen() {
     }
   };
 
+  const voiceNote = submission.voiceNote ?? null;
+  const hideFallbackContentCard = Boolean(
+    voiceNote
+    && interpretation
+    && isVoiceNoteFallbackText(interpretation.sanitizedContentA)
+    && !interpretation.sanitizedContentB,
+  );
   const humanQuestion = interpretation
     ? submission.media.length > 0
       ? submission.contentA.trim() || interpretation.interpretation.question
@@ -395,6 +448,7 @@ export default function PerceptionConfirmScreen() {
       <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
         <Animated.View
           pointerEvents={contextFocused ? 'none' : 'auto'}
+          renderToHardwareTextureAndroid
           style={[styles.background, backgroundStyle]}>
           <Screen contentStyle={styles.screen}>
       <View style={styles.topBar}>
@@ -473,7 +527,7 @@ export default function PerceptionConfirmScreen() {
                 onRemove={removeMedia}
                 onRetake={(index) => void openRetakeCamera(index)}
               />
-            ) : (
+            ) : !hideFallbackContentCard ? (
               <View style={[styles.contentCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <Text style={[styles.content, { color: colors.text }]}>{interpretation.sanitizedContentA}</Text>
                 {interpretation.sanitizedContentB ? (
@@ -483,7 +537,19 @@ export default function PerceptionConfirmScreen() {
                   </>
                 ) : null}
               </View>
-            )}
+            ) : null}
+            {voiceNote ? (
+              <View style={submission.media.length > 0 || !hideFallbackContentCard ? styles.voiceCardWrap : undefined}>
+                <VoiceNotePlayer
+                  durationMs={voiceNote.durationMs}
+                  eyebrow="VOICE NOTE"
+                  id={`confirm-vn-${voiceNote.localId}`}
+                  uri={voiceNote.uri}
+                  variant="card"
+                  waveform={voiceNote.waveform}
+                />
+              </View>
+            ) : null}
             <View style={styles.readBlock}>
               <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>ASKING</Text>
               <Text style={[styles.question, { color: colors.text }]}>{humanQuestion}</Text>
@@ -529,7 +595,9 @@ export default function PerceptionConfirmScreen() {
             <Text style={[styles.footnote, { color: colors.textTertiary }]}>
               {submission.media.length > 0
                 ? 'Matched people see this. Your identity stays hidden.'
-                : 'Only the words above are shared. Your identity stays hidden.'}
+                : voiceNote
+                  ? 'Matched people hear this. Your identity stays hidden.'
+                  : 'Only the words above are shared. Your identity stays hidden.'}
             </Text>
           </View>
         </Animated.View>
@@ -558,6 +626,7 @@ export default function PerceptionConfirmScreen() {
             contextComposerY.set(event.nativeEvent.layout.y);
             contextComposerHeight.set(event.nativeEvent.layout.height);
           }}
+          renderToHardwareTextureAndroid
           style={[
             styles.contextComposer,
             { bottom: insets.bottom + 112 },
@@ -621,6 +690,7 @@ const styles = StyleSheet.create({
   confirmation: { paddingTop: space['2xl'], paddingBottom: space.xl },
   title: { ...type.display, fontSize: 46, lineHeight: 49, marginBottom: space.xl },
   contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl },
+  voiceCardWrap: { marginTop: space.md },
   cardLabel: { ...type.eyebrow, marginBottom: space.sm },
   content: { ...type.body },
   divider: { height: StyleSheet.hairlineWidth, marginVertical: space.lg },

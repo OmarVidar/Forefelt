@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  Alert,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -9,18 +9,23 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
+  Easing,
   FadeIn,
   LinearTransition,
+  SlideInDown,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { ForefeltMaterial } from '@/components/core/forefelt-material';
-import { motion, radius, space, type } from '@/design/tokens';
+import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import type { PerceptionMediaOption } from '@/features/perception/model';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { selectionHaptic, transitionHaptic } from '@/lib/haptics';
 
 export type PerceptionMediaGridItem = {
   id: string;
@@ -65,6 +70,11 @@ export function PerceptionMediaGrid({
   const { colors } = useForefeltTheme();
   const { height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const [activePhotoAction, setActivePhotoAction] = useState<{
+    index: number;
+    label: string | null;
+    source?: string;
+  } | null>(null);
   const comparing = items.length === 2 || showCompareSlot;
   const editable = Boolean(onRemove || onReplace || onRetake);
   const hasResult = Boolean(resultByOption && Object.keys(resultByOption).length > 0);
@@ -103,14 +113,14 @@ export function PerceptionMediaGrid({
         const source = item.uri ?? item.url;
         const presentationLabel = labelForOption(item.option, labelStyle)
           ?? (showCompareSlot && index === 0 && labelStyle === 'thisThat' ? 'THIS' : null);
-        const openActions = () =>
-          openPhotoActions({
+        const openActions = () => {
+          selectionHaptic();
+          setActivePhotoAction({
             index,
             label: presentationLabel,
-            onRemove,
-            onReplace,
-            onRetake,
+            source,
           });
+        };
         const accessibilityActions = [
           ...(onRetake ? [{ name: 'retake', label: 'Retake' }] : []),
           ...(onReplace ? [{ name: 'replace', label: 'Replace' }] : []),
@@ -216,6 +226,44 @@ export function PerceptionMediaGrid({
           </ForefeltMaterial>
         </View>
       ) : null}
+
+      <PhotoActionSheet
+        item={activePhotoAction}
+        onClose={() => setActivePhotoAction(null)}
+        onRemove={
+          onRemove
+            ? () => {
+                if (!activePhotoAction) return;
+                const targetIndex = activePhotoAction.index;
+                setActivePhotoAction(null);
+                transitionHaptic();
+                onRemove(targetIndex);
+              }
+            : undefined
+        }
+        onReplace={
+          onReplace
+            ? () => {
+                if (!activePhotoAction) return;
+                const targetIndex = activePhotoAction.index;
+                setActivePhotoAction(null);
+                selectionHaptic();
+                onReplace(targetIndex);
+              }
+            : undefined
+        }
+        onRetake={
+          onRetake
+            ? () => {
+                if (!activePhotoAction) return;
+                const targetIndex = activePhotoAction.index;
+                setActivePhotoAction(null);
+                selectionHaptic();
+                onRetake(targetIndex);
+              }
+            : undefined
+        }
+      />
     </View>
   );
 }
@@ -347,25 +395,158 @@ function labelForOption(option: PerceptionMediaOption, labelStyle: 'letters' | '
   return option === 'A' ? 'THIS' : 'THAT';
 }
 
-function openPhotoActions({
-  index,
-  label,
-  onRemove,
-  onReplace,
+function PhotoActionSheet({
+  item,
+  onClose,
   onRetake,
+  onReplace,
+  onRemove,
 }: {
-  index: number;
-  label: string | null;
-  onRemove?: (index: number) => void;
-  onReplace?: (index: number) => void;
-  onRetake?: (index: number) => void;
+  item: { index: number; label: string | null; source?: string } | null;
+  onClose: () => void;
+  onRetake?: () => void;
+  onReplace?: () => void;
+  onRemove?: () => void;
 }) {
-  Alert.alert(label ? `Edit ${label.toLowerCase()}` : 'Edit photo', undefined, [
-    ...(onRetake ? [{ text: 'Retake', onPress: () => onRetake(index) }] : []),
-    ...(onReplace ? [{ text: 'Replace', onPress: () => onReplace(index) }] : []),
-    ...(onRemove ? [{ text: 'Delete photo', style: 'destructive' as const, onPress: () => onRemove(index) }] : []),
-    { text: 'Cancel', style: 'cancel' },
-  ]);
+  const { colors } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
+  const open = Boolean(item);
+  const heading = item?.label ? `${item.label} PHOTO` : 'PHOTO';
+
+  return (
+    <Modal
+      animationType="fade"
+      onRequestClose={onClose}
+      statusBarTranslucent
+      transparent
+      visible={open}>
+      <View style={styles.sheetRoot}>
+        <Pressable
+          accessibilityLabel="Close photo options"
+          onPress={onClose}
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]}
+        />
+        <Animated.View
+          entering={
+            reducedMotion
+              ? FadeIn.duration(motion.duration.response)
+              : SlideInDown.duration(240).easing(Easing.out(Easing.cubic))
+          }
+          renderToHardwareTextureAndroid
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.elevated,
+              borderColor: colors.border,
+              paddingBottom: Math.max(insets.bottom, space.lg) + space.md,
+            },
+          ]}>
+          <View style={[styles.sheetGrabber, { backgroundColor: colors.border }]} />
+          <View style={[styles.sheetHeader, { borderBottomColor: colors.hairline }]}>
+            {item?.source ? (
+              <Image
+                contentFit="cover"
+                source={{ uri: item.source }}
+                style={[styles.sheetThumb, { borderColor: colors.border }]}
+              />
+            ) : null}
+            <View style={styles.sheetHeaderCopy}>
+              <Text style={[styles.sheetEyebrow, { color: colors.textTertiary }]}>{heading}</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Adjust this shot</Text>
+            </View>
+            <Pressable
+              accessibilityLabel="Close"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={onClose}
+              style={({ pressed }) => [
+                styles.sheetClose,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+                pressed && styles.sheetPressed,
+              ]}>
+              <ForefeltIcon color={colors.textSecondary} name={icons.close} size={16} />
+            </Pressable>
+          </View>
+
+          <View style={styles.sheetActions}>
+            {onRetake ? (
+              <PhotoSheetRow
+                description="Open camera for a fresh shot"
+                icon={icons.camera}
+                label="Retake photo"
+                onPress={onRetake}
+              />
+            ) : null}
+            {onReplace ? (
+              <PhotoSheetRow
+                description="Pick another from your library"
+                icon={icons.photo}
+                label="Choose from Photos"
+                onPress={onReplace}
+              />
+            ) : null}
+            {onRemove ? (
+              <PhotoSheetRow
+                destructive
+                description="Take this photo out of your ask"
+                icon={icons.delete}
+                isLast
+                label="Remove photo"
+                onPress={onRemove}
+              />
+            ) : null}
+          </View>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+function PhotoSheetRow({
+  icon,
+  label,
+  description,
+  destructive = false,
+  isLast = false,
+  onPress,
+}: {
+  icon: (typeof icons)[keyof typeof icons];
+  label: string;
+  description: string;
+  destructive?: boolean;
+  isLast?: boolean;
+  onPress: () => void;
+}) {
+  const { colors } = useForefeltTheme();
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.sheetRow,
+        !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hairline },
+        pressed && styles.sheetPressed,
+      ]}>
+      <View
+        style={[
+          styles.sheetRowIcon,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+          },
+        ]}>
+        <ForefeltIcon color={destructive ? colors.danger : colors.text} name={icon} size={19} />
+      </View>
+      <View style={styles.sheetRowCopy}>
+        <Text style={[styles.sheetRowLabel, { color: destructive ? colors.danger : colors.text }]}>
+          {label}
+        </Text>
+        <Text style={[styles.sheetRowDetail, { color: colors.textTertiary }]}>{description}</Text>
+      </View>
+    </Pressable>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -540,5 +721,93 @@ const styles = StyleSheet.create({
   resultCount: {
     ...type.caption,
     color: 'rgba(255,255,255,0.82)',
+  },
+  sheetRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: layout.gutter,
+    paddingTop: space.sm,
+  },
+  sheetGrabber: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: space.lg,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingBottom: space.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  sheetThumb: {
+    width: 46,
+    height: 46,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  sheetHeaderCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  sheetEyebrow: {
+    ...type.eyebrow,
+    fontSize: 10,
+    lineHeight: 13,
+  },
+  sheetTitle: {
+    ...type.bodyStrong,
+    fontSize: 17,
+    lineHeight: 22,
+  },
+  sheetClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetActions: {
+    paddingTop: space.xs,
+  },
+  sheetRow: {
+    minHeight: 62,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingVertical: space.sm,
+  },
+  sheetRowIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetRowCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  sheetRowLabel: {
+    ...type.bodyStrong,
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  sheetRowDetail: {
+    ...type.caption,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  sheetPressed: {
+    opacity: opacity.pressed,
   },
 });

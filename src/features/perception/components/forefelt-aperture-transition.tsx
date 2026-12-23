@@ -1,8 +1,9 @@
 import { Image } from 'expo-image';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   interpolate,
   runOnJS,
   useAnimatedStyle,
@@ -26,6 +27,7 @@ export function ForefeltApertureTransition({ active, onCovered }: Props) {
   const reducedMotion = useReducedMotion();
   const progress = useSharedValue(0);
   const onCoveredRef = useRef(onCovered);
+  const [keepMounted, setKeepMounted] = useState(active);
 
   useEffect(() => {
     onCoveredRef.current = onCovered;
@@ -34,13 +36,25 @@ export function ForefeltApertureTransition({ active, onCovered }: Props) {
   const notifyCovered = useCallback(() => onCoveredRef.current(), []);
 
   useEffect(() => {
+    if (active) {
+      queueMicrotask(() => setKeepMounted(true));
+    }
     progress.set(withTiming(active ? 1 : 0, {
       duration: reducedMotion ? motion.duration.fast : 420,
       easing: active ? Easing.inOut(Easing.cubic) : Easing.out(Easing.cubic),
     }, (finished) => {
       if (finished && active) runOnJS(notifyCovered)();
     }));
+    if (!active) {
+      const timer = setTimeout(() => setKeepMounted(false), reducedMotion ? 220 : 480);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
   }, [active, notifyCovered, progress, reducedMotion]);
+
+  useEffect(() => () => {
+    cancelAnimation(progress);
+  }, [progress]);
 
   const veilStyle = useAnimatedStyle(() => ({
     opacity: progress.value,
@@ -68,11 +82,14 @@ export function ForefeltApertureTransition({ active, onCovered }: Props) {
     transform: [{ translateX: reducedMotion ? 0 : interpolate(progress.value, [0.42, 1], [14, 0]) }],
   }), [reducedMotion]);
 
+  if (!active && !keepMounted) return null;
+
   return (
     <Animated.View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       pointerEvents={active ? 'auto' : 'none'}
+      renderToHardwareTextureAndroid
       style={[StyleSheet.absoluteFill, styles.root, veilStyle]}>
       <Animated.View style={[styles.panel, styles.leftPanel, leftPanelStyle]} />
       <Animated.View style={[styles.panel, styles.rightPanel, rightPanelStyle]} />

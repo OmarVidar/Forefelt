@@ -1,21 +1,43 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import ForefeltSpeech from '../../../modules/forefelt-speech';
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
+import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
-import { layout, radius, space, type } from '@/design/tokens';
+import { layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import {
+  AskActionSheet,
+  type AskActionSheetTarget,
+} from '@/features/perception/components/ask-action-sheet';
 import { HumanSignalState } from '@/features/perception/components/human-signal-state';
-import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
-import type { PerceptionResult } from '@/features/perception/model';
+import { VoiceNotePlayer } from '@/features/perception/components/voice-note-player';
+import { SocialPhotoPair } from '@/features/social/components/social-photo-pair';
+import type {
+  MyAskStatusAction,
+  PerceptionResponseNote,
+  PerceptionResult,
+  PerceptionVoiceNote,
+} from '@/features/perception/model';
+import {
+  askStatusLabel,
+  deleteMyAsk,
+  setMyAskStatus,
+} from '@/features/perception/my-asks-service';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
 import { audienceDisplayName, resultOptionDisplayName } from '@/features/perception/presentation';
 import { buildPerceptionRehearsalHandoff } from '@/features/perception/rehearsal-handoff';
 import { perceptionSignal } from '@/features/perception/result-signal';
+import {
+  fetchAskVoiceNote,
+  fetchPerceptionResultNotes,
+  isVoiceNoteFallbackText,
+} from '@/features/perception/voice-note-service';
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
-import { confirmationHaptic, transitionHaptic } from '@/lib/haptics';
+import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
@@ -27,11 +49,16 @@ export default function PerceptionResultsScreen() {
   const { setText: setSituationText } = useSituationDraft();
   const [result, setResult] = useState<PerceptionResult | null>(null);
   const [parentResult, setParentResult] = useState<PerceptionResult | null>(null);
+  const [askVoiceNote, setAskVoiceNote] = useState<PerceptionVoiceNote | null>(null);
+  const [notes, setNotes] = useState<PerceptionResponseNote[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
   const [savingOutcome, setSavingOutcome] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState<MyAskStatusAction | 'delete' | null>(null);
+  const [screenFocused, setScreenFocused] = useState(true);
   const previousSampleSize = useRef<number | null>(null);
 
   const load = useCallback(async (quiet = false, showRefresh = false) => {
@@ -46,8 +73,14 @@ export default function PerceptionResultsScreen() {
     }
     if (showRefresh) setRefreshing(true);
     try {
-      const value = await forefeltApi.perceptionResults(testId);
+      const [value, fetchedAskVoice, fetchedNotes] = await Promise.all([
+        forefeltApi.perceptionResults(testId),
+        fetchAskVoiceNote(testId),
+        fetchPerceptionResultNotes(testId),
+      ]);
       setResult(value);
+      setAskVoiceNote(fetchedAskVoice);
+      setNotes(fetchedNotes);
       if (!quiet) {
         setParentResult(
           value.parentTestId
@@ -65,14 +98,22 @@ export default function PerceptionResultsScreen() {
   }, [testId]);
 
   useFocusEffect(useCallback(() => {
+    setScreenFocused(true);
     void load();
+    return () => {
+      setScreenFocused(false);
+      void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+    };
   }, [load]));
 
+  const isCollecting = result?.status === 'collecting';
   useEffect(() => {
-    if (!result || result.status !== 'collecting') return undefined;
-    const interval = setInterval(() => void load(true), 8_000);
+    if (!isCollecting || !screenFocused) return undefined;
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void load(true);
+    }, 8_000);
     return () => clearInterval(interval);
-  }, [load, result]);
+  }, [isCollecting, load, screenFocused]);
 
   useEffect(() => {
     if (!result) return;
@@ -83,32 +124,77 @@ export default function PerceptionResultsScreen() {
   }, [result]);
 
   const signal = useMemo(() => result ? perceptionSignal(result) : null, [result]);
-  const resultByOption = useMemo(() => {
-    if (!result) return {};
-    return Object.fromEntries(
-      result.options.map((option) => [
-        option.id,
-        {
-          count: option.count,
-          percentage: option.percentage,
-          label: option.label,
-        },
-      ]),
-    );
-  }, [result]);
 
   const revise = () => {
     if (!result) return;
     begin({
-      contentA: result.contentA,
+      contentA: isVoiceNoteFallbackText(result.contentA) ? result.question : result.contentA,
       contentB: result.contentB,
       contextOverride: result.displayContext,
       parentTestId: result.id,
       media: [],
+      voiceNote: null,
     });
     analytics.track('test_revised', { test_type: result.testType });
     router.push('/perception/revise');
   };
+
+  const handleChangeStatus = async (action: MyAskStatusAction) => {
+    if (!result || busyAction) return;
+    setBusyAction(action);
+    setError(null);
+    try {
+      const updated = await setMyAskStatus(result.id, action);
+      setResult((current) => (
+        current
+          ? { ...current, status: updated.status, completedAt: updated.completedAt }
+          : current
+      ));
+      confirmationHaptic();
+      setActionsOpen(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Couldn’t update this ask.');
+      setActionsOpen(false);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteAsk = async () => {
+    if (!result || busyAction) return;
+    setBusyAction('delete');
+    setError(null);
+    try {
+      await deleteMyAsk(result.id);
+      confirmationHaptic();
+      setActionsOpen(false);
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/perception/history');
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Couldn’t delete this ask.');
+      setActionsOpen(false);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const sheetTarget = useMemo<AskActionSheetTarget | null>(() => {
+    if (!result || !actionsOpen) return null;
+    return {
+      id: result.id,
+      question: result.question,
+      displayContext: result.displayContext,
+      status: result.status,
+      sampleSize: result.sampleSize,
+      targetResponseCount: result.targetResponseCount,
+      notesCount: notes.length,
+      hasVoiceNote: Boolean(askVoiceNote?.url),
+      thumbnailUrl: result.media[0]?.url,
+    };
+  }, [actionsOpen, askVoiceNote, notes.length, result]);
 
   const rehearse = () => {
     if (!result || !signal) return;
@@ -158,6 +244,13 @@ export default function PerceptionResultsScreen() {
   const mediaQuestion = /^photo [ab]$/iu.test(result.contentA.trim())
     ? null
     : result.contentA;
+  const hasAnySignal = result.sampleSize > 0 || notes.length > 0;
+  const hideFallbackAskedCard = Boolean(
+    askVoiceNote?.url
+    && result.media.length === 0
+    && !result.contentB
+    && isVoiceNoteFallbackText(result.contentA),
+  );
 
   return (
     <Screen edges={['top', 'left', 'right']}>
@@ -174,11 +267,80 @@ export default function PerceptionResultsScreen() {
         showsVerticalScrollIndicator={false}>
         <View style={styles.topBar}>
           <BackButton onPress={() => router.back()} />
+          <View style={styles.topBarRight}>
+            <View
+              style={[
+                styles.statusBadge,
+                {
+                  backgroundColor: result.status === 'collecting' ? colors.inverse : colors.surface,
+                  borderColor: result.status === 'collecting' ? colors.inverse : colors.border,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.statusBadgeText,
+                  {
+                    color: result.status === 'collecting'
+                      ? colors.inverseText
+                      : colors.textSecondary,
+                  },
+                ]}>
+                {askStatusLabel(result.status)}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityLabel="Manage this ask"
+              accessibilityRole="button"
+              onPress={() => {
+                selectionHaptic();
+                setActionsOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.moreButton,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+                pressed && styles.pressed,
+              ]}>
+              <ForefeltIcon color={colors.text} name={icons.more} size={18} />
+            </Pressable>
+          </View>
         </View>
+
+        {result.status === 'cancelled' ? (
+          <View
+            style={[
+              styles.pausedBanner,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={styles.pausedBannerCopy}>
+              <Text style={[styles.pausedBannerTitle, { color: colors.text }]}>
+                Collecting is paused
+              </Text>
+              <Text style={[styles.pausedBannerBody, { color: colors.textSecondary }]}>
+                This ask is hidden from the queue until you resume it.
+              </Text>
+            </View>
+            {result.sampleSize < result.targetResponseCount ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={busyAction !== null}
+                onPress={() => {
+                  selectionHaptic();
+                  void handleChangeStatus('resume');
+                }}
+                style={({ pressed }) => [
+                  styles.resumePill,
+                  { backgroundColor: colors.inverse },
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={[styles.resumePillLabel, { color: colors.inverseText }]}>Resume</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
 
         <Reveal style={styles.hero}>
           <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>
-            {result.sampleSize === 0 ? 'OUT THERE' : 'HERE’S THE READ.'}
+            {hasAnySignal ? 'HERE’S THE READ.' : 'OUT THERE'}
           </Text>
           <Text style={[styles.headline, { color: colors.text }]}>{signal?.headline}</Text>
           <Text accessibilityLiveRegion="polite" style={[styles.sample, { color: colors.textSecondary }]}>{signal?.detail}</Text>
@@ -190,30 +352,29 @@ export default function PerceptionResultsScreen() {
 
         {result.media.length > 0 ? (
           <View style={styles.mediaResult}>
-            <PerceptionMediaGrid
+            <SocialPhotoPair
+              disabled
               items={result.media.map((item) => ({
                 id: item.id,
-                url: item.url,
+                objectPath: '',
+                option: item.option,
                 width: item.width,
                 height: item.height,
-                option: item.option,
+                url: item.url,
               }))}
-              mode={result.sampleSize === 0 ? 'waiting' : 'result'}
-              resultByOption={
-                result.sampleSize > 0 && result.media.length === 2
-                  ? resultByOption
-                  : undefined
-              }
+              results={result.options}
+              resultsRevealed={result.sampleSize > 0 && result.media.length === 2}
+              variant="judge"
             />
           </View>
         ) : null}
 
-        {result.sampleSize === 0 ? (
+        {!hasAnySignal ? (
           <View style={styles.waitingSignal}>
             <HumanSignalState variant="waiting" />
             <Text style={[styles.waitingTrust, { color: colors.textSecondary }]}>Results change only when a real person answers.</Text>
           </View>
-        ) : result.media.length !== 2 || result.testType !== 'ab_choice' ? (
+        ) : result.sampleSize > 0 && (result.media.length !== 2 || result.testType !== 'ab_choice') ? (
           <View style={[styles.breakdown, { borderTopColor: colors.hairline }]}>
             {result.options.map((option) => (
               <View key={option.id} style={styles.resultRow}>
@@ -228,6 +389,61 @@ export default function PerceptionResultsScreen() {
           </View>
         ) : null}
 
+        {notes.length > 0 ? (
+          <View style={[styles.notesSection, { borderTopColor: colors.hairline }]}>
+            <View style={styles.notesHeader}>
+              <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>WHAT PEOPLE SAID</Text>
+              <Text style={[styles.notesCount, { color: colors.textTertiary }]}>
+                {notes.length} {notes.length === 1 ? 'take' : 'takes'}
+              </Text>
+            </View>
+            <View style={styles.notesList}>
+              {notes.map((note) => {
+                const matchedOption = note.optionId
+                  ? result.options.find((item) => item.id === note.optionId)
+                  : undefined;
+                const optionBadge = matchedOption
+                  ? resultOptionDisplayName(result, matchedOption)
+                  : null;
+                return (
+                  <View
+                    key={note.id}
+                    style={[
+                      styles.noteCard,
+                      { borderColor: colors.border, backgroundColor: colors.surface },
+                    ]}>
+                    {optionBadge ? (
+                      <View
+                        style={[
+                          styles.noteOptionBadge,
+                          { backgroundColor: colors.canvas, borderColor: colors.border },
+                        ]}>
+                        <Text style={[styles.noteOptionLabel, { color: colors.textSecondary }]}>
+                          {optionBadge}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {note.noteText ? (
+                      <Text selectable style={[styles.noteText, { color: colors.text }]}>
+                        {note.noteText}
+                      </Text>
+                    ) : null}
+                    {note.url ? (
+                      <VoiceNotePlayer
+                        durationMs={note.durationMs ?? 0}
+                        id={`result-note-${note.id}`}
+                        uri={note.url}
+                        variant="compact"
+                        waveform={note.waveform}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {parentResult ? (
           <View style={[styles.comparison, { borderTopColor: colors.hairline, borderBottomColor: colors.hairline }]}>
             <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>VERSION SHIFT</Text>
@@ -236,7 +452,20 @@ export default function PerceptionResultsScreen() {
           </View>
         ) : null}
 
-        {result.media.length === 0 ? (
+        {askVoiceNote?.url ? (
+          <View style={styles.askVoiceCardWrap}>
+            <VoiceNotePlayer
+              durationMs={askVoiceNote.durationMs}
+              eyebrow="YOUR VOICE NOTE"
+              id={`result-ask-${askVoiceNote.id}`}
+              uri={askVoiceNote.url}
+              variant="card"
+              waveform={askVoiceNote.waveform}
+            />
+          </View>
+        ) : null}
+
+        {result.media.length === 0 && !hideFallbackAskedCard ? (
           <View style={[styles.contentCard, { borderColor: colors.border, backgroundColor: colors.surface }]}>
             <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>{result.testType === 'ab_choice' ? 'THIS' : 'YOU ASKED'}</Text>
             <Text style={[styles.content, { color: colors.text }]}>{result.contentA}</Text>
@@ -275,6 +504,20 @@ export default function PerceptionResultsScreen() {
           ) : null}
         </View>
       </ScrollView>
+
+      <AskActionSheet
+        ask={sheetTarget}
+        busyAction={busyAction}
+        onChangeStatus={(action) => void handleChangeStatus(action)}
+        onClose={() => {
+          if (!busyAction) setActionsOpen(false);
+        }}
+        onDelete={() => void handleDeleteAsk()}
+        onRevise={() => {
+          setActionsOpen(false);
+          revise();
+        }}
+      />
     </Screen>
   );
 }
@@ -294,7 +537,75 @@ function VersionSignal({ label, result }: { label: string; result: PerceptionRes
 const styles = StyleSheet.create({
   screen: { paddingHorizontal: layout.gutter, paddingTop: space.sm, paddingBottom: space.md },
   scrollContent: { paddingHorizontal: layout.gutter, paddingBottom: space['5xl'] },
-  topBar: { paddingTop: space.sm, flexDirection: 'row', alignItems: 'center' },
+  topBar: {
+    paddingTop: space.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+  },
+  statusBadge: {
+    height: 32,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: space.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statusBadgeText: {
+    ...type.eyebrow,
+    fontSize: 10,
+    lineHeight: 13,
+    letterSpacing: 1.1,
+  },
+  moreButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pausedBanner: {
+    marginTop: space.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.xl,
+    padding: space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.md,
+  },
+  pausedBannerCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  pausedBannerTitle: {
+    ...type.bodyStrong,
+    fontSize: 15,
+    lineHeight: 19,
+  },
+  pausedBannerBody: {
+    ...type.caption,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  resumePill: {
+    height: 36,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resumePillLabel: {
+    ...type.caption,
+    fontWeight: '600',
+  },
+  pressed: { opacity: opacity.pressed },
   hero: { paddingTop: space['2xl'], paddingBottom: space['2xl'] },
   eyebrow: { ...type.eyebrow, marginBottom: space.md },
   headline: { ...type.display, fontSize: 45, lineHeight: 49, maxWidth: 540 },
@@ -314,6 +625,45 @@ const styles = StyleSheet.create({
   optionLabel: { ...type.bodyStrong, flex: 1 },
   optionValue: { ...type.caption },
   contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl },
+  askVoiceCardWrap: { marginBottom: space.md },
+  notesSection: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: space.xl,
+    marginBottom: space['3xl'],
+    gap: space.md,
+  },
+  notesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  notesCount: {
+    ...type.caption,
+  },
+  notesList: {
+    gap: space.sm,
+  },
+  noteCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.xl,
+    padding: space.md,
+    gap: space.sm,
+  },
+  noteOptionBadge: {
+    alignSelf: 'flex-start',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.sm,
+    paddingVertical: 4,
+  },
+  noteOptionLabel: {
+    ...type.eyebrow,
+    fontSize: 10,
+    lineHeight: 13,
+  },
+  noteText: {
+    ...type.body,
+  },
   cardLabel: { ...type.eyebrow, marginBottom: space.sm },
   content: { ...type.body },
   divider: { height: StyleSheet.hairlineWidth, marginVertical: space.xl },

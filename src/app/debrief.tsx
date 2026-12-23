@@ -15,6 +15,7 @@ import Animated, {
   Easing,
   FadeIn,
   FadeOut,
+  cancelAnimation,
   interpolate,
   useAnimatedKeyboard,
   useAnimatedStyle,
@@ -136,6 +137,7 @@ export default function DebriefScreen() {
       duration: reducedMotion ? motion.duration.response : motion.duration.standard,
       easing: Easing.bezier(0.22, 0.72, 0.2, 1),
     }));
+    return () => cancelAnimation(focusProgress);
   }, [focusProgress, noteFocused, reducedMotion]);
 
   useEffect(() => {
@@ -278,6 +280,7 @@ export default function DebriefScreen() {
           accessibilityElementsHidden={noteFocused}
           importantForAccessibility={noteFocused ? 'no-hide-descendants' : 'auto'}
           pointerEvents={noteFocused ? 'none' : 'auto'}
+          renderToHardwareTextureAndroid
           style={[styles.background, backgroundStyle]}>
           <Screen contentStyle={styles.screen}>
           <View style={styles.contentFrame}>
@@ -453,6 +456,7 @@ export default function DebriefScreen() {
             noteY.set(event.nativeEvent.layout.y);
             noteHeight.set(event.nativeEvent.layout.height);
           }}
+          renderToHardwareTextureAndroid
           style={[
             styles.noteComposer,
             { bottom: insets.bottom + 58 + space.lg },

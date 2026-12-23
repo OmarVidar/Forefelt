@@ -67,7 +67,9 @@ export const CommunityMessageRow = memo(function CommunityMessageRow({
   own,
   online,
   grouped,
+  animateEnter = false,
   onLongPress,
+  onOpenImage,
   onRetry,
   onOpenProfile,
   onReaction,
@@ -76,7 +78,9 @@ export const CommunityMessageRow = memo(function CommunityMessageRow({
   own: boolean;
   online: boolean;
   grouped: boolean;
+  animateEnter?: boolean;
   onLongPress: (message: CommunityMessage) => void;
+  onOpenImage: (message: CommunityMessage) => void;
   onRetry: (message: CommunityMessage) => void;
   onOpenProfile: (author: CommunityProfile) => void;
   onReaction: (message: CommunityMessage, emoji: CommunityEmoji) => void;
@@ -89,7 +93,11 @@ export const CommunityMessageRow = memo(function CommunityMessageRow({
 
   return (
     <Animated.View
-      entering={reducedMotion ? undefined : FadeInDown.duration(motion.duration.fast).springify()}
+      entering={
+        animateEnter && !reducedMotion
+          ? FadeInDown.duration(motion.duration.fast).springify()
+          : undefined
+      }
       style={[styles.row, own && styles.rowOwn, grouped && styles.rowGrouped]}>
       {!own ? (
         <Pressable
@@ -160,23 +168,35 @@ export const CommunityMessageRow = memo(function CommunityMessageRow({
           ) : null}
 
           {hasAttachment ? (
-            <Image
-              accessibilityLabel="Shared photo"
-              cachePolicy="memory-disk"
-              contentFit="cover"
-              recyclingKey={message.attachment?.id ?? message.attachment?.url}
-              source={{ uri: message.attachment?.url }}
-              style={[
-                styles.attachment,
-                {
-                  aspectRatio: Math.max(
-                    0.72,
-                    Math.min(1.45, (message.attachment?.width ?? 1) / (message.attachment?.height ?? 1)),
-                  ),
-                },
-              ]}
-              transition={motion.duration.fast}
-            />
+            <Pressable
+              accessibilityHint="Tap to preview photo full screen or hold for message actions"
+              accessibilityLabel="Open shared photo"
+              accessibilityRole="imagebutton"
+              delayLongPress={260}
+              onLongPress={() => onLongPress(message)}
+              onPress={() => {
+                if (message.delivery === 'failed') onRetry(message);
+                else onOpenImage(message);
+              }}
+              style={({ pressed }) => [pressed && styles.attachmentPressed]}>
+              <Image
+                accessibilityLabel="Shared photo"
+                cachePolicy="memory-disk"
+                contentFit="cover"
+                recyclingKey={message.attachment?.id ?? message.attachment?.url}
+                source={{ uri: message.attachment?.url }}
+                style={[
+                  styles.attachment,
+                  {
+                    aspectRatio: Math.max(
+                      0.72,
+                      Math.min(1.45, (message.attachment?.width ?? 1) / (message.attachment?.height ?? 1)),
+                    ),
+                  },
+                ]}
+                transition={motion.duration.fast}
+              />
+            </Pressable>
           ) : null}
 
           {deleted ? (
@@ -259,6 +279,7 @@ const styles = StyleSheet.create({
   mention: { fontWeight: '700', textDecorationLine: 'underline' },
   deleted: { ...type.caption, fontStyle: 'italic', paddingHorizontal: space.xs },
   attachment: { width: 226, maxHeight: 280, borderRadius: radius.md, marginBottom: space.xs },
+  attachmentPressed: { opacity: opacity.pressed },
   replyPreview: { borderLeftWidth: 2, paddingLeft: space.sm, marginBottom: space.xs, opacity: 0.82 },
   replyAuthor: { ...type.caption, fontSize: 12, lineHeight: 15, fontWeight: '700' },
   replyBody: { ...type.caption, fontSize: 12, lineHeight: 15, maxWidth: 210 },

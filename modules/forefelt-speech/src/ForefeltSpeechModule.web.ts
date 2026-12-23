@@ -3,7 +3,9 @@ import { NativeModule } from 'expo';
 import type {
   ForefeltSpeechEvents,
   LiveAudioStartOptions,
+  LiveCallNotificationUpdate,
   SpeechPermissionResult,
+  VoiceNoteRecordingResult,
 } from './ForefeltSpeech.types';
 
 class ForefeltSpeechWebModule extends NativeModule<ForefeltSpeechEvents> {
@@ -35,6 +37,8 @@ class ForefeltSpeechWebModule extends NativeModule<ForefeltSpeechEvents> {
 
   async setLiveCellphoneEffectAsync(): Promise<void> {}
 
+  async updateLiveCallNotificationAsync(_update: LiveCallNotificationUpdate): Promise<void> {}
+
   async playLiveAudioAsync(): Promise<void> {}
 
   async flushLivePlaybackAsync(): Promise<void> {}
@@ -42,6 +46,24 @@ class ForefeltSpeechWebModule extends NativeModule<ForefeltSpeechEvents> {
   async stopLivePlaybackAsync(): Promise<void> {}
 
   async stopLiveAudioAsync(): Promise<void> {}
+
+  async startVoiceNoteRecordingAsync(): Promise<void> {
+    throw new Error('Voice notes are available in the mobile app.');
+  }
+
+  async stopVoiceNoteRecordingAsync(): Promise<VoiceNoteRecordingResult> {
+    throw new Error('Voice notes are available in the mobile app.');
+  }
+
+  async cancelVoiceNoteRecordingAsync(): Promise<void> {}
+
+  async playVoiceNoteAsync(): Promise<void> {}
+
+  async pauseVoiceNoteAsync(): Promise<void> {}
+
+  async seekVoiceNoteAsync(): Promise<void> {}
+
+  async stopVoiceNotePlaybackAsync(): Promise<void> {}
 }
 
 export default new ForefeltSpeechWebModule();

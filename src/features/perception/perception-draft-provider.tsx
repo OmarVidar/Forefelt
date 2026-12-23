@@ -10,9 +10,11 @@ import {
 
 import type {
   LocalPerceptionMedia,
+  LocalPerceptionVoiceNote,
   PerceptionInterpretationResponse,
   RegisteredPerceptionMedia,
 } from '@/features/perception/model';
+import type { AskTopicSlug } from '@/features/social/model';
 
 type PerceptionSubmission = {
   contentA: string;
@@ -20,6 +22,9 @@ type PerceptionSubmission = {
   contextOverride: string | null;
   parentTestId: string | null;
   media: LocalPerceptionMedia[];
+  voiceNote?: LocalPerceptionVoiceNote | null;
+  topic?: AskTopicSlug | null;
+  isAnonymous?: boolean;
   idempotencyKey: string;
 };
 
@@ -41,7 +46,13 @@ export function PerceptionDraftProvider({ children }: PropsWithChildren) {
   const [registeredMedia, setRegisteredMedia] = useState<RegisteredPerceptionMedia[] | null>(null);
 
   const begin = useCallback((input: Omit<PerceptionSubmission, 'idempotencyKey'>) => {
-    setSubmission({ ...input, idempotencyKey: Crypto.randomUUID() });
+    setSubmission({
+      ...input,
+      voiceNote: input.voiceNote ?? null,
+      topic: input.topic ?? null,
+      isAnonymous: Boolean(input.isAnonymous),
+      idempotencyKey: Crypto.randomUUID(),
+    });
     setInterpretation(null);
     setRegisteredMedia(null);
   }, []);

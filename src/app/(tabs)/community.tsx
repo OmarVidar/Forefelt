@@ -1,1883 +1,698 @@
-import * as Crypto from 'expo-crypto';
-import * as ImagePicker from 'expo-image-picker';
-import { BlurTargetView } from 'expo-blur';
-import { useFocusEffect } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Clipboard,
   FlatList,
-  Keyboard,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-  type ScrollViewProps,
-  type ViewProps,
 } from 'react-native';
+import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, {
-  FadeIn,
-  FadeOut,
-  cancelAnimation,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
-import {
-  KeyboardChatScrollView,
-  KeyboardStickyView,
-  useReanimatedKeyboardAnimation,
-} from 'react-native-keyboard-controller';
 
+import ForefeltSpeech from '../../../modules/forefelt-speech';
+import { Button } from '@/components/core/button';
+import { ForefeltHeader } from '@/components/core/forefelt-header';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
+import { fonts, layout, motion, opacity, radius, space, type } from '@/design/tokens';
+import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { CommentsSheet } from '@/features/social/components/comments-sheet';
+import { FeedPostCard } from '@/features/social/components/feed-post-card';
+import { TopicCardsRow } from '@/features/social/components/topic-cards-row';
 import {
-  CommunityComposer,
-  type PendingCommunityImage,
-} from '@/features/community/components/community-composer';
-import { CommunityAvatar } from '@/features/community/components/community-avatar';
-import { CommunityMessageRow } from '@/features/community/components/community-message-row';
-import { useCommunity } from '@/features/community/community-provider';
-import { communityService } from '@/features/community/community-service';
-import type {
-  CommunityChannel,
-  CommunityEmoji,
-  CommunityMessage,
-  CommunityProfile,
-  CommunityReportReason,
-} from '@/features/community/model';
-import { communityEmojis } from '@/features/community/model';
-import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
-import { useForefeltTheme } from '@/design/theme-provider';
+  ASK_TOPICS,
+  type AskTopicSlug,
+  type SocialFeedItem,
+  type TopicSummary,
+} from '@/features/social/model';
+import {
+  castSocialTake,
+  fetchSocialFeed,
+  fetchTopicSummaries,
+  toggleAskLike,
+  toggleFollowUser,
+} from '@/features/social/social-service';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
-import { analytics } from '@/services/analytics';
+import { forefeltApi } from '@/services/forefelt-api';
 
-type PendingSend = {
-  nonce: string;
-  body: string;
-  replyTo: CommunityMessage | null;
-  mentionUserIds: string[];
-  image: PendingCommunityImage | null;
-  attachmentId?: string;
-};
-
-const reportReasons: { label: string; value: CommunityReportReason }[] = [
-  { label: 'Spam or scam', value: 'spam' },
-  { label: 'Harassment', value: 'harassment' },
-  { label: 'Hate or abuse', value: 'hate' },
-  { label: 'Threat or safety concern', value: 'threat' },
-  { label: 'Private information', value: 'private_information' },
-  { label: 'Sexual content', value: 'sexual_content' },
-  { label: 'Something else', value: 'other' },
-];
-
-// The unfocused composer is 56 px plus the 20 px typing-status reserve.
-// Runtime measurement replaces this baseline as soon as richer composer content appears.
-const communityComposerBaseHeight = 76;
-const communityComposerTopInset = 2;
-
-type PendingLatestScroll = {
-  animated: boolean;
-  reason: 'initial' | 'outgoing' | 'incoming' | 'manual';
-  targetNonce?: string;
-};
-
-const preservedReadingPosition = { minIndexForVisible: 0 } as const;
-const minimumLatestProximity = 64;
-const maximumLatestProximity = 160;
-
-const shortDayFormatter = new Intl.DateTimeFormat(undefined, {
-  month: 'short',
-  day: 'numeric',
-});
-
-const fullDayFormatter = new Intl.DateTimeFormat(undefined, {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-});
-
-function sameDay(left: string, right: string) {
-  const first = new Date(left);
-  const second = new Date(right);
-  return first.getFullYear() === second.getFullYear()
-    && first.getMonth() === second.getMonth()
-    && first.getDate() === second.getDate();
-}
-
-function dayLabel(value: string) {
-  const date = new Date(value);
-  const today = new Date();
-  if (
-    date.getFullYear() === today.getFullYear()
-    && date.getMonth() === today.getMonth()
-    && date.getDate() === today.getDate()
-  ) {
-    return 'Today';
-  }
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (
-    date.getFullYear() === yesterday.getFullYear()
-    && date.getMonth() === yesterday.getMonth()
-    && date.getDate() === yesterday.getDate()
-  ) {
-    return 'Yesterday';
-  }
-  return date.getFullYear() === today.getFullYear()
-    ? shortDayFormatter.format(date)
-    : fullDayFormatter.format(date);
-}
-
-function groupedWithOlder(message: CommunityMessage, older?: CommunityMessage) {
-  if (!older || message.author.id !== older.author.id) return false;
-  return Math.abs(new Date(message.createdAt).getTime() - new Date(older.createdAt).getTime()) < 5 * 60_000;
-}
-
-function uniqueMessages(latest: CommunityMessage[], existing: CommunityMessage[]) {
-  const latestIds = new Set(latest.map((message) => message.id));
-  const latestNonces = new Set(latest.map((message) => message.clientNonce));
-  const existingByNonce = new Map(existing.map((message) => [message.clientNonce, message]));
-  const reconciledLatest = latest.map((message) => {
-    const current = existingByNonce.get(message.clientNonce);
-    // Keep the local optimistic timestamp stable when the server acknowledges
-    // the same nonce. Changing its sort key during reconciliation can reorder
-    // adjacent rapid sends even though it is still the same rendered message.
-    return current ? { ...message, createdAt: current.createdAt } : message;
-  });
-  return [
-    ...reconciledLatest,
-    ...existing.filter((message) => !latestIds.has(message.id) && !latestNonces.has(message.clientNonce)),
-  ].sort((left, right) => (
-    new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
-  ));
-}
+type FeedMode = 'for_you' | 'following';
+const PAGE_SIZE = 18;
 
 export default function CommunityScreen() {
-  const { colors } = useForefeltTheme();
+  const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
-  const { status, user } = useEntrySession();
-  const {
-    state,
-    error: communityError,
-    channels,
-    profile,
-    notifications,
-    notificationUnread,
-    presenceByChannel,
-    onlineUsersByChannel,
-    realtimeConnected,
-    refresh,
-    markChannelRead,
-    setChannelNotifications,
-    markNotificationsRead,
-    sendTyping,
-    subscribeToChannel,
-  } = useCommunity();
-  const [preferredChannelId, setPreferredChannelId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<CommunityMessage[]>([]);
-  const [loadingMessages, setLoadingMessages] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
+  const reducedMotion = useReducedMotion();
+  const { status, providers } = useEntrySession();
+  const [mode, setMode] = useState<FeedMode>('for_you');
+  const [selectedTopic, setSelectedTopic] = useState<AskTopicSlug | null>(null);
+  const [topics, setTopics] = useState<TopicSummary[]>([]);
+  const [items, setItems] = useState<SocialFeedItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [messageError, setMessageError] = useState<string | null>(null);
-  const [text, setText] = useState('');
-  const [replyTo, setReplyTo] = useState<CommunityMessage | null>(null);
-  const [editing, setEditing] = useState<CommunityMessage | null>(null);
-  const [pendingImage, setPendingImage] = useState<PendingCommunityImage | null>(null);
-  const [sending, setSending] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  const [mentionSuggestions, setMentionSuggestions] = useState<CommunityProfile[]>([]);
-  const [mentionIds, setMentionIds] = useState<Record<string, string>>({});
-  const [contextMessage, setContextMessage] = useState<CommunityMessage | null>(null);
-  const [reportMessage, setReportMessage] = useState<CommunityMessage | null>(null);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [channelInfoOpen, setChannelInfoOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [memberProfile, setMemberProfile] = useState<CommunityProfile | null>(null);
-  const [memberProfileLoading, setMemberProfileLoading] = useState(false);
-  const [typingMembers, setTypingMembers] = useState<Record<string, string>>({});
-  const [newMessageCount, setNewMessageCount] = useState(0);
-  const [composerContentHeight, setComposerContentHeight] = useState(communityComposerBaseHeight);
-  const [preserveReadingPosition, setPreserveReadingPosition] = useState(false);
-  const listRef = useRef<FlatList<CommunityMessage>>(null);
-  const conversationBlurTargetRef = useRef<View>(null);
-  const focusedRef = useRef(false);
-  const nearBottomRef = useRef(true);
-  const scrollOffsetRef = useRef(0);
-  const listViewportHeightRef = useRef(0);
-  const messageCountRef = useRef(0);
-  const listLayoutReadyRef = useRef(false);
-  const listContentReadyRef = useRef(false);
-  const laidOutLatestNonceRef = useRef<string | null>(null);
-  const pendingLatestScrollRef = useRef<PendingLatestScroll | null>({
-    animated: false,
-    reason: 'initial',
-  });
-  const latestScrollInFlightRef = useRef(false);
-  const knownMessageNoncesRef = useRef(new Set<string>());
-  const loadedChannelIdRef = useRef<string | null>(null);
-  const channelLoadGenerationRef = useRef(0);
-  const realtimeReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mentionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const typingSentRef = useRef(false);
-  const typingExpiryRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const pendingSendsRef = useRef(new Map<string, PendingSend>());
-  const deliveringNoncesRef = useRef(new Set<string>());
-  const keyboard = useReanimatedKeyboardAnimation();
-  const headerHeight = useSharedValue(0);
-
-  const navigationClearance = Platform.OS === 'android'
-    // Actual floating-bar height + the active system-navigation inset + a
-    // small visual gap. This replaces the former worst-case fixed clearance.
-    ? layout.androidFloatingTabBarHeight + Math.max(insets.bottom, space.xs) + space.xxs
-    : layout.tabBarHeight;
-  // Keep tab-bar clearance out of KeyboardChatScrollView's animated extra
-  // padding. The sticky and chat offsets exchange this same measured space,
-  // without assuming one Android navigation-mode inset for every device.
-  const composerKeyboardOffset = useMemo(() => ({
-    closed: -navigationClearance,
-    opened: 0,
-  }), [navigationClearance]);
-
-  const defaultChannel = channels.find((channel) => channel.isDefault) ?? channels[0] ?? null;
-  const selectedChannelId = channels.some((channel) => channel.id === preferredChannelId)
-    ? preferredChannelId
-    : defaultChannel?.id ?? null;
-  const activeChannel = channels.find((channel) => channel.id === selectedChannelId) ?? null;
-  const onlineCount = activeChannel ? presenceByChannel[activeChannel.id] ?? 0 : 0;
-  const onlineUserIds = activeChannel ? onlineUsersByChannel[activeChannel.id] : undefined;
-  const onlineUserIdSet = useMemo(() => new Set(onlineUserIds ?? []), [onlineUserIds]);
+  const [error, setError] = useState<string | null>(null);
+  const [activeCommentPost, setActiveCommentPost] = useState<SocialFeedItem | null>(null);
+  const [menuPost, setMenuPost] = useState<SocialFeedItem | null>(null);
+  const [votingIds, setVotingIds] = useState<Set<string>>(() => new Set());
+  const likingIdsRef = useRef(new Set<string>());
+  const votingIdsRef = useRef(new Set<string>());
+  const requestGenRef = useRef(0);
+  const itemsRef = useRef<SocialFeedItem[]>([]);
 
   useEffect(() => {
-    const shown = Keyboard.addListener('keyboardDidShow', () => setEmojiOpen(false));
-    return () => shown.remove();
-  }, []);
+    itemsRef.current = items;
+  }, [items]);
 
-  const composerListClearance = composerContentHeight
-    + communityComposerTopInset
-    + space.xs
-    + navigationClearance;
-  const headerCollapseStyle = useAnimatedStyle(() => {
-    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
-    return {
-      height: headerHeight.value > 0 ? headerHeight.value * (1 - progress) : undefined,
-      opacity: 1 - progress,
-      transform: [{ translateY: -space.sm * progress }],
-    };
-  });
-
-  const handleComposerLayout = useCallback((event: LayoutChangeEvent) => {
-    const nextHeight = event.nativeEvent.layout.height;
-    if (nextHeight <= 0) return;
-    setComposerContentHeight((current) => Math.abs(nextHeight - current) < 0.5 ? current : nextHeight);
-  }, []);
-
-  const renderChatScrollComponent = useCallback((props: ScrollViewProps) => (
-    <KeyboardChatScrollView
-      {...props}
-      automaticallyAdjustContentInsets={false}
-      automaticallyAdjustKeyboardInsets={false}
-      contentInsetAdjustmentBehavior="never"
-      inverted
-      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
-      keyboardLiftBehavior="whenAtEnd"
-      keyboardShouldPersistTaps="handled"
-      offset={navigationClearance}
-    />
-  ), [navigationClearance]);
-
-  const flushPendingLatestScroll = useCallback((laidOutNonce?: string) => {
-    const pending = pendingLatestScrollRef.current;
-    // A zero offset is the latest edge of this always-inverted list. Waiting for
-    // the target row's layout prevents an early scroll against stale content.
-    if (
-      !pending
-      || (pending.targetNonce && pending.targetNonce !== laidOutNonce)
-      || !listLayoutReadyRef.current
-      || !listContentReadyRef.current
-      || messageCountRef.current === 0
-      || !listRef.current
-    ) return;
-
-    pendingLatestScrollRef.current = null;
-    if (scrollOffsetRef.current <= 1 || latestScrollInFlightRef.current) {
-      return;
-    }
-
-    latestScrollInFlightRef.current = pending.animated;
-    listRef.current.scrollToOffset({ offset: 0, animated: pending.animated });
-  }, []);
-
-  const requestLatestScroll = useCallback((request: PendingLatestScroll, waitForTargetLayout = false) => {
-    nearBottomRef.current = true;
-    setPreserveReadingPosition(false);
-    setNewMessageCount(0);
-    if (waitForTargetLayout) listContentReadyRef.current = false;
-    pendingLatestScrollRef.current = request;
-    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
-  }, [flushPendingLatestScroll]);
-
-  const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    const viewportHeight = event.nativeEvent.layout.height;
-    listViewportHeightRef.current = viewportHeight;
-    listLayoutReadyRef.current = viewportHeight > 0;
-    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
-  }, [flushPendingLatestScroll]);
-
-  const handleListContentSizeChange = useCallback((_width: number, height: number) => {
-    listContentReadyRef.current = height > 0;
-    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
-  }, [flushPendingLatestScroll]);
-
-  const handleLatestMessageLayout = useCallback((clientNonce: string) => {
-    laidOutLatestNonceRef.current = clientNonce;
-    const pending = pendingLatestScrollRef.current;
-    if (!pending?.targetNonce || pending.targetNonce !== clientNonce) return;
-    listContentReadyRef.current = true;
-    messageCountRef.current = Math.max(messageCountRef.current, 1);
-    flushPendingLatestScroll(clientNonce);
-  }, [flushPendingLatestScroll]);
-
-  useEffect(() => {
-    messageCountRef.current = messages.length;
-    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
-  }, [flushPendingLatestScroll, messages.length]);
-
-  useFocusEffect(useCallback(() => {
-    focusedRef.current = true;
-    requestLatestScroll({ animated: false, reason: 'initial' });
-    analytics.track('community_opened');
-    void refresh();
-    return () => {
-      focusedRef.current = false;
-      if (selectedChannelId) sendTyping(selectedChannelId, false);
-    };
-  }, [refresh, requestLatestScroll, selectedChannelId, sendTyping]));
-
-  const loadChannel = useCallback(async (channelId: string) => {
-    const loadGeneration = channelLoadGenerationRef.current + 1;
-    channelLoadGenerationRef.current = loadGeneration;
-    loadedChannelIdRef.current = null;
-    knownMessageNoncesRef.current = new Set();
-    latestScrollInFlightRef.current = false;
-    scrollOffsetRef.current = Number.POSITIVE_INFINITY;
-    messageCountRef.current = 0;
-    listLayoutReadyRef.current = false;
-    listContentReadyRef.current = false;
-    laidOutLatestNonceRef.current = null;
-    pendingLatestScrollRef.current = { animated: false, reason: 'initial' };
-    nearBottomRef.current = true;
-    setPreserveReadingPosition(false);
-    setLoadingMessages(true);
-    setLoadingOlder(false);
-    setMessageError(null);
-    setMessages([]);
-    setHasMore(true);
-    setNewMessageCount(0);
-    setText('');
-    setReplyTo(null);
-    setEditing(null);
-    setPendingImage(null);
-    setMentionSuggestions([]);
-    setEmojiOpen(false);
-    try {
-      const next = await communityService.messages({ channelId, limit: 30 });
-      if (loadGeneration !== channelLoadGenerationRef.current) return;
-      knownMessageNoncesRef.current = new Set(next.map((message) => message.clientNonce));
-      pendingLatestScrollRef.current = {
-        animated: false,
-        reason: 'initial',
-        targetNonce: next[0]?.clientNonce,
-      };
-      loadedChannelIdRef.current = channelId;
-      setMessages(next);
-      setHasMore(next.length === 30);
-      if (next[0]) await markChannelRead(channelId, next[0].id);
-      else await markChannelRead(channelId);
-    } catch (caught) {
-      if (loadGeneration !== channelLoadGenerationRef.current) return;
-      setMessageError(caught instanceof Error ? caught.message : 'Messages couldn’t load.');
-    } finally {
-      if (loadGeneration === channelLoadGenerationRef.current) setLoadingMessages(false);
-    }
-  }, [markChannelRead]);
-
-  useEffect(() => {
-    if (state !== 'ready' || !selectedChannelId) return;
-    let active = true;
-    queueMicrotask(() => {
-      if (active) void loadChannel(selectedChannelId);
-    });
-    return () => {
-      active = false;
-    };
-  }, [loadChannel, selectedChannelId, state]);
-
-  const reloadLatest = useCallback(async (channelId: string) => {
-    if (loadedChannelIdRef.current !== channelId) return;
-    try {
-      const latest = await communityService.messages({ channelId, limit: 30 });
-      if (loadedChannelIdRef.current !== channelId) return;
-
-      const newMessages = latest.filter((message) => (
-        !knownMessageNoncesRef.current.has(message.clientNonce)
-      ));
-      latest.forEach((message) => knownMessageNoncesRef.current.add(message.clientNonce));
-
-      const wasFollowingLatest = nearBottomRef.current;
-      if (focusedRef.current && newMessages.length > 0 && latest[0]) {
-        if (wasFollowingLatest) {
-          requestLatestScroll({
-            animated: true,
-            reason: 'incoming',
-            targetNonce: latest[0].clientNonce,
-          }, true);
-        } else {
-          setNewMessageCount((count) => count + newMessages.length);
-        }
-      }
-
-      setMessages((current) => uniqueMessages(latest, current));
-      if (focusedRef.current && wasFollowingLatest && latest[0]) {
-        await markChannelRead(channelId, latest[0].id);
-      }
-    } catch {
-      // The channel's next reconnect or foreground refresh will reconcile state.
-    }
-  }, [markChannelRead, requestLatestScroll]);
-
-  useEffect(() => {
-    if (!selectedChannelId) return;
-    return subscribeToChannel(selectedChannelId, (event) => {
-      if (event.kind === 'typing') {
-        const existing = typingExpiryRef.current.get(event.userId);
-        if (existing) clearTimeout(existing);
-        setTypingMembers((current) => {
-          const next = { ...current };
-          if (event.typing) next[event.userId] = event.displayName;
-          else delete next[event.userId];
-          return next;
-        });
-        if (event.typing) {
-          const timer = setTimeout(() => {
-            setTypingMembers((current) => {
-              const next = { ...current };
-              delete next[event.userId];
-              return next;
-            });
-            typingExpiryRef.current.delete(event.userId);
-          }, 2_800);
-          typingExpiryRef.current.set(event.userId, timer);
-        }
-        return;
-      }
-
-      if (realtimeReloadTimer.current) clearTimeout(realtimeReloadTimer.current);
-      realtimeReloadTimer.current = setTimeout(() => void reloadLatest(selectedChannelId), 90);
-    });
-  }, [reloadLatest, selectedChannelId, subscribeToChannel]);
-
-  useEffect(() => () => {
-    if (realtimeReloadTimer.current) clearTimeout(realtimeReloadTimer.current);
-    if (mentionTimer.current) clearTimeout(mentionTimer.current);
-    if (typingTimer.current) clearTimeout(typingTimer.current);
-    typingExpiryRef.current.forEach(clearTimeout);
-  }, []);
-
-  const loadOlder = useCallback(async () => {
-    if (!selectedChannelId || loadingOlder || loadingMessages || !hasMore) return;
-    const channelId = selectedChannelId;
-    const oldest = messages.at(-1);
-    if (!oldest) return;
-    setLoadingOlder(true);
-    try {
-      const older = await communityService.messages({
-        channelId,
-        before: { createdAt: oldest.createdAt, id: oldest.id },
-        limit: 30,
-      });
-      if (loadedChannelIdRef.current !== channelId) return;
-      older.forEach((message) => knownMessageNoncesRef.current.add(message.clientNonce));
-      setMessages((current) => uniqueMessages(current, older));
-      setHasMore(older.length === 30);
-    } catch (caught) {
-      setMessageError(caught instanceof Error ? caught.message : 'Older messages couldn’t load.');
-    } finally {
-      setLoadingOlder(false);
-    }
-  }, [hasMore, loadingMessages, loadingOlder, messages, selectedChannelId]);
-
-  const onRefresh = useCallback(async () => {
-    if (!selectedChannelId) return;
-    setRefreshing(true);
-    await Promise.all([refresh(), reloadLatest(selectedChannelId)]);
-    setRefreshing(false);
-  }, [refresh, reloadLatest, selectedChannelId]);
-
-  const updateTyping = useCallback((nextText: string) => {
-    if (!selectedChannelId || editing) return;
-    const active = Boolean(nextText.trim());
-    if (active && !typingSentRef.current) {
-      typingSentRef.current = true;
-      sendTyping(selectedChannelId, true);
-    }
-    if (typingTimer.current) clearTimeout(typingTimer.current);
-    typingTimer.current = setTimeout(() => {
-      if (typingSentRef.current) sendTyping(selectedChannelId, false);
-      typingSentRef.current = false;
-    }, 1_600);
-  }, [editing, selectedChannelId, sendTyping]);
-
-  const handleTextChange = useCallback((nextText: string) => {
-    setText(nextText);
-    updateTyping(nextText);
-    if (mentionTimer.current) clearTimeout(mentionTimer.current);
-    const match = nextText.match(/@([\p{L}\p{N}_-]*)$/u);
-    if (!match || !selectedChannelId || editing) {
-      setMentionSuggestions([]);
-      return;
-    }
-    mentionTimer.current = setTimeout(() => {
-      void communityService.searchMembers(selectedChannelId, match[1] ?? '')
-        .then(setMentionSuggestions)
-        .catch(() => setMentionSuggestions([]));
-    }, 170);
-  }, [editing, selectedChannelId, updateTyping]);
-
-  const chooseMention = useCallback((member: CommunityProfile) => {
-    const token = member.username ?? member.displayName.replace(/\s+/gu, '_');
-    setText((current) => current.replace(/@[\p{L}\p{N}_-]*$/u, `@${token} `));
-    setMentionIds((current) => ({ ...current, [token.toLocaleLowerCase()]: member.id }));
-    setMentionSuggestions([]);
-    selectionHaptic();
-  }, []);
-
-  const pickPhoto = useCallback(async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync(false);
-    if (!permission.granted) {
-      Alert.alert('Photo access is off', 'Allow photo access in Settings to share an image with the community.');
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.82,
-      allowsEditing: false,
-      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-    });
-    const asset = result.assets?.[0];
-    if (result.canceled || !asset) return;
-    if (asset.fileSize && asset.fileSize > 10_485_760) {
-      Alert.alert('Photo is too large', 'Choose an image smaller than 10 MB.');
-      return;
-    }
-    setPendingImage({
-      uri: asset.uri,
-      mimeType: asset.mimeType ?? null,
-      width: asset.width,
-      height: asset.height,
-    });
-    transitionHaptic();
-  }, []);
-
-  const makeOptimisticMessage = useCallback((pending: PendingSend): CommunityMessage => ({
-    id: `optimistic:${pending.nonce}`,
-    channelId: selectedChannelId ?? '',
-    body: pending.body,
-    createdAt: new Date().toISOString(),
-    editedAt: null,
-    deletedAt: null,
-    clientNonce: pending.nonce,
-    mentionUserIds: pending.mentionUserIds,
-    author: profile ?? {
-      id: user?.id ?? '',
-      displayName: 'You',
-      username: null,
-      avatarUrl: null,
-      role: 'member',
-    },
-    replyTo: pending.replyTo ? {
-      id: pending.replyTo.id,
-      body: pending.replyTo.body,
-      deleted: Boolean(pending.replyTo.deletedAt),
-      authorName: pending.replyTo.author.displayName,
-    } : null,
-    attachment: pending.image ? {
-      id: `local:${pending.nonce}`,
-      objectPath: '',
-      kind: 'image',
-      mimeType: pending.image.mimeType ?? 'image/jpeg',
-      width: pending.image.width,
-      height: pending.image.height,
-      url: pending.image.uri,
-    } : null,
-    reactions: [],
-    delivery: 'sending',
-  }), [profile, selectedChannelId, user?.id]);
-
-  const deliver = useCallback(async (pending: PendingSend, addOptimistic: boolean) => {
-    if (!selectedChannelId || !user) return;
-    if (deliveringNoncesRef.current.has(pending.nonce)) return;
-    deliveringNoncesRef.current.add(pending.nonce);
-    if (addOptimistic) {
-      knownMessageNoncesRef.current.add(pending.nonce);
-      // Sending is an explicit request to follow the new message, even when the
-      // user was reading older history. The coordinator waits for this exact row
-      // and issues at most one animated move to the inverted list's zero edge.
-      requestLatestScroll({
-        animated: true,
-        reason: 'outgoing',
-        targetNonce: pending.nonce,
-      }, true);
-      setMessages((current) => [makeOptimisticMessage(pending), ...current]);
-    } else {
-      setMessages((current) => current.map((message) => (
-        message.clientNonce === pending.nonce ? { ...message, delivery: 'sending' } : message
-      )));
-    }
-    pendingSendsRef.current.set(pending.nonce, pending);
-
-    try {
-      let attachmentId = pending.attachmentId;
-      if (pending.image && !attachmentId) {
-        const attachment = await communityService.uploadImage({
-          userId: user.id,
-          ...pending.image,
-        });
-        attachmentId = attachment.id;
-        pending.attachmentId = attachment.id;
-        pendingSendsRef.current.set(pending.nonce, pending);
-      }
-
-      const delivered = await communityService.sendMessage({
-        channelId: selectedChannelId,
-        body: pending.body,
-        clientNonce: pending.nonce,
-        replyToId: pending.replyTo?.id,
-        mentionUserIds: pending.mentionUserIds,
-        attachmentId,
-      });
-      setMessages((current) => uniqueMessages([delivered], current));
-      pendingSendsRef.current.delete(pending.nonce);
-      await markChannelRead(selectedChannelId, delivered.id);
-      analytics.track('community_message_sent', {
-        has_attachment: Boolean(pending.image),
-        is_reply: Boolean(pending.replyTo),
-      });
-      confirmationHaptic();
-    } catch (caught) {
-      setMessages((current) => current.map((message) => (
-        message.clientNonce === pending.nonce ? { ...message, delivery: 'failed' } : message
-      )));
-      setMessageError(caught instanceof Error ? caught.message : 'Message didn’t send. Tap it to retry.');
-    } finally {
-      deliveringNoncesRef.current.delete(pending.nonce);
-    }
-  }, [makeOptimisticMessage, markChannelRead, requestLatestScroll, selectedChannelId, user]);
-
-  const submit = useCallback(async () => {
-    if (!selectedChannelId || sending) return;
-    if (editing) {
-      const clean = text.trim();
-      if (!clean && !editing.attachment) return;
-      setSending(true);
+  const loadFeed = useCallback(
+    async (kind: 'initial' | 'refresh' = 'initial') => {
+      if (status !== 'authenticated') return;
+      const gen = ++requestGenRef.current;
+      if (kind === 'initial') setLoading(true);
+      else setRefreshing(true);
+      setError(null);
       try {
-        const updated = await communityService.editMessage(editing.id, clean);
-        setMessages((current) => current.map((message) => message.id === updated.id ? updated : message));
-        setText('');
-        setEditing(null);
-        confirmationHaptic();
+        const [nextItems, nextTopics] = await Promise.all([
+          fetchSocialFeed({ mode, topic: selectedTopic, limit: PAGE_SIZE }),
+          fetchTopicSummaries(),
+        ]);
+        if (gen !== requestGenRef.current) return;
+        setItems(nextItems);
+        setTopics(nextTopics);
+        setHasMore(nextItems.length >= PAGE_SIZE);
       } catch (caught) {
-        setMessageError(caught instanceof Error ? caught.message : 'Message couldn’t be edited.');
+        if (gen !== requestGenRef.current) return;
+        setError(caught instanceof Error ? caught.message : 'Couldn’t load the feed.');
       } finally {
-        setSending(false);
+        if (gen === requestGenRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-      return;
-    }
-
-    const clean = text.trim();
-    if (!clean && !pendingImage) return;
-    const normalizedText = clean.toLocaleLowerCase();
-    const mentionedIds = Object.entries(mentionIds)
-      .filter(([token]) => normalizedText.includes(`@${token}`))
-      .map(([, id]) => id);
-    const pending: PendingSend = {
-      nonce: Crypto.randomUUID(),
-      body: clean,
-      replyTo,
-      mentionUserIds: mentionedIds,
-      image: pendingImage,
-    };
-    setText('');
-    setReplyTo(null);
-    setPendingImage(null);
-    setMentionIds({});
-    setMentionSuggestions([]);
-    setEmojiOpen(false);
-    if (typingSentRef.current) sendTyping(selectedChannelId, false);
-    typingSentRef.current = false;
-    void deliver(pending, true);
-  }, [deliver, editing, mentionIds, pendingImage, replyTo, selectedChannelId, sendTyping, sending, text]);
-
-  const retryMessage = useCallback((message: CommunityMessage) => {
-    const pending = pendingSendsRef.current.get(message.clientNonce);
-    setContextMessage(null);
-    if (pending) void deliver(pending, false);
-  }, [deliver]);
-
-  const toggleReaction = useCallback(async (message: CommunityMessage, emoji: CommunityEmoji) => {
-    if (message.id.startsWith('optimistic:') || message.deletedAt) return;
-    setMessages((current) => current.map((item) => {
-      if (item.id !== message.id) return item;
-      const existing = item.reactions.find((reaction) => reaction.emoji === emoji);
-      const reactions = existing
-        ? item.reactions
-          .map((reaction) => reaction.emoji === emoji
-            ? {
-              ...reaction,
-              count: reaction.count + (reaction.reactedByMe ? -1 : 1),
-              reactedByMe: !reaction.reactedByMe,
-            }
-            : reaction)
-          .filter((reaction) => reaction.count > 0)
-        : [...item.reactions, { emoji, count: 1, reactedByMe: true }];
-      return { ...item, reactions };
-    }));
-    selectionHaptic();
-    try {
-      const result = await communityService.toggleReaction(message.id, emoji);
-      setMessages((current) => current.map((item) => item.id === message.id ? result.message : item));
-      if (result.active) analytics.track('community_reaction_added');
-    } catch {
-      if (selectedChannelId) void reloadLatest(selectedChannelId);
-    }
-  }, [reloadLatest, selectedChannelId]);
-
-  const beginReply = useCallback((message: CommunityMessage) => {
-    setContextMessage(null);
-    setEditing(null);
-    setReplyTo(message);
-    setEmojiOpen(false);
-    transitionHaptic();
-  }, []);
-
-  const beginEdit = useCallback((message: CommunityMessage) => {
-    setContextMessage(null);
-    setReplyTo(null);
-    setPendingImage(null);
-    setEditing(message);
-    setText(message.body);
-    setEmojiOpen(false);
-  }, []);
-
-  const deleteMessage = useCallback((message: CommunityMessage) => {
-    setContextMessage(null);
-    Alert.alert('Remove this message?', 'It will remain in the conversation as “Message removed.”', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          void communityService.deleteMessage(message.id)
-            .then((deleted) => {
-              setMessages((current) => current.map((item) => item.id === deleted.id ? deleted : item));
-            })
-            .catch((caught) => setMessageError(caught instanceof Error ? caught.message : 'Message couldn’t be removed.'));
-        },
-      },
-    ]);
-  }, []);
-
-  const openMemberProfile = useCallback((member: CommunityProfile) => {
-    setProfileOpen(true);
-    setMemberProfileLoading(true);
-    setMemberProfile(member);
-    void communityService.profile(member.id)
-      .then(setMemberProfile)
-      .catch(() => undefined)
-      .finally(() => setMemberProfileLoading(false));
-  }, []);
-
-  const toggleBlock = useCallback(() => {
-    if (!memberProfile || memberProfile.id === user?.id) return;
-    const willBlock = !memberProfile.isBlocked;
-    Alert.alert(
-      willBlock ? `Block ${memberProfile.displayName}?` : `Unblock ${memberProfile.displayName}?`,
-      willBlock ? 'You won’t see each other’s messages in Community.' : 'You’ll be able to see each other’s messages again.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: willBlock ? 'Block' : 'Unblock',
-          style: willBlock ? 'destructive' : 'default',
-          onPress: () => {
-            void communityService.toggleBlock(memberProfile.id).then((blocked) => {
-              setMemberProfile((current) => current ? { ...current, isBlocked: blocked } : current);
-              if (selectedChannelId) void loadChannel(selectedChannelId);
-            });
-          },
-        },
-      ],
-    );
-  }, [loadChannel, memberProfile, selectedChannelId, user?.id]);
-
-  const submitReport = useCallback((reason: CommunityReportReason) => {
-    const message = reportMessage;
-    setReportMessage(null);
-    if (!message) return;
-    void communityService.reportMessage(message.id, reason)
-      .then(() => {
-        analytics.track('community_report_submitted');
-        Alert.alert('Report received', 'Thanks for helping keep Community thoughtful and safe.');
-      })
-      .catch((caught) => setMessageError(caught instanceof Error ? caught.message : 'The report couldn’t be sent.'));
-  }, [reportMessage]);
-
-  const chooseChannel = useCallback((channel: CommunityChannel) => {
-    if (channel.id === selectedChannelId) return;
-    selectionHaptic();
-    analytics.track('community_channel_changed');
-    setPreferredChannelId(channel.id);
-  }, [selectedChannelId]);
-
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offset = Math.max(0, event.nativeEvent.contentOffset.y);
-    const viewportHeight = event.nativeEvent.layoutMeasurement.height || listViewportHeightRef.current;
-    const latestProximity = Math.min(
-      maximumLatestProximity,
-      Math.max(minimumLatestProximity, viewportHeight * 0.15),
-    );
-    const nearBottom = offset <= latestProximity;
-    scrollOffsetRef.current = offset;
-
-    if (latestScrollInFlightRef.current) {
-      if (!nearBottom) return;
-      const reachedLatestRegion = !nearBottomRef.current;
-      nearBottomRef.current = true;
-      setPreserveReadingPosition(false);
-      if (reachedLatestRegion) setNewMessageCount(0);
-      if (reachedLatestRegion && selectedChannelId && messages[0]) {
-        void markChannelRead(selectedChannelId, messages[0].id);
-      }
-      if (offset <= 1) latestScrollInFlightRef.current = false;
-      return;
-    }
-
-    if (nearBottom !== nearBottomRef.current) {
-      setPreserveReadingPosition(!nearBottom);
-      if (nearBottom && selectedChannelId && messages[0]) {
-        setNewMessageCount(0);
-        void markChannelRead(selectedChannelId, messages[0].id);
-      }
-    }
-    nearBottomRef.current = nearBottom;
-  }, [markChannelRead, messages, selectedChannelId]);
-
-  const handleScrollBeginDrag = useCallback(() => {
-    // A direct drag always wins over an in-progress automatic move.
-    latestScrollInFlightRef.current = false;
-    pendingLatestScrollRef.current = null;
-  }, []);
-
-  const handleScrollSettled = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    latestScrollInFlightRef.current = false;
-    handleScroll(event);
-    flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
-  }, [flushPendingLatestScroll, handleScroll]);
-
-  const keyExtractor = useCallback(
-    (message: CommunityMessage) => `${message.author.id}:${message.clientNonce}`,
-    [],
+    },
+    [mode, selectedTopic, status],
   );
 
-  const handleMessageLongPress = useCallback((item: CommunityMessage) => {
-    if (item.delivery === 'failed') retryMessage(item);
-    else setContextMessage(item);
-  }, [retryMessage]);
+  const loadMore = useCallback(async () => {
+    if (status !== 'authenticated' || loading || refreshing || loadingMore || !hasMore) return;
+    const last = itemsRef.current[itemsRef.current.length - 1];
+    if (!last) return;
+    const gen = requestGenRef.current;
+    setLoadingMore(true);
+    try {
+      const page = await fetchSocialFeed({
+        mode,
+        topic: selectedTopic,
+        limit: PAGE_SIZE,
+        cursorCreatedAt: last.createdAt,
+        cursorId: last.id,
+      });
+      if (gen !== requestGenRef.current) return;
+      setItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...page.filter((x) => !seen.has(x.id))];
+      });
+      setHasMore(page.length >= PAGE_SIZE);
+    } catch {
+      // Quietly preserve loaded items on pagination hiccup.
+    } finally {
+      if (gen === requestGenRef.current) setLoadingMore(false);
+    }
+  }, [hasMore, loading, loadingMore, mode, refreshing, selectedTopic, status]);
 
-  const handleMessageReaction = useCallback((item: CommunityMessage, emoji: CommunityEmoji) => {
-    void toggleReaction(item, emoji);
-  }, [toggleReaction]);
+  useFocusEffect(
+    useCallback(() => {
+      if (status !== 'authenticated') return undefined;
+      void loadFeed(itemsRef.current.length > 0 ? 'refresh' : 'initial');
+      return () => {
+        void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+      };
+    }, [loadFeed, status]),
+  );
 
-  const renderTimelineItem = useCallback(({ item, index }: { item: CommunityMessage; index: number }) => {
-    const older = messages[index + 1];
-    const showDay = !older || !sameDay(item.createdAt, older.createdAt);
-    return (
-      <CommunityTimelineItem
-        dayText={showDay ? dayLabel(item.createdAt) : null}
-        grouped={groupedWithOlder(item, older)}
-        isLatest={index === 0}
-        message={item}
-        onLatestLayout={handleLatestMessageLayout}
-        onLongPress={handleMessageLongPress}
-        onOpenProfile={openMemberProfile}
-        onReaction={handleMessageReaction}
-        onRetry={retryMessage}
-        online={onlineUserIdSet.has(item.author.id)}
-        own={item.author.id === user?.id}
-      />
+  const handleVote = useCallback(async (post: SocialFeedItem, optionId: string) => {
+    if (votingIdsRef.current.has(post.id) || post.myOptionId || post.author.isMe) return;
+    votingIdsRef.current.add(post.id);
+    setVotingIds(new Set(votingIdsRef.current));
+    selectionHaptic();
+    try {
+      const outcome = await castSocialTake({ testId: post.id, optionId });
+      confirmationHaptic();
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === post.id
+            ? {
+                ...item,
+                myOptionId: outcome.myOptionId ?? optionId,
+                takesCount: outcome.takesCount,
+                resultsRevealed: true,
+                results: outcome.results,
+              }
+            : item,
+        ),
+      );
+      if (outcome.accepted) {
+        setTopics((prev) =>
+          prev.map((t) =>
+            t.slug === post.topic ? { ...t, takesCount: t.takesCount + 1 } : t,
+          ),
+        );
+      }
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : '';
+      if (message.toLowerCase().includes('adult profile required')) {
+        router.push('/auth/profile');
+      } else {
+        Alert.alert('Couldn’t save your take', message || 'Try again in a moment.');
+      }
+    } finally {
+      votingIdsRef.current.delete(post.id);
+      setVotingIds(new Set(votingIdsRef.current));
+    }
+  }, []);
+
+  const handleToggleLike = useCallback(async (post: SocialFeedItem) => {
+    if (likingIdsRef.current.has(post.id)) return;
+    likingIdsRef.current.add(post.id);
+    const prevLiked = post.likedByMe;
+    const prevCount = post.likesCount;
+
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === post.id
+          ? {
+              ...item,
+              likedByMe: !prevLiked,
+              likesCount: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
+            }
+          : item,
+      ),
     );
-  }, [
-    handleLatestMessageLayout,
-    handleMessageLongPress,
-    handleMessageReaction,
-    messages,
-    onlineUserIdSet,
-    openMemberProfile,
-    retryMessage,
-    user?.id,
-  ]);
+
+    try {
+      const updated = await toggleAskLike(post.id);
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === post.id
+            ? { ...item, likedByMe: updated.liked, likesCount: updated.likesCount }
+            : item,
+        ),
+      );
+    } catch {
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === post.id
+            ? { ...item, likedByMe: prevLiked, likesCount: prevCount }
+            : item,
+        ),
+      );
+    } finally {
+      likingIdsRef.current.delete(post.id);
+    }
+  }, []);
+
+  const handleFollowFromMenu = useCallback(async (post: SocialFeedItem) => {
+    const targetId = post.author.userId;
+    if (!targetId || post.author.isMe || post.author.isAnonymous) return;
+    setMenuPost(null);
+    try {
+      const result = await toggleFollowUser(targetId);
+      confirmationHaptic();
+      setItems((prev) => {
+        const updated = prev.map((item) =>
+          item.author.userId === targetId
+            ? { ...item, author: { ...item.author, isFollowing: result.following } }
+            : item,
+        );
+        return mode === 'following' && !result.following
+          ? updated.filter((item) => item.author.userId !== targetId)
+          : updated;
+      });
+    } catch {
+      Alert.alert('Couldn’t update follow', 'Try again in a moment.');
+    }
+  }, [mode]);
+
+  const handleReportFromMenu = useCallback(async (post: SocialFeedItem) => {
+    setMenuPost(null);
+    try {
+      await forefeltApi.reportPerceptionTest(post.id, 'other');
+      setItems((prev) => prev.filter((item) => item.id !== post.id));
+      confirmationHaptic();
+    } catch {
+      Alert.alert('Couldn’t submit report', 'Try again in a moment.');
+    }
+  }, []);
+
+  const selectedTopicTitle = useMemo(() => {
+    if (!selectedTopic) return null;
+    return ASK_TOPICS.find((t) => t.slug === selectedTopic)?.title ?? null;
+  }, [selectedTopic]);
+
+  const listHeader = useMemo(
+    () => (
+      <View>
+        <TopicCardsRow
+          onSelectTopic={setSelectedTopic}
+          selectedTopic={selectedTopic}
+          topics={topics}
+        />
+        {selectedTopicTitle ? (
+          <View style={[styles.topicFilterBar, { borderBottomColor: colors.hairline }]}>
+            <Text style={[styles.topicFilterText, { color: colors.textSecondary }]}>
+              Topic · <Text style={{ color: colors.text }}>{selectedTopicTitle}</Text>
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => {
+                selectionHaptic();
+                setSelectedTopic(null);
+              }}>
+              <Text style={[styles.topicClearText, { color: colors.accent }]}>Show all</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={[styles.sectionHairline, { backgroundColor: colors.hairline }]} />
+        )}
+      </View>
+    ),
+    [colors.accent, colors.hairline, colors.text, colors.textSecondary, selectedTopic, selectedTopicTitle, topics],
+  );
 
   if (status !== 'authenticated') {
-    return <CommunitySignIn />;
-  }
-
-  if (state === 'loading' || state === 'idle') {
-    return <CommunityLoading />;
-  }
-
-  if (state === 'error') {
     return (
-      <Screen edges={['top', 'left', 'right']} contentStyle={styles.centerScreen}>
-        <View style={[styles.errorMark, { backgroundColor: colors.surface }]}>
-          <ForefeltIcon color={colors.text} name={icons.tabCommunity} size={30} />
+      <Screen edges={['top', 'left', 'right']}>
+        <ForefeltHeader showAvatar={false} showInbox={false} wordmark />
+        <View style={styles.authGate}>
+          <Text style={[styles.authTitle, { color: colors.text }]}>Real takes from real people.</Text>
+          <Text style={[styles.authBody, { color: colors.textSecondary }]}>
+            Sign in to explore asks, weigh in on photos and voice notes, and follow people you trust.
+          </Text>
+          {providers.apple || providers.google || providers.email ? (
+            <AuthOptions includeGuest={false} />
+          ) : null}
         </View>
-        <Text style={[styles.stateTitle, { color: colors.text }]}>Community is almost ready.</Text>
-        <Text style={[styles.stateBody, { color: colors.textSecondary }]}>
-          {communityError ?? 'We couldn’t connect to the community right now.'}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => void refresh()}
-          style={({ pressed }) => [styles.retry, { backgroundColor: colors.inverse }, pressed && styles.pressed]}>
-          <Text style={[styles.retryLabel, { color: colors.inverseText }]}>Try again</Text>
-        </Pressable>
       </Screen>
     );
   }
 
   return (
-    <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-      <View style={styles.keyboardFrame}>
-        <Animated.View style={[styles.headerClip, headerCollapseStyle]}>
-          <View
-            onLayout={(event) => {
-              const nextHeight = event.nativeEvent.layout.height;
-              if (nextHeight > 0) headerHeight.set(nextHeight);
-            }}
-            style={[styles.header, { borderBottomColor: colors.hairline }]}>
-          <View style={styles.titleRow}>
-            <View>
-              <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>FOREFELT</Text>
-              <Text style={[styles.title, { color: colors.text }]}>Community</Text>
-            </View>
+    <Screen edges={['top', 'left', 'right']}>
+      <ForefeltHeader wordmark />
+
+      <View style={[styles.tabRow, { borderBottomColor: colors.hairline }]}>
+        {(['for_you', 'following'] as const).map((tabKey) => {
+          const active = mode === tabKey;
+          const label = tabKey === 'for_you' ? 'For you' : 'Following';
+          return (
             <Pressable
-              accessibilityLabel={`Community notifications${notificationUnread ? `, ${notificationUnread} unread` : ''}`}
-              accessibilityRole="button"
+              key={tabKey}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
               onPress={() => {
-                setNotificationsOpen(true);
-                void markNotificationsRead();
+                selectionHaptic();
+                if (active) {
+                  void loadFeed('refresh');
+                  return;
+                }
+                setItems([]);
+                setLoading(true);
+                setMode(tabKey);
               }}
-              style={({ pressed }) => [
-                styles.notificationButton,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-                pressed && styles.pressed,
-              ]}>
-              <ForefeltIcon color={colors.text} name={icons.bell} size={20} />
-              {notificationUnread > 0 ? (
-                <View style={[styles.notificationBadge, { backgroundColor: colors.inverse }]}>
-                  <Text style={[styles.notificationBadgeText, { color: colors.inverseText }]}>
-                    {notificationUnread > 9 ? '9+' : notificationUnread}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
-          </View>
-
-          <ScrollView
-            contentContainerStyle={styles.channelRail}
-            horizontal
-            showsHorizontalScrollIndicator={false}>
-            {channels.map((channel) => {
-              const selected = channel.id === selectedChannelId;
-              return (
-                <Pressable
-                  accessibilityLabel={`${channel.name}${channel.unreadCount ? `, ${channel.unreadCount} unread` : ''}`}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  key={channel.id}
-                  onPress={() => chooseChannel(channel)}
-                  style={({ pressed }) => [
-                    styles.channelChip,
-                    {
-                      backgroundColor: selected ? colors.inverse : colors.surface,
-                      borderColor: selected ? colors.inverse : colors.border,
-                    },
-                    pressed && styles.pressed,
-                  ]}>
-                  <Text style={[styles.hash, { color: selected ? colors.inverseText : colors.textTertiary }]}>#</Text>
-                  <Text style={[styles.channelChipLabel, { color: selected ? colors.inverseText : colors.text }]}>
-                    {channel.name.replace(' Chat', '')}
-                  </Text>
-                  {channel.unreadCount > 0 ? (
-                    <View style={[
-                      styles.unreadDot,
-                      { backgroundColor: selected ? colors.inverseText : colors.text },
-                    ]} />
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          {activeChannel ? (
-            <Pressable
-              accessibilityHint="Opens channel details and notification preferences"
-              accessibilityLabel={`${activeChannel.name} details`}
-              accessibilityRole="button"
-              onPress={() => setChannelInfoOpen(true)}
-              style={({ pressed }) => [styles.channelHeader, pressed && styles.headerPressed]}>
-              <View style={styles.channelCopy}>
-                <Text style={[styles.channelName, { color: colors.text }]}>{activeChannel.name}</Text>
-                <Text numberOfLines={1} style={[styles.channelDescription, { color: colors.textSecondary }]}>
-                  {activeChannel.description}
-                </Text>
-              </View>
-              <View style={styles.liveCount}>
-                <View style={[
-                  styles.liveDot,
-                  { backgroundColor: realtimeConnected ? '#71C497' : colors.textTertiary },
-                ]} />
-                <Text style={[styles.liveLabel, { color: colors.textTertiary }]}>
-                  {onlineCount > 0 ? `${onlineCount} online` : `${activeChannel.memberCount} members`}
-                </Text>
-              </View>
-            </Pressable>
-          ) : null}
-          </View>
-        </Animated.View>
-
-        <BlurTargetView ref={conversationBlurTargetRef} style={styles.timeline}>
-          {loadingMessages ? (
-            <MessageSkeleton />
-          ) : messageError && messages.length === 0 ? (
-            <View style={styles.timelineState}>
-              <Text style={[styles.timelineStateTitle, { color: colors.text }]}>The room is quiet for a moment.</Text>
-              <Text style={[styles.timelineStateBody, { color: colors.textSecondary }]}>{messageError}</Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => selectedChannelId && void loadChannel(selectedChannelId)}
-                style={({ pressed }) => [styles.inlineRetry, pressed && styles.pressed]}>
-                <Text style={[styles.inlineRetryLabel, { color: colors.text }]}>Reconnect</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <FlatList
-              ref={listRef}
-              contentContainerStyle={[
-                styles.messageList,
-                { paddingTop: space.md + composerListClearance },
-                messages.length === 0 && styles.messageListEmpty,
-              ]}
-              data={messages}
-              initialNumToRender={16}
-              inverted
-              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
-              keyboardShouldPersistTaps="handled"
-              keyExtractor={keyExtractor}
-              ListEmptyComponent={<CommunityEmpty channel={activeChannel} />}
-              ListFooterComponent={loadingOlder ? <ActivityIndicator color={colors.textSecondary} style={styles.olderLoader} /> : null}
-              maintainVisibleContentPosition={preserveReadingPosition ? preservedReadingPosition : undefined}
-              maxToRenderPerBatch={8}
-              onContentSizeChange={handleListContentSizeChange}
-              onEndReached={() => void loadOlder()}
-              onEndReachedThreshold={0.35}
-              onLayout={handleListLayout}
-              onMomentumScrollEnd={handleScrollSettled}
-              onScroll={handleScroll}
-              onScrollBeginDrag={handleScrollBeginDrag}
-              refreshControl={(
-                // Android applies the list's inversion transform to its native
-                // SwipeRefreshLayout. Keep that gesture host transparent and
-                // render the single visible, upright indicator as a sibling.
-                <RefreshControl
-                  colors={Platform.OS === 'android' ? ['transparent'] : undefined}
-                  onRefresh={() => void onRefresh()}
-                  progressBackgroundColor={Platform.OS === 'android' ? 'transparent' : undefined}
-                  refreshing={refreshing}
-                  tintColor={colors.text}
-                />
-              )}
-              renderScrollComponent={renderChatScrollComponent}
-              renderItem={renderTimelineItem}
-              scrollEventThrottle={32}
-              showsVerticalScrollIndicator={false}
-              updateCellsBatchingPeriod={40}
-              windowSize={7}
-            />
-          )}
-
-          {Platform.OS === 'android' && refreshing ? (
-            <View pointerEvents="none" style={styles.androidRefreshIndicator}>
-              <View style={[
-                styles.androidRefreshIndicatorSurface,
-                { backgroundColor: colors.elevated, borderColor: colors.border },
-              ]}>
-                <ActivityIndicator color={colors.text} size="small" />
-              </View>
-            </View>
-          ) : null}
-        </BlurTargetView>
-
-        <KeyboardStickyView offset={composerKeyboardOffset} style={styles.stickyComposer}>
-          {newMessageCount > 0 ? (
-            <Animated.View
-              entering={FadeIn.duration(motion.duration.fast)}
-              exiting={FadeOut.duration(motion.duration.fast)}
-              style={styles.newMessagePillWrap}>
-              <Pressable
-                accessibilityLabel={`${newMessageCount} new messages. Jump to latest.`}
-                accessibilityRole="button"
-                onPress={() => {
-                  requestLatestScroll({ animated: true, reason: 'manual' });
-                }}
-                style={({ pressed }) => [
-                  styles.newMessagePill,
-                  { backgroundColor: colors.inverse },
-                  pressed && styles.pressed,
+              style={styles.tabBtn}>
+              <Text
+                style={[
+                  styles.tabLabel,
+                  {
+                    color: active ? colors.text : colors.textTertiary,
+                    fontFamily: active ? fonts.semibold : fonts.medium,
+                  },
                 ]}>
-                <Text style={[styles.newMessagePillText, { color: colors.inverseText }]}>New messages ↓</Text>
-              </Pressable>
-            </Animated.View>
-          ) : null}
+                {label}
+              </Text>
+              <View
+                style={[
+                  styles.tabIndicator,
+                  { backgroundColor: active ? colors.accent : 'transparent' },
+                ]}
+              />
+            </Pressable>
+          );
+        })}
+      </View>
 
-          <View style={styles.composerArea}>
-            <View onLayout={handleComposerLayout}>
-              <TypingIndicator names={Object.values(typingMembers)} />
-              {messageError && messages.length > 0 ? (
-                <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
-                  {messageError}
-                </Text>
-              ) : null}
-              <CommunityComposer
-                blurTarget={conversationBlurTargetRef}
-                channelName={activeChannel?.name ?? 'Community'}
-                editing={editing}
-                emojiOpen={emojiOpen}
-                mentionSuggestions={mentionSuggestions}
-                onBlur={() => {
-                  if (selectedChannelId) sendTyping(selectedChannelId, false);
-                  typingSentRef.current = false;
-                }}
-                onCancelMode={() => {
-                  setReplyTo(null);
-                  setEditing(null);
-                  setText('');
-                }}
-                onChange={handleTextChange}
-                onChooseMention={chooseMention}
-                onEmoji={(emoji) => setText((current) => `${current}${emoji}`)}
-                onPhoto={() => void pickPhoto()}
-                onRemoveImage={() => setPendingImage(null)}
-                onSubmit={() => void submit()}
-                onToggleEmoji={() => {
-                  Keyboard.dismiss();
-                  setEmojiOpen((open) => !open);
-                }}
-                pendingImage={pendingImage}
-                replyTo={replyTo}
-                sending={sending}
-                value={text}
+      <FlatList
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: (layout.tabBarHeight ?? 80) + insets.bottom + space.xl },
+        ]}
+        data={items}
+        keyExtractor={(item) => item.id}
+        ListEmptyComponent={
+          loading ? (
+            <View style={styles.stateBox}>
+              <ActivityIndicator color={colors.textSecondary} />
+            </View>
+          ) : error ? (
+            <View style={styles.stateBox}>
+              <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load the feed.</Text>
+              <Text style={[styles.stateBody, { color: colors.textSecondary }]}>{error}</Text>
+              <Button
+                label="Try again"
+                onPress={() => void loadFeed('initial')}
+                showArrow={false}
+                variant="secondary"
               />
             </View>
-          </View>
-        </KeyboardStickyView>
-      </View>
-
-      <MessageActions
-        canModerate={Boolean(profile?.isModerator)}
-        message={contextMessage}
-        own={contextMessage?.author.id === user?.id}
-        onClose={() => setContextMessage(null)}
-        onCopy={() => {
-          if (contextMessage?.body) Clipboard.setString(contextMessage.body);
-          setContextMessage(null);
-          confirmationHaptic();
-        }}
-        onDelete={() => contextMessage && deleteMessage(contextMessage)}
-        onEdit={() => contextMessage && beginEdit(contextMessage)}
-        onProfile={() => {
-          if (contextMessage) openMemberProfile(contextMessage.author);
-          setContextMessage(null);
-        }}
-        onReaction={(emoji) => {
-          if (contextMessage) void toggleReaction(contextMessage, emoji);
-          setContextMessage(null);
-        }}
-        onReply={() => contextMessage && beginReply(contextMessage)}
-        onReport={() => {
-          setReportMessage(contextMessage);
-          setContextMessage(null);
-        }}
-      />
-
-      <ReportSheet
-        message={reportMessage}
-        onClose={() => setReportMessage(null)}
-        onReport={submitReport}
-      />
-
-      <NotificationsSheet
-        notifications={notifications}
-        open={notificationsOpen}
-        onClose={() => setNotificationsOpen(false)}
-        onOpen={(channelId) => {
-          setPreferredChannelId(channelId);
-          setNotificationsOpen(false);
-        }}
-      />
-
-      <ChannelInfoSheet
-        channel={activeChannel}
-        onlineCount={onlineCount}
-        open={channelInfoOpen}
-        onClose={() => setChannelInfoOpen(false)}
-        onPreference={(level) => {
-          if (!activeChannel) return;
-          void setChannelNotifications(activeChannel.id, level)
-            .catch((caught) => setMessageError(caught instanceof Error ? caught.message : 'Preference couldn’t be saved.'));
-        }}
-      />
-
-      <MemberProfileSheet
-        currentUserId={user?.id ?? ''}
-        loading={memberProfileLoading}
-        open={profileOpen}
-        profile={memberProfile}
-        onBlock={toggleBlock}
-        onClose={() => setProfileOpen(false)}
-      />
-    </Screen>
-  );
-}
-
-function CommunitySignIn() {
-  const { colors } = useForefeltTheme();
-  return (
-    <Screen edges={['top', 'left', 'right']} contentStyle={styles.signInScreen}>
-      <View style={styles.signInHero}>
-        <View style={[styles.communityMark, { backgroundColor: colors.inverse }]}>
-          <ForefeltIcon color={colors.inverseText} name={icons.tabCommunity} size={34} />
-        </View>
-        <Text style={[styles.signInEyebrow, { color: colors.textTertiary }]}>COMMUNITY</Text>
-        <Text style={[styles.signInTitle, { color: colors.text }]}>You don’t have to figure it out alone.</Text>
-        <Text style={[styles.signInBody, { color: colors.textSecondary }]}>
-          Join real conversations about the moments before, during, and after showing up.
-        </Text>
-      </View>
-      <View style={[styles.signInCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.signInCardTitle, { color: colors.text }]}>Join the room</Text>
-        <Text style={[styles.signInCardBody, { color: colors.textSecondary }]}>An account keeps Community human, safe, and consistent across devices.</Text>
-        <AuthOptions includeGuest={false} />
-      </View>
-    </Screen>
-  );
-}
-
-function CommunityLoading() {
-  const { colors } = useForefeltTheme();
-  return (
-    <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-      <View style={styles.loadingHeader}>
-        <View style={[styles.loadingTitle, { backgroundColor: colors.surface }]} />
-        <View style={[styles.loadingChannel, { backgroundColor: colors.surface }]} />
-      </View>
-      <MessageSkeleton />
-    </Screen>
-  );
-}
-
-const CommunityTimelineItem = memo(function CommunityTimelineItem({
-  message,
-  grouped,
-  dayText,
-  isLatest,
-  online,
-  own,
-  onLatestLayout,
-  onLongPress,
-  onRetry,
-  onOpenProfile,
-  onReaction,
-}: {
-  message: CommunityMessage;
-  grouped: boolean;
-  dayText: string | null;
-  isLatest: boolean;
-  online: boolean;
-  own: boolean;
-  onLatestLayout: (clientNonce: string) => void;
-  onLongPress: (message: CommunityMessage) => void;
-  onRetry: (message: CommunityMessage) => void;
-  onOpenProfile: (author: CommunityProfile) => void;
-  onReaction: (message: CommunityMessage, emoji: CommunityEmoji) => void;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <View onLayout={isLatest ? () => onLatestLayout(message.clientNonce) : undefined}>
-      {dayText ? (
-        <View style={styles.dayDivider}>
-          <View style={[styles.dayLine, { backgroundColor: colors.hairline }]} />
-          <Text style={[styles.dayText, { color: colors.textTertiary }]}>{dayText}</Text>
-          <View style={[styles.dayLine, { backgroundColor: colors.hairline }]} />
-        </View>
-      ) : null}
-      <CommunityMessageRow
-        grouped={grouped}
-        message={message}
-        onLongPress={onLongPress}
-        onOpenProfile={onOpenProfile}
-        onReaction={onReaction}
-        onRetry={onRetry}
-        online={online}
-        own={own}
-      />
-    </View>
-  );
-});
-
-function MessageSkeleton() {
-  const { colors } = useForefeltTheme();
-  const pulse = useSharedValue(0.42);
-  useEffect(() => {
-    pulse.set(withRepeat(withTiming(0.86, { duration: 820 }), -1, true));
-    return () => cancelAnimation(pulse);
-  }, [pulse]);
-  const style = useAnimatedStyle(() => ({ opacity: pulse.value }));
-  return (
-    <Animated.View accessibilityLabel="Loading community messages" style={[styles.skeleton, style]}>
-      {[0, 1, 2, 3, 4].map((index) => (
-        <View key={index} style={[styles.skeletonRow, index % 3 === 2 && styles.skeletonRowOwn]}>
-          {index % 3 !== 2 ? <View style={[styles.skeletonAvatar, { backgroundColor: colors.surface }]} /> : null}
-          <View
-            style={[
-              styles.skeletonBubble,
-              { backgroundColor: colors.surface },
-              { width: index % 2 === 0 ? '58%' : '70%' },
-            ]}
+          ) : mode === 'following' ? (
+            <View style={styles.stateBox}>
+              <Text style={[styles.stateTitle, { color: colors.text }]}>Nothing from people you follow yet.</Text>
+              <Text style={[styles.stateBody, { color: colors.textSecondary }]}>
+                Follow people whose taste you trust in For you and their asks will show up here.
+              </Text>
+              <Button
+                label="Explore For you"
+                onPress={() => {
+                  transitionHaptic();
+                  setMode('for_you');
+                }}
+                showArrow={false}
+                variant="secondary"
+              />
+            </View>
+          ) : (
+            <View style={styles.stateBox}>
+              <Text style={[styles.stateTitle, { color: colors.text }]}>
+                {selectedTopicTitle ? `No asks in ${selectedTopicTitle} yet.` : 'Be the first to ask.'}
+              </Text>
+              <Text style={[styles.stateBody, { color: colors.textSecondary }]}>
+                Share a photo, a voice note, or a question and get honest human takes.
+              </Text>
+              <Button
+                label="Ask people"
+                onPress={() => {
+                  transitionHaptic();
+                  router.push('/(tabs)');
+                }}
+              />
+            </View>
+          )
+        }
+        ListFooterComponent={
+          loadingMore ? (
+            <View style={styles.footerLoader}>
+              <ActivityIndicator color={colors.textTertiary} size="small" />
+            </View>
+          ) : null
+        }
+        ListHeaderComponent={listHeader}
+        onEndReached={() => void loadMore()}
+        onEndReachedThreshold={0.45}
+        refreshControl={
+          <RefreshControl
+            onRefresh={() => void loadFeed('refresh')}
+            refreshing={refreshing}
+            tintColor={colors.text}
           />
-        </View>
-      ))}
-    </Animated.View>
-  );
-}
+        }
+        renderItem={({ item }) => (
+          <FeedPostCard
+            item={item}
+            onOpenComments={setActiveCommentPost}
+            onOpenMenu={setMenuPost}
+            onToggleLike={(post) => void handleToggleLike(post)}
+            onVote={(post, optionId) => void handleVote(post, optionId)}
+            voting={votingIds.has(item.id)}
+          />
+        )}
+        showsVerticalScrollIndicator={false}
+      />
 
-function CommunityEmpty({
-  channel,
-  style,
-  ...viewProps
-}: {
-  channel: CommunityChannel | null;
-} & ViewProps) {
-  const { colors } = useForefeltTheme();
-  return (
-    <View {...viewProps} style={[styles.emptyRoom, style]}>
-      <View style={[styles.emptyIcon, { backgroundColor: colors.surface }]}>
-        <ForefeltIcon color={colors.text} name={icons.tabCommunity} size={28} />
-      </View>
-      <Text style={[styles.emptyTitle, { color: colors.text }]}>Start something real.</Text>
-      <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
-        {channel?.slug === 'wins-and-wobbles'
-          ? 'Share a small win or the part that felt awkward. Both belong here.'
-          : 'Say hello, ask what’s on your mind, or share the moment you’re walking into.'}
-      </Text>
-    </View>
-  );
-}
+      <CommentsSheet
+        onClose={() => setActiveCommentPost(null)}
+        onCommentsCountChange={(testId, nextCount) => {
+          setItems((prev) =>
+            prev.map((item) =>
+              item.id === testId ? { ...item, commentsCount: nextCount } : item,
+            ),
+          );
+        }}
+        question={activeCommentPost?.question}
+        testId={activeCommentPost?.id ?? null}
+      />
 
-function TypingIndicator({ names }: { names: string[] }) {
-  const { colors } = useForefeltTheme();
-  if (names.length === 0) return <View style={styles.typingReserve} />;
-  const label = names.length === 1
-    ? `${names[0]} is typing`
-    : names.length === 2
-      ? `${names[0]} and ${names[1]} are typing`
-      : 'A few people are typing';
-  return (
-    <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={styles.typingLine}>
-      <View style={styles.typingDots}>
-        {[0, 1, 2].map((dot) => <View key={dot} style={[styles.typingDot, { backgroundColor: colors.textTertiary }]} />)}
-      </View>
-      <Text style={[styles.typingText, { color: colors.textTertiary }]}>{label}</Text>
-    </Animated.View>
-  );
-}
+      {menuPost ? (
+        <Modal
+          animationType="none"
+          hardwareAccelerated
+          navigationBarTranslucent
+          onRequestClose={() => setMenuPost(null)}
+          statusBarTranslucent
+          transparent
+          visible>
+          <View style={styles.menuModalRoot}>
+            <Animated.View
+              entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
+              exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
+              style={styles.menuBackdrop}>
+              <Pressable onPress={() => setMenuPost(null)} style={StyleSheet.absoluteFill} />
+            </Animated.View>
 
-function SheetFrame({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
-  const { colors } = useForefeltTheme();
-  return (
-    <Modal animationType="fade" onRequestClose={onClose} transparent visible={open}>
-      <View style={styles.modalRoot}>
-        <Pressable accessibilityLabel="Close" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
-        <Animated.View
-          entering={FadeIn.duration(motion.duration.fast)}
-          style={[styles.sheet, { backgroundColor: colors.elevated, borderColor: colors.border }]}>
-          <View style={[styles.sheetGrabber, { backgroundColor: colors.border }]} />
-          {children}
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-}
-
-function SheetAction({
-  icon,
-  label,
-  destructive = false,
-  onPress,
-}: {
-  icon: React.ComponentProps<typeof ForefeltIcon>['name'];
-  label: string;
-  destructive?: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [styles.sheetAction, { borderBottomColor: colors.hairline }, pressed && styles.pressed]}>
-      <ForefeltIcon color={destructive ? colors.danger : colors.text} name={icon} size={20} />
-      <Text style={[styles.sheetActionLabel, { color: destructive ? colors.danger : colors.text }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function MessageActions({
-  canModerate,
-  message,
-  own,
-  onClose,
-  onCopy,
-  onDelete,
-  onEdit,
-  onProfile,
-  onReaction,
-  onReply,
-  onReport,
-}: {
-  canModerate: boolean;
-  message: CommunityMessage | null;
-  own: boolean;
-  onClose: () => void;
-  onCopy: () => void;
-  onDelete: () => void;
-  onEdit: () => void;
-  onProfile: () => void;
-  onReaction: (emoji: CommunityEmoji) => void;
-  onReply: () => void;
-  onReport: () => void;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <SheetFrame onClose={onClose} open={Boolean(message)}>
-      <Text style={[styles.sheetEyebrow, { color: colors.textTertiary }]}>MESSAGE</Text>
-      <View style={styles.quickReactions}>
-        {communityEmojis.map((emoji) => (
-          <Pressable
-            accessibilityLabel={`React ${emoji}`}
-            accessibilityRole="button"
-            key={emoji}
-            onPress={() => onReaction(emoji)}
-            style={({ pressed }) => [styles.quickReaction, { backgroundColor: colors.surface }, pressed && styles.pressed]}>
-            <Text style={styles.quickReactionEmoji}>{emoji}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <SheetAction icon={icons.reply} label="Reply" onPress={onReply} />
-      {message?.body ? <SheetAction icon={icons.copy} label="Copy message" onPress={onCopy} /> : null}
-      <SheetAction icon={icons.tabYou} label={`View ${message?.author.displayName ?? 'member'}`} onPress={onProfile} />
-      {own && !message?.deletedAt ? <SheetAction icon={icons.edit} label="Edit message" onPress={onEdit} /> : null}
-      {(own || canModerate) && !message?.deletedAt ? (
-        <SheetAction
-          destructive
-          icon={icons.delete}
-          label={own ? 'Remove message' : 'Remove as moderator'}
-          onPress={onDelete}
-        />
-      ) : null}
-      {!own ? <SheetAction destructive icon={icons.info} label="Report message" onPress={onReport} /> : null}
-    </SheetFrame>
-  );
-}
-
-function ReportSheet({
-  message,
-  onClose,
-  onReport,
-}: {
-  message: CommunityMessage | null;
-  onClose: () => void;
-  onReport: (reason: CommunityReportReason) => void;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <SheetFrame onClose={onClose} open={Boolean(message)}>
-      <Text style={[styles.sheetTitle, { color: colors.text }]}>What should we know?</Text>
-      <Text style={[styles.sheetBody, { color: colors.textSecondary }]}>Reports are private and help moderators keep the room safe.</Text>
-      <View style={styles.reportReasons}>
-        {reportReasons.map((reason) => (
-          <Pressable
-            accessibilityRole="button"
-            key={reason.value}
-            onPress={() => onReport(reason.value)}
-            style={({ pressed }) => [
-              styles.reportReason,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-              pressed && styles.pressed,
-            ]}>
-            <Text style={[styles.reportReasonText, { color: colors.text }]}>{reason.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-    </SheetFrame>
-  );
-}
-
-function NotificationsSheet({
-  notifications,
-  open,
-  onClose,
-  onOpen,
-}: {
-  notifications: ReturnType<typeof useCommunity>['notifications'];
-  open: boolean;
-  onClose: () => void;
-  onOpen: (channelId: string) => void;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <SheetFrame onClose={onClose} open={open}>
-      <Text style={[styles.sheetTitle, { color: colors.text }]}>For you</Text>
-      <Text style={[styles.sheetBody, { color: colors.textSecondary }]}>Mentions and replies, without the noise.</Text>
-      <ScrollView contentContainerStyle={styles.notificationList} showsVerticalScrollIndicator={false}>
-        {notifications.length === 0 ? (
-          <View style={styles.notificationEmpty}>
-            <Text style={[styles.notificationEmptyTitle, { color: colors.text }]}>All caught up.</Text>
-            <Text style={[styles.notificationEmptyBody, { color: colors.textSecondary }]}>Replies and mentions will appear here.</Text>
-          </View>
-        ) : notifications.map((notification) => (
-          <Pressable
-            accessibilityLabel={`${notification.actor.displayName} ${notification.kind === 'mention' ? 'mentioned you' : 'replied to you'} in ${notification.channelName}`}
-            accessibilityRole="button"
-            key={notification.id}
-            onPress={() => onOpen(notification.channelId)}
-            style={({ pressed }) => [
-              styles.notificationRow,
-              { borderBottomColor: colors.hairline },
-              pressed && styles.pressed,
-            ]}>
-            <CommunityAvatar
-              avatarUrl={notification.actor.avatarUrl}
-              displayName={notification.actor.displayName}
-              size={38}
-            />
-            <View style={styles.notificationCopy}>
-              <Text style={[styles.notificationTitle, { color: colors.text }]}>
-                <Text style={styles.notificationActor}>{notification.actor.displayName}</Text>
-                {notification.kind === 'mention' ? ' mentioned you' : ' replied to you'}
-              </Text>
-              <Text numberOfLines={2} style={[styles.notificationBody, { color: colors.textSecondary }]}>
-                {notification.messageBody || 'Shared a photo'}
-              </Text>
-              <Text style={[styles.notificationMeta, { color: colors.textTertiary }]}>#{notification.channelName}</Text>
-            </View>
-          </Pressable>
-        ))}
-      </ScrollView>
-    </SheetFrame>
-  );
-}
-
-function ChannelInfoSheet({
-  channel,
-  onlineCount,
-  open,
-  onClose,
-  onPreference,
-}: {
-  channel: CommunityChannel | null;
-  onlineCount: number;
-  open: boolean;
-  onClose: () => void;
-  onPreference: (level: 'mentions' | 'muted') => void;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <SheetFrame onClose={onClose} open={open}>
-      {channel ? (
-        <>
-          <Text style={[styles.sheetEyebrow, { color: colors.textTertiary }]}>CHANNEL</Text>
-          <Text style={[styles.sheetTitle, { color: colors.text }]}># {channel.name}</Text>
-          <Text style={[styles.sheetBody, { color: colors.textSecondary }]}>{channel.description}</Text>
-          <View style={[styles.channelStats, { borderColor: colors.border }]}>
-            <View style={styles.channelStat}>
-              <Text style={[styles.channelStatValue, { color: colors.text }]}>{channel.memberCount}</Text>
-              <Text style={[styles.channelStatLabel, { color: colors.textTertiary }]}>members</Text>
-            </View>
-            <View style={[styles.memberStatDivider, { backgroundColor: colors.hairline }]} />
-            <View style={styles.channelStat}>
-              <Text style={[styles.channelStatValue, { color: colors.text }]}>{onlineCount}</Text>
-              <Text style={[styles.channelStatLabel, { color: colors.textTertiary }]}>online</Text>
-            </View>
-          </View>
-          <Text style={[styles.preferenceLabel, { color: colors.textTertiary }]}>NOTIFICATIONS</Text>
-          {([
-            { level: 'mentions' as const, title: 'Mentions & replies', detail: 'Only activity meant for you' },
-            { level: 'muted' as const, title: 'Muted', detail: 'Unread counts stay visible' },
-          ]).map((option) => {
-            const selected = channel.notificationLevel === option.level;
-            return (
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected }}
-                key={option.level}
-                onPress={() => onPreference(option.level)}
-                style={({ pressed }) => [
-                  styles.preferenceRow,
-                  { borderBottomColor: colors.hairline },
-                  pressed && styles.pressed,
-                ]}>
-                <View style={styles.preferenceCopy}>
-                  <Text style={[styles.preferenceTitle, { color: colors.text }]}>{option.title}</Text>
-                  <Text style={[styles.preferenceDetail, { color: colors.textSecondary }]}>{option.detail}</Text>
-                </View>
-                <View style={[styles.radio, { borderColor: selected ? colors.text : colors.border }]}>
-                  {selected ? <View style={[styles.radioCore, { backgroundColor: colors.text }]} /> : null}
-                </View>
-              </Pressable>
-            );
-          })}
-        </>
-      ) : null}
-    </SheetFrame>
-  );
-}
-
-function MemberProfileSheet({
-  currentUserId,
-  loading,
-  open,
-  profile,
-  onBlock,
-  onClose,
-}: {
-  currentUserId: string;
-  loading: boolean;
-  open: boolean;
-  profile: CommunityProfile | null;
-  onBlock: () => void;
-  onClose: () => void;
-}) {
-  const { colors } = useForefeltTheme();
-  return (
-    <SheetFrame onClose={onClose} open={open}>
-      {profile ? (
-        <View style={styles.memberProfile}>
-          <CommunityAvatar avatarUrl={profile.avatarUrl} displayName={profile.displayName} size={72} />
-          <Text style={[styles.memberName, { color: colors.text }]}>{profile.displayName}</Text>
-          {profile.username ? (
-            <Text style={[styles.memberUsername, { color: colors.textSecondary }]}>@{profile.username}</Text>
-          ) : null}
-          <Text style={[styles.memberRole, { color: colors.textTertiary }]}>{profile.role.toLocaleUpperCase()}</Text>
-          {profile.bio ? <Text style={[styles.memberBio, { color: colors.textSecondary }]}>{profile.bio}</Text> : null}
-          <View style={[styles.memberStats, { borderColor: colors.border }]}>
-            <View style={styles.memberStat}>
-              <Text style={[styles.memberStatValue, { color: colors.text }]}>{profile.messageCount ?? '—'}</Text>
-              <Text style={[styles.memberStatLabel, { color: colors.textTertiary }]}>messages</Text>
-            </View>
-            <View style={[styles.memberStatDivider, { backgroundColor: colors.hairline }]} />
-            <View style={styles.memberStat}>
-              <Text style={[styles.memberStatValue, { color: colors.text }]}>
-                {profile.joinedAt ? new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' }).format(new Date(profile.joinedAt)) : '—'}
-              </Text>
-              <Text style={[styles.memberStatLabel, { color: colors.textTertiary }]}>joined</Text>
-            </View>
-          </View>
-          {loading ? <ActivityIndicator color={colors.textSecondary} /> : null}
-          {profile.id !== currentUserId ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={onBlock}
-              style={({ pressed }) => [
-                styles.blockButton,
-                { borderColor: colors.border },
-                pressed && styles.pressed,
+            <Animated.View
+              entering={
+                reducedMotion
+                  ? undefined
+                  : SlideInDown.springify().damping(24).stiffness(280).mass(0.84)
+              }
+              exiting={reducedMotion ? undefined : SlideOutDown.duration(motion.duration.fast)}
+              style={[
+                styles.menuSheet,
+                {
+                  backgroundColor: colors.elevated,
+                  borderColor: isDark ? 'rgba(255,255,255,0.12)' : colors.border,
+                  paddingBottom: Math.max(insets.bottom, 12) + 8,
+                },
               ]}>
-              <Text style={[styles.blockButtonText, { color: profile.isBlocked ? colors.text : colors.danger }]}>
-                {profile.isBlocked ? 'Unblock member' : 'Block member'}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : <ActivityIndicator color={colors.textSecondary} />}
-    </SheetFrame>
+              <View style={styles.grabberWrap}>
+                <View
+                  style={[
+                    styles.grabber,
+                    { backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)' },
+                  ]}
+                />
+              </View>
+
+              {menuPost.author.isMe ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    const id = menuPost.id;
+                    setMenuPost(null);
+                    router.push({ pathname: '/perception/results', params: { testId: id } });
+                  }}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    { borderBottomColor: colors.hairline },
+                    pressed && styles.pressed,
+                  ]}>
+                  <ForefeltIcon color={colors.text} name={icons.history} size={18} />
+                  <Text style={[styles.menuRowText, { color: colors.text }]}>View full results & controls</Text>
+                </Pressable>
+              ) : null}
+
+              {!menuPost.author.isMe && !menuPost.author.isAnonymous && menuPost.author.userId ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void handleFollowFromMenu(menuPost)}
+                    style={({ pressed }) => [
+                      styles.menuRow,
+                      { borderBottomColor: colors.hairline },
+                      pressed && styles.pressed,
+                    ]}>
+                    <ForefeltIcon color={colors.text} name={icons.person} size={18} />
+                    <Text style={[styles.menuRowText, { color: colors.text }]}>
+                      {menuPost.author.isFollowing
+                        ? `Unfollow ${menuPost.author.displayName}`
+                        : `Follow ${menuPost.author.displayName}`}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      const targetId = menuPost.author.userId;
+                      setMenuPost(null);
+                      if (targetId) {
+                        router.push({
+                          pathname: '/profile/[userId]' as never,
+                          params: { userId: targetId },
+                        });
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.menuRow,
+                      { borderBottomColor: colors.hairline },
+                      pressed && styles.pressed,
+                    ]}>
+                    <ForefeltIcon color={colors.text} name={icons.chevronRight} size={16} />
+                    <Text style={[styles.menuRowText, { color: colors.text }]}>View profile</Text>
+                  </Pressable>
+                </>
+              ) : null}
+
+              {!menuPost.author.isMe ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void handleReportFromMenu(menuPost)}
+                  style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}>
+                  <ForefeltIcon color={colors.danger} name={icons.privacy} size={18} />
+                  <Text style={[styles.menuRowText, { color: colors.danger }]}>Report ask</Text>
+                </Pressable>
+              ) : null}
+            </Animated.View>
+          </View>
+        </Modal>
+      ) : null}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  keyboardFrame: { flex: 1 },
-  headerClip: { overflow: 'hidden' },
-  header: { borderBottomWidth: StyleSheet.hairlineWidth, paddingTop: space.sm },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: layout.gutter },
-  eyebrow: { ...type.eyebrow, marginBottom: 2 },
-  title: { ...type.title, fontSize: 31, lineHeight: 35 },
-  notificationButton: { width: 46, height: 46, borderRadius: 23, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
-  notificationBadge: { position: 'absolute', top: -2, right: -2, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  notificationBadgeText: { ...type.caption, fontSize: 9, lineHeight: 12, fontWeight: '800' },
-  channelRail: { gap: space.xs, paddingHorizontal: layout.gutter, paddingTop: space.md, paddingBottom: space.sm },
-  channelChip: { minHeight: 38, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: space.md },
-  hash: { ...type.bodyStrong, fontSize: 15 },
-  channelChipLabel: { ...type.caption, fontWeight: '700' },
-  unreadDot: { width: 6, height: 6, borderRadius: 3, marginLeft: 2 },
-  channelHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: layout.gutter, paddingBottom: space.sm },
-  headerPressed: { opacity: opacity.pressed },
-  channelCopy: { flex: 1 },
-  channelName: { ...type.bodyStrong, fontSize: 15, lineHeight: 20 },
-  channelDescription: { ...type.caption, fontSize: 11, lineHeight: 15 },
-  liveCount: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  liveDot: { width: 7, height: 7, borderRadius: 4 },
-  liveLabel: { ...type.caption, fontSize: 11 },
-  timeline: { flex: 1 },
-  messageList: { paddingTop: space.md, paddingBottom: space.sm },
-  messageListEmpty: { flexGrow: 1, justifyContent: 'center' },
-  dayDivider: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: layout.gutter, marginTop: space.lg, marginBottom: 2 },
-  dayLine: { flex: 1, height: StyleSheet.hairlineWidth },
-  dayText: { ...type.eyebrow, fontSize: 9, lineHeight: 12 },
-  olderLoader: { paddingVertical: space.lg },
-  timelineState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space['2xl'] },
-  timelineStateTitle: { ...type.bodyStrong, textAlign: 'center', marginBottom: space.xs },
-  timelineStateBody: { ...type.caption, textAlign: 'center' },
-  inlineRetry: { padding: space.md },
-  inlineRetryLabel: { ...type.caption, fontWeight: '700', textDecorationLine: 'underline' },
-  androidRefreshIndicator: {
+  tabRow: {
+    flexDirection: 'row',
+    paddingHorizontal: layout.gutter,
+    gap: 24,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tabBtn: {
+    paddingTop: 6,
+    paddingBottom: 10,
+    alignItems: 'center',
+  },
+  tabLabel: {
+    fontSize: 15,
+    lineHeight: 19,
+    letterSpacing: -0.15,
+  },
+  tabIndicator: {
     position: 'absolute',
-    top: space.sm,
     left: 0,
     right: 0,
-    zIndex: 4,
+    bottom: 0,
+    height: 2,
+    borderRadius: 1,
+  },
+  sectionHairline: {
+    height: StyleSheet.hairlineWidth,
+  },
+  topicFilterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: layout.gutter,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  topicFilterText: {
+    ...type.caption,
+  },
+  topicClearText: {
+    ...type.caption,
+    fontFamily: fonts.semibold,
+  },
+  listContent: {
+    flexGrow: 1,
+  },
+  footerLoader: {
+    paddingVertical: space.lg,
     alignItems: 'center',
   },
-  androidRefreshIndicatorSurface: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: StyleSheet.hairlineWidth,
+  stateBox: {
+    paddingHorizontal: layout.gutter,
+    paddingVertical: 64,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 3,
+    gap: space.md,
   },
-  stickyComposer: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 10 },
-  newMessagePillWrap: { position: 'absolute', bottom: '100%', alignSelf: 'center', marginBottom: space.sm, zIndex: 2 },
-  newMessagePill: { minHeight: 38, borderRadius: radius.pill, paddingHorizontal: space.lg, alignItems: 'center', justifyContent: 'center' },
-  newMessagePillText: { ...type.caption, fontWeight: '700' },
-  composerArea: {
-    paddingHorizontal: space.lg,
-    paddingTop: communityComposerTopInset,
-    paddingBottom: space.xs,
+  stateTitle: {
+    ...type.title,
+    fontSize: 22,
+    lineHeight: 27,
+    textAlign: 'center',
   },
-  composerError: { ...type.caption, fontSize: 11, lineHeight: 14, textAlign: 'center', paddingBottom: 2 },
-  typingReserve: { height: 20 },
-  typingLine: { height: 20, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: space.sm },
-  typingDots: { flexDirection: 'row', gap: 3 },
-  typingDot: { width: 4, height: 4, borderRadius: 2 },
-  typingText: { ...type.caption, fontSize: 10, lineHeight: 13 },
-  pressed: { opacity: opacity.pressed, transform: [{ scale: 0.98 }] },
-  centerScreen: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: layout.gutter },
-  errorMark: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', marginBottom: space.xl },
-  stateTitle: { ...type.title, textAlign: 'center', marginBottom: space.sm },
-  stateBody: { ...type.body, textAlign: 'center', maxWidth: 360 },
-  retry: { minWidth: 140, height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', marginTop: space.xl },
-  retryLabel: { ...type.caption, fontWeight: '700' },
-  signInScreen: { paddingHorizontal: layout.gutter, paddingBottom: layout.tabBarHeight + space.lg, justifyContent: 'center' },
-  signInHero: { alignItems: 'flex-start', marginBottom: space['3xl'] },
-  communityMark: { width: 70, height: 70, borderRadius: 35, alignItems: 'center', justifyContent: 'center', marginBottom: space.xl },
-  signInEyebrow: { ...type.eyebrow, marginBottom: space.sm },
-  signInTitle: { ...type.title, fontSize: 38, lineHeight: 42, maxWidth: 430, marginBottom: space.md },
-  signInBody: { ...type.body, maxWidth: 430 },
-  signInCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl, gap: space.md },
-  signInCardTitle: { ...type.bodyStrong },
-  signInCardBody: { ...type.caption },
-  loadingHeader: { padding: layout.gutter, gap: space.md },
-  loadingTitle: { width: 190, height: 38, borderRadius: radius.sm },
-  loadingChannel: { width: '100%', height: 72, borderRadius: radius.lg },
-  skeleton: { flex: 1, paddingTop: space['2xl'], gap: space.xl },
-  skeletonRow: { flexDirection: 'row', alignItems: 'flex-end', gap: space.sm, paddingHorizontal: layout.gutter },
-  skeletonRowOwn: { justifyContent: 'flex-end' },
-  skeletonAvatar: { width: 36, height: 36, borderRadius: 18 },
-  skeletonBubble: { height: 62, borderRadius: radius.lg },
-  emptyRoom: { alignItems: 'center', paddingHorizontal: space['2xl'] },
-  emptyIcon: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', marginBottom: space.lg },
-  emptyTitle: { ...type.title, fontSize: 28, lineHeight: 32, textAlign: 'center', marginBottom: space.sm },
-  emptyBody: { ...type.body, textAlign: 'center', maxWidth: 340 },
-  modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { maxHeight: '82%', borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: layout.gutter, paddingTop: space.sm, paddingBottom: space['3xl'] },
-  sheetGrabber: { width: 42, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: space.xl },
-  sheetEyebrow: { ...type.eyebrow, marginBottom: space.md },
-  sheetTitle: { ...type.title, fontSize: 30, lineHeight: 34, marginBottom: space.xs },
-  sheetBody: { ...type.body, fontSize: 15, lineHeight: 21, marginBottom: space.lg },
-  sheetAction: { minHeight: 54, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: space.md },
-  sheetActionLabel: { ...type.bodyStrong, fontSize: 16 },
-  quickReactions: { flexDirection: 'row', justifyContent: 'space-between', gap: 5, marginBottom: space.sm },
-  quickReaction: { flex: 1, height: 46, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  quickReactionEmoji: { fontSize: 21 },
-  reportReasons: { gap: space.xs, paddingBottom: space.sm },
-  reportReason: { minHeight: 48, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'center', paddingHorizontal: space.md },
-  reportReasonText: { ...type.caption, fontWeight: '700' },
-  notificationList: { paddingBottom: space.lg },
-  notificationRow: { minHeight: 78, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, paddingVertical: space.md },
-  notificationCopy: { flex: 1 },
-  notificationTitle: { ...type.caption },
-  notificationActor: { fontWeight: '800' },
-  notificationBody: { ...type.caption, marginTop: 2 },
-  notificationMeta: { ...type.eyebrow, fontSize: 9, marginTop: 5 },
-  notificationEmpty: { alignItems: 'center', paddingVertical: space['4xl'] },
-  notificationEmptyTitle: { ...type.bodyStrong, marginBottom: space.xs },
-  notificationEmptyBody: { ...type.caption },
-  channelStats: { minHeight: 76, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, flexDirection: 'row', marginBottom: space.xl },
-  channelStat: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  channelStatValue: { ...type.bodyStrong },
-  channelStatLabel: { ...type.caption, fontSize: 11 },
-  preferenceLabel: { ...type.eyebrow, marginBottom: space.xs },
-  preferenceRow: { minHeight: 64, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center' },
-  preferenceCopy: { flex: 1 },
-  preferenceTitle: { ...type.bodyStrong, fontSize: 15 },
-  preferenceDetail: { ...type.caption, fontSize: 12 },
-  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  radioCore: { width: 10, height: 10, borderRadius: 5 },
-  memberProfile: { alignItems: 'center' },
-  memberName: { ...type.title, fontSize: 30, lineHeight: 34, marginTop: space.md },
-  memberUsername: { ...type.body, marginTop: -space.xs },
-  memberRole: { ...type.eyebrow, marginTop: space.xs },
-  memberBio: { ...type.body, textAlign: 'center', maxWidth: 360, marginTop: space.lg },
-  memberStats: { width: '100%', minHeight: 78, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, flexDirection: 'row', marginTop: space.xl, marginBottom: space.lg },
-  memberStat: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  memberStatDivider: { width: StyleSheet.hairlineWidth, marginVertical: space.md },
-  memberStatValue: { ...type.bodyStrong, fontSize: 15 },
-  memberStatLabel: { ...type.caption, fontSize: 11 },
-  blockButton: { width: '100%', height: 48, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center', marginTop: space.sm },
-  blockButtonText: { ...type.caption, fontWeight: '700' },
+  stateBody: {
+    ...type.body,
+    textAlign: 'center',
+    maxWidth: 320,
+  },
+  authGate: {
+    flex: 1,
+    paddingHorizontal: layout.gutter,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: space.lg,
+    paddingBottom: layout.tabBarHeight,
+  },
+  authTitle: {
+    ...type.title,
+    textAlign: 'center',
+  },
+  authBody: {
+    ...type.body,
+    textAlign: 'center',
+    maxWidth: 340,
+  },
+  menuModalRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  menuBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0,0,0,0.52)',
+  },
+  menuSheet: {
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: layout.gutter,
+  },
+  grabberWrap: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  grabber: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  menuRowText: {
+    ...type.bodyStrong,
+    fontSize: 15.5,
+  },
+  pressed: {
+    opacity: opacity.pressed,
+  },
 });
-

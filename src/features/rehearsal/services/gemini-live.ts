@@ -38,6 +38,8 @@ type LiveCallbacks = {
   onActorInterrupted?: () => void;
   onActorTurnComplete?: () => void;
   onAudioRouteChange?: (info: { speakerOn: boolean; route: LiveAudioRoute }) => void;
+  onMutedChange?: (muted: boolean) => void;
+  onExternalEnd?: () => void;
   audioOptions?: LiveAudioStartOptions;
   openingPrompt?: string;
 };
@@ -153,6 +155,7 @@ export class GeminiLiveSession {
   private audioSubscription: { remove: () => void } | null = null;
   private audioStateSubscription: { remove: () => void } | null = null;
   private audioRouteSubscription: { remove: () => void } | null = null;
+  private callControlSubscription: { remove: () => void } | null = null;
 
   private closed = false;
   private setupComplete = false;
@@ -377,6 +380,10 @@ export class GeminiLiveSession {
     }
 
     await ForefeltSpeech.setLiveMutedAsync(muted);
+    this.applyMuteState(muted);
+  }
+
+  private applyMuteState(muted: boolean) {
     this.microphoneMuted = muted;
 
     if (muted) {
@@ -397,7 +404,7 @@ export class GeminiLiveSession {
         this.clearThinkingWatchdog();
         this.emitState('listening');
       }
-    } else {
+    } else if (this.setupComplete && !this.closed) {
       this.armMicrophoneWatchdog();
     }
   }
@@ -467,6 +474,8 @@ export class GeminiLiveSession {
     this.audioStateSubscription = null;
     this.audioRouteSubscription?.remove();
     this.audioRouteSubscription = null;
+    this.callControlSubscription?.remove();
+    this.callControlSubscription = null;
   }
 
   private clearConnectionTimer() {
@@ -599,6 +608,33 @@ export class GeminiLiveSession {
           this.callbacks.onAudioRouteChange?.(info);
           if (this.setupComplete && !this.microphoneMuted) {
             this.armMicrophoneWatchdog();
+          }
+        },
+      );
+
+      this.callControlSubscription = ForefeltSpeech.addListener(
+        'onLiveCallControl',
+        (event) => {
+          if (this.closed) return;
+          if (event.action === 'toggle_mute' && typeof event.muted === 'boolean') {
+            this.applyMuteState(event.muted);
+            this.callbacks.onMutedChange?.(event.muted);
+            return;
+          }
+          if (event.action === 'toggle_speaker' && typeof event.speakerOn === 'boolean') {
+            this.desiredSpeakerOn = event.speakerOn;
+            this.callbacks.onAudioRouteChange?.({
+              speakerOn: event.speakerOn,
+              route: event.route ?? (event.speakerOn ? 'speaker' : 'earpiece'),
+            });
+            return;
+          }
+          if (event.action === 'end') {
+            if (this.callbacks.onExternalEnd) {
+              this.callbacks.onExternalEnd();
+            } else {
+              void this.end();
+            }
           }
         },
       );

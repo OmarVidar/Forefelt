@@ -9,7 +9,7 @@ import type { RehearsalTurn } from '@/features/rehearsal/model';
 import type { RehearsalMode } from '@/features/visual-rehearsal/types';
 import { analytics } from '@/services/analytics';
 
-function extractFirstName(displayName: string | null | undefined): string | null {
+export function extractFirstName(displayName: string | null | undefined): string | null {
   const cleaned = displayName?.trim();
   if (!cleaned) return null;
   const firstWord = cleaned.split(/\s+/u)[0]?.trim() ?? '';
@@ -17,7 +17,7 @@ function extractFirstName(displayName: string | null | undefined): string | null
 }
 
 // Tell the AI to lock in and speak first with the user name so the call never starts with dead air
-function buildRehearsalOpeningPrompt(userFirstName: string | null): string {
+export function buildRehearsalOpeningPrompt(userFirstName: string | null): string {
   if (userFirstName) {
     return [
       'Begin the rehearsal right now in character.',
@@ -74,10 +74,8 @@ export function useLiveRehearsalSession({
     provisioning ? 'connecting' : 'ended',
   );
   const [muted, setMuted] = useState(false);
-  const [speakerOn, setSpeakerOn] = useState(!isVoiceCall);
-  const [audioRoute, setAudioRoute] = useState<LiveAudioRoute>(
-    isVoiceCall ? 'earpiece' : 'speaker',
-  );
+  const [speakerOn, setSpeakerOn] = useState(true);
+  const [audioRoute, setAudioRoute] = useState<LiveAudioRoute>('speaker');
   const [actorAudioLevel, setActorAudioLevel] = useState(0);
   const [ending, setEnding] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -124,7 +122,7 @@ export function useLiveRehearsalSession({
       openingPrompt: buildRehearsalOpeningPrompt(userFirstNameRef.current),
       audioOptions: isVoiceCall
         ? {
-            initialRoute: 'earpiece',
+            initialRoute: 'speaker',
             cellphoneEffect: true,
             proximitySensor: true,
           }

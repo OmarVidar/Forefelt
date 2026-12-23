@@ -13,6 +13,43 @@ export type LiveAudioStartOptions = {
   initialRoute?: 'earpiece' | 'speaker';
   cellphoneEffect?: boolean;
   proximitySensor?: boolean;
+  backgroundCall?: boolean;
+  callTitle?: string;
+  callSubtitle?: string;
+};
+
+export type LiveCallNotificationUpdate = {
+  title?: string;
+  subtitle?: string;
+  muted?: boolean;
+  speakerOn?: boolean;
+};
+
+export type LiveCallControlEvent = {
+  action: 'toggle_mute' | 'toggle_speaker' | 'end';
+  muted?: boolean;
+  speakerOn?: boolean;
+  route?: LiveAudioRoute;
+};
+
+export type VoiceNoteRecordingResult = {
+  uri: string;
+  mimeType: string;
+  byteSize: number;
+  durationMs: number;
+};
+
+export type VoiceNoteMeterEvent = {
+  level: number;
+  durationMs: number;
+};
+
+export type VoiceNotePlaybackEvent = {
+  id: string;
+  playing: boolean;
+  positionMs: number;
+  durationMs: number;
+  finished?: boolean;
 };
 
 export type SpeechPermissionResult = {
@@ -27,4 +64,7 @@ export type ForefeltSpeechEvents = {
   onLiveAudioChunk: (event: { data: string }) => void;
   onLiveAudioState: (event: { state: LiveAudioStateValue }) => void;
   onLiveAudioRouteChange: (event: { speakerOn: boolean; route: LiveAudioRoute }) => void;
+  onLiveCallControl: (event: LiveCallControlEvent) => void;
+  onVoiceNoteMeter: (event: VoiceNoteMeterEvent) => void;
+  onVoiceNotePlayback: (event: VoiceNotePlaybackEvent) => void;
 };

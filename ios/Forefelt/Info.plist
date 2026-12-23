@@ -102,6 +102,10 @@
 	<true/>
 	<key>RCTRootViewBackgroundColor</key>
 	<integer>4278519045</integer>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>SplashScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>

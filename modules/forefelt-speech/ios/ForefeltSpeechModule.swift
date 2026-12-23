@@ -18,6 +18,29 @@ internal struct LiveAudioStartOptions: Record {
 
   @Field
   var proximitySensor: Bool?
+
+  @Field
+  var backgroundCall: Bool?
+
+  @Field
+  var callTitle: String?
+
+  @Field
+  var callSubtitle: String?
+}
+
+internal struct LiveCallNotificationUpdate: Record {
+  @Field
+  var title: String?
+
+  @Field
+  var subtitle: String?
+
+  @Field
+  var muted: Bool?
+
+  @Field
+  var speakerOn: Bool?
 }
 
 // MARK: - Persistent real-time cellular voice-band DSP (320 Hz – 3.35 kHz)
@@ -181,6 +204,17 @@ public final class ForefeltSpeechModule: Module {
   private var interruptionObserver: NSObjectProtocol?
   private var engineConfigObserver: NSObjectProtocol?
 
+  private var voiceNoteRecorder: AVAudioRecorder?
+  private var voiceNoteFileURL: URL?
+  private var voiceNoteStartedAt: Date?
+  private var voiceNoteMeterTimer: DispatchSourceTimer?
+
+  private var voiceNotePlayer: AVPlayer?
+  private var voiceNotePlayingId: String?
+  private var voiceNotePlayingUri: String?
+  private var voiceNoteTimeObserver: Any?
+  private var voiceNoteEndObserver: NSObjectProtocol?
+
   // 120 ms of Gemini audio at 24 kHz for jitter buffering before starting playback.
   private let livePlaybackPrimeFrames: AVAudioFrameCount = 2_880
 
@@ -193,7 +227,10 @@ public final class ForefeltSpeechModule: Module {
       "onSpeechError",
       "onLiveAudioChunk",
       "onLiveAudioState",
-      "onLiveAudioRouteChange"
+      "onLiveAudioRouteChange",
+      "onLiveCallControl",
+      "onVoiceNoteMeter",
+      "onVoiceNotePlayback"
     )
 
     AsyncFunction("requestPermissionsAsync") { (promise: Promise) in
@@ -306,6 +343,10 @@ public final class ForefeltSpeechModule: Module {
       }
     }
 
+    AsyncFunction("updateLiveCallNotificationAsync") { (_: LiveCallNotificationUpdate?, promise: Promise) in
+      promise.resolve(nil)
+    }
+
     AsyncFunction("playLiveAudioAsync") {
       (data: String, sampleRate: Double, promise: Promise) in
 
@@ -347,8 +388,74 @@ public final class ForefeltSpeechModule: Module {
       }
     }
 
+    AsyncFunction("startVoiceNoteRecordingAsync") { (promise: Promise) in
+      self.audioQueue.async {
+        do {
+          try self.startVoiceNoteRecording()
+          promise.resolve(nil)
+        } catch {
+          self.cancelVoiceNoteRecording()
+          promise.reject("ERR_VOICE_NOTE_RECORD", "Voice note recording could not start.")
+        }
+      }
+    }
+
+    AsyncFunction("stopVoiceNoteRecordingAsync") { (promise: Promise) in
+      self.audioQueue.async {
+        do {
+          let result = try self.stopVoiceNoteRecording()
+          promise.resolve(result)
+        } catch {
+          self.cancelVoiceNoteRecording()
+          promise.reject("ERR_VOICE_NOTE_STOP", "Voice note could not be saved.")
+        }
+      }
+    }
+
+    AsyncFunction("cancelVoiceNoteRecordingAsync") { (promise: Promise) in
+      self.audioQueue.async {
+        self.cancelVoiceNoteRecording()
+        promise.resolve(nil)
+      }
+    }
+
+    AsyncFunction("playVoiceNoteAsync") { (id: String, uri: String, promise: Promise) in
+      self.audioQueue.async {
+        do {
+          try self.playVoiceNote(id: id, uri: uri)
+          promise.resolve(nil)
+        } catch {
+          self.stopVoiceNotePlayback(emitIdle: true)
+          promise.reject("ERR_VOICE_NOTE_PLAY", "Voice note could not play.")
+        }
+      }
+    }
+
+    AsyncFunction("pauseVoiceNoteAsync") { (promise: Promise) in
+      self.audioQueue.async {
+        self.pauseVoiceNotePlayback()
+        promise.resolve(nil)
+      }
+    }
+
+    AsyncFunction("seekVoiceNoteAsync") { (positionMs: Double, promise: Promise) in
+      self.audioQueue.async {
+        self.seekVoiceNotePlayback(positionMs: positionMs)
+        promise.resolve(nil)
+      }
+    }
+
+    AsyncFunction("stopVoiceNotePlaybackAsync") { (promise: Promise) in
+      self.audioQueue.async {
+        self.stopVoiceNotePlayback(emitIdle: true)
+        promise.resolve(nil)
+      }
+    }
+
     OnDestroy {
       self.audioQueue.async {
+        self.cancelVoiceNoteRecording()
+        self.stopVoiceNotePlayback(emitIdle: false)
         self.cancelRecognition()
         self.stopLiveAudio()
       }
@@ -1078,6 +1185,229 @@ public final class ForefeltSpeechModule: Module {
         ["state": "stopped"]
       )
     }
+  }
+
+  private func startVoiceNoteRecording() throws {
+    stopVoiceNotePlayback(emitIdle: true)
+    cancelVoiceNoteRecording()
+
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(
+      .playAndRecord,
+      mode: .default,
+      options: [.defaultToSpeaker, .allowBluetoothHFP]
+    )
+    try session.setActive(true)
+
+    let fileURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("forefelt-vn-\(UUID().uuidString).m4a")
+    let settings: [String: Any] = [
+      AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+      AVSampleRateKey: 44_100,
+      AVNumberOfChannelsKey: 1,
+      AVEncoderBitRateKey: 64_000,
+      AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+    ]
+
+    let recorder = try AVAudioRecorder(url: fileURL, settings: settings)
+    recorder.isMeteringEnabled = true
+    guard recorder.prepareToRecord(), recorder.record() else {
+      throw ForefeltSpeechError.invalidAudioFormat
+    }
+
+    voiceNoteRecorder = recorder
+    voiceNoteFileURL = fileURL
+    voiceNoteStartedAt = Date()
+
+    let timer = DispatchSource.makeTimerSource(queue: audioQueue)
+    timer.schedule(deadline: .now() + .milliseconds(65), repeating: .milliseconds(65))
+    timer.setEventHandler { [weak self] in
+      guard let self, let active = self.voiceNoteRecorder, active.isRecording else { return }
+      active.updateMeters()
+      let power = Double(active.averagePower(forChannel: 0))
+      let normalized = max(0.0, min(1.0, (power + 52.0) / 48.0))
+      let elapsedMs = max(0.0, Date().timeIntervalSince(self.voiceNoteStartedAt ?? Date()) * 1_000.0)
+      self.sendEvent("onVoiceNoteMeter", [
+        "level": normalized,
+        "durationMs": elapsedMs
+      ])
+    }
+    voiceNoteMeterTimer = timer
+    timer.resume()
+  }
+
+  private func stopVoiceNoteRecording() throws -> [String: Any] {
+    voiceNoteMeterTimer?.cancel()
+    voiceNoteMeterTimer = nil
+
+    guard let recorder = voiceNoteRecorder, let fileURL = voiceNoteFileURL else {
+      throw ForefeltSpeechError.invalidAudioFormat
+    }
+
+    let elapsedMs = Int(max(0.0, Date().timeIntervalSince(voiceNoteStartedAt ?? Date()) * 1_000.0))
+    recorder.stop()
+    voiceNoteRecorder = nil
+    voiceNoteFileURL = nil
+    voiceNoteStartedAt = nil
+
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+
+    let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+    let byteSize = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+    guard byteSize > 0, elapsedMs >= 250 else {
+      try? FileManager.default.removeItem(at: fileURL)
+      throw ForefeltSpeechError.invalidAudioFormat
+    }
+
+    return [
+      "uri": fileURL.absoluteString,
+      "mimeType": "audio/mp4",
+      "byteSize": byteSize,
+      "durationMs": elapsedMs
+    ]
+  }
+
+  private func cancelVoiceNoteRecording() {
+    voiceNoteMeterTimer?.cancel()
+    voiceNoteMeterTimer = nil
+    if let recorder = voiceNoteRecorder {
+      recorder.stop()
+    }
+    if let fileURL = voiceNoteFileURL {
+      try? FileManager.default.removeItem(at: fileURL)
+    }
+    voiceNoteRecorder = nil
+    voiceNoteFileURL = nil
+    voiceNoteStartedAt = nil
+  }
+
+  private func playVoiceNote(id: String, uri: String) throws {
+    if let existing = voiceNotePlayer, voiceNotePlayingId == id, voiceNotePlayingUri == uri {
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(.playback, mode: .spokenAudio, options: [])
+      try? session.setActive(true)
+      existing.play()
+      emitVoiceNotePlayback(player: existing, id: id, playing: true, finished: false)
+      return
+    }
+
+    stopVoiceNotePlayback(emitIdle: true)
+
+    guard let url = URL(string: uri) ?? Optional(URL(fileURLWithPath: uri)) else {
+      throw ForefeltSpeechError.invalidAudioFormat
+    }
+
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playback, mode: .spokenAudio, options: [])
+    try session.setActive(true)
+
+    let item = AVPlayerItem(url: url)
+    let player = AVPlayer(playerItem: item)
+    voiceNotePlayer = player
+    voiceNotePlayingId = id
+    voiceNotePlayingUri = uri
+
+    let interval = CMTime(seconds: 0.08, preferredTimescale: 600)
+    voiceNoteTimeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: audioQueue) { [weak self] _ in
+      guard let self, let active = self.voiceNotePlayer, let activeId = self.voiceNotePlayingId else { return }
+      let isPlaying = active.rate > 0
+      self.emitVoiceNotePlayback(player: active, id: activeId, playing: isPlaying, finished: false)
+    }
+
+    voiceNoteEndObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemDidPlayToEndTime,
+      object: item,
+      queue: nil
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.audioQueue.async {
+        guard let active = self.voiceNotePlayer, let activeId = self.voiceNotePlayingId else { return }
+        active.seek(to: .zero)
+        let durationMs = Self.durationMilliseconds(for: active)
+        self.sendEvent("onVoiceNotePlayback", [
+          "id": activeId,
+          "playing": false,
+          "positionMs": 0,
+          "durationMs": durationMs,
+          "finished": true
+        ])
+      }
+    }
+
+    player.play()
+    emitVoiceNotePlayback(player: player, id: id, playing: true, finished: false)
+  }
+
+  private func pauseVoiceNotePlayback() {
+    guard let player = voiceNotePlayer, let id = voiceNotePlayingId else { return }
+    player.pause()
+    emitVoiceNotePlayback(player: player, id: id, playing: false, finished: false)
+  }
+
+  private func seekVoiceNotePlayback(positionMs: Double) {
+    guard let player = voiceNotePlayer, let id = voiceNotePlayingId else { return }
+    let seconds = max(0.0, positionMs / 1_000.0)
+    let target = CMTime(seconds: seconds, preferredTimescale: 600)
+    player.seek(to: target)
+    let durationMs = Self.durationMilliseconds(for: player)
+    sendEvent("onVoiceNotePlayback", [
+      "id": id,
+      "playing": player.rate > 0,
+      "positionMs": Int(max(0.0, positionMs)),
+      "durationMs": durationMs,
+      "finished": false
+    ])
+  }
+
+  private func stopVoiceNotePlayback(emitIdle: Bool) {
+    let previousId = voiceNotePlayingId
+    let previousPlayer = voiceNotePlayer
+    let previousDuration = previousPlayer.map(Self.durationMilliseconds(for:)) ?? 0
+
+    if let observer = voiceNoteTimeObserver, let player = previousPlayer {
+      player.removeTimeObserver(observer)
+    }
+    voiceNoteTimeObserver = nil
+
+    if let endObserver = voiceNoteEndObserver {
+      NotificationCenter.default.removeObserver(endObserver)
+    }
+    voiceNoteEndObserver = nil
+
+    previousPlayer?.pause()
+    voiceNotePlayer = nil
+    voiceNotePlayingId = nil
+    voiceNotePlayingUri = nil
+
+    if emitIdle, let previousId {
+      sendEvent("onVoiceNotePlayback", [
+        "id": previousId,
+        "playing": false,
+        "positionMs": 0,
+        "durationMs": previousDuration,
+        "finished": false
+      ])
+    }
+  }
+
+  private func emitVoiceNotePlayback(player: AVPlayer, id: String, playing: Bool, finished: Bool) {
+    let currentSeconds = CMTimeGetSeconds(player.currentTime())
+    let positionMs = currentSeconds.isFinite ? Int(max(0.0, currentSeconds * 1_000.0)) : 0
+    let durationMs = Self.durationMilliseconds(for: player)
+    sendEvent("onVoiceNotePlayback", [
+      "id": id,
+      "playing": playing,
+      "positionMs": positionMs,
+      "durationMs": durationMs,
+      "finished": finished
+    ])
+  }
+
+  private static func durationMilliseconds(for player: AVPlayer) -> Int {
+    guard let item = player.currentItem else { return 0 }
+    let seconds = CMTimeGetSeconds(item.duration)
+    guard seconds.isFinite, seconds > 0 else { return 0 }
+    return Int(seconds * 1_000.0)
   }
 
   private static func authorizationName(

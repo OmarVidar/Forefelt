@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { opacity, radius, space, type } from '@/design/tokens';
+import { selectionHaptic } from '@/lib/haptics';
 
 type Props = {
   onCancel: () => void;
@@ -21,41 +22,62 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
   const [capturing, setCapturing] = useState(false);
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState<FlashMode>('off');
+  const [screenFlashActive, setScreenFlashActive] = useState(false);
+
+  const flashEnabled = flash !== 'off';
+  const torchEnabled = facing === 'back' && flashEnabled && cameraReady && !cameraError;
+  const flashAvailable = cameraReady && !cameraError;
 
   const capture = async () => {
     if (capturing || !cameraReady || cameraError) return;
     setCapturing(true);
+    const useFrontScreenFlash = facing === 'front' && flashEnabled;
     try {
+      if (useFrontScreenFlash) {
+        setScreenFlashActive(true);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
       const photo = await camera.current?.takePictureAsync({
         quality: 0.92,
         imageType: 'jpg',
+        shutterSound: false,
         skipProcessing: false,
       });
       if (photo) onCapture(photo);
     } catch {
       Alert.alert('Couldn’t take that photo', 'Try again.');
     } finally {
+      if (useFrontScreenFlash) {
+        setScreenFlashActive(false);
+      }
       setCapturing(false);
     }
   };
 
+  const toggleFlash = () => {
+    selectionHaptic();
+    setFlash((value) => (
+      value === 'off' ? (facing === 'front' ? 'screen' : 'on') : 'off'
+    ));
+  };
+
   const switchCamera = () => {
+    selectionHaptic();
     setCameraReady(false);
     setCameraError(null);
+    setScreenFlashActive(false);
     setFlash('off');
     setFacing((value) => (value === 'back' ? 'front' : 'back'));
   };
-
-  const flashEnabled = flash !== 'off';
-  const flashAvailable = (facing === 'back' || Platform.OS === 'ios') && cameraReady && !cameraError;
 
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
       <CameraView
         ref={camera}
+        enableTorch={torchEnabled}
         facing={facing}
-        flash={flash}
+        flash={facing === 'front' && Platform.OS === 'android' ? 'off' : flash}
         mode="picture"
         onCameraReady={() => {
           setCameraError(null);
@@ -68,6 +90,9 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
         style={StyleSheet.absoluteFill}
       />
       <View pointerEvents="none" style={styles.shade} />
+      {screenFlashActive ? (
+        <View pointerEvents="none" style={styles.screenFlashOverlay} />
+      ) : null}
       <View style={[styles.topControls, { paddingTop: insets.top + space.sm }]}>
         <CameraAction accessibilityLabel="Close camera" icon={icons.close} label="Close" onPress={onCancel} />
         <View style={styles.topRight}>
@@ -76,9 +101,7 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
             disabled={!flashAvailable}
             icon={flashEnabled ? icons.flashOn : icons.flashOff}
             label={flashEnabled ? 'On' : 'Off'}
-            onPress={() => setFlash((value) => (
-              value === 'off' ? (facing === 'front' ? 'screen' : 'on') : 'off'
-            ))}
+            onPress={toggleFlash}
             selected={flashEnabled}
           />
         </View>
@@ -169,6 +192,15 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: 'rgba(0,0,0,0.12)',
+  },
+  screenFlashOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#FFFDF8',
+    zIndex: 15,
   },
   topControls: {
     position: 'absolute',

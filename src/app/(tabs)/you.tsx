@@ -1,252 +1,725 @@
-import Constants from 'expo-constants';
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/core/button';
+import { ForefeltHeader } from '@/components/core/forefelt-header';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
-import { SettingsRow } from '@/components/settings/settings-row';
-import { layout, opacity, space, type } from '@/design/tokens';
+import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { useUserProfileState } from '@/features/auth/user-profile-provider';
-import { Reveal } from '@/motion/reveal';
+import {
+  AskActionSheet,
+  type AskActionSheetTarget,
+} from '@/features/perception/components/ask-action-sheet';
+import type { MyAskItem, MyAskStatusAction } from '@/features/perception/model';
+import {
+  askLeadingDisplay,
+  askStatusLabel,
+  deleteMyAsk,
+  setMyAskStatus,
+} from '@/features/perception/my-asks-service';
+import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import {
+  formatVoiceDuration,
+  isVoiceNoteFallbackText,
+} from '@/features/perception/voice-note-service';
+import type { PublicProfileView } from '@/features/social/model';
+import {
+  fetchPublicProfileView,
+  formatCompactCount,
+  formatShortRelativeTime,
+} from '@/features/social/social-service';
+import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
 
-const appearanceLabels = {
-  system: 'System',
-  light: 'Light',
-  dark: 'Dark',
-} as const;
+type ProfileTab = 'asks' | 'takes';
+
+function displayAskHeadline(ask: MyAskItem): string {
+  const rawA = ask.contentA.trim();
+  if (
+    ask.media.length > 0
+    && rawA
+    && !/^photo [ab]$/iu.test(rawA)
+    && !isVoiceNoteFallbackText(rawA)
+  ) {
+    return rawA;
+  }
+  return ask.question || rawA;
+}
 
 export default function YouScreen() {
-  const { colors, appearance } = useForefeltTheme();
-  const [accountError, setAccountError] = useState<string | null>(null);
-  const {
-    status,
-    user,
-    providers,
-    migrationNotice,
-    signOut,
-  } = useEntrySession();
+  const { colors } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
+  const { status, providers, user } = useEntrySession();
   const { state: profileState } = useUserProfileState();
+  const { begin } = usePerceptionDraft();
+  const [activeTab, setActiveTab] = useState<ProfileTab>('asks');
+  const [profileView, setProfileView] = useState<PublicProfileView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [selectedAsk, setSelectedAsk] = useState<MyAskItem | null>(null);
+  const [busyAction, setBusyAction] = useState<MyAskStatusAction | 'delete' | null>(null);
+  const hasLoadedRef = useRef(false);
+
   const guest = status === 'guest';
   const hasAccountProvider = providers.apple || providers.google || providers.email;
-  const profileReady = guest || profileState.status === 'ready' || profileState.status === 'unavailable';
-  const profileName = profileState.status === 'ready' ? profileState.displayName : null;
-  const profile = profileState.status === 'ready' ? profileState.profile : null;
+  const cachedProfile = profileState.status === 'ready' ? profileState.profile : null;
 
-  const confirmSignOut = () => {
-    Alert.alert('Sign out?', 'Your on-device preferences will stay. Account data will be hidden.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out',
-        style: 'destructive',
-        onPress: () => {
-          setAccountError(null);
-          void signOut().catch(() => {
-            setAccountError('Forefelt couldn\u2019t sign out. Try again.');
-          });
-        },
-      },
-    ]);
-  };
+  const loadProfile = useCallback(
+    async (kind: 'initial' | 'refresh' | 'quiet' = 'initial') => {
+      if (status !== 'authenticated') {
+        setLoading(false);
+        return;
+      }
+      if (kind === 'initial' && !hasLoadedRef.current) setLoading(true);
+      if (kind === 'refresh') setRefreshing(true);
+      try {
+        const data = await fetchPublicProfileView(null);
+        hasLoadedRef.current = true;
+        setProfileView(data);
+      } catch {
+        // Keep cached display gracefully.
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [status],
+  );
 
-  if (!profileReady) {
+  useFocusEffect(
+    useCallback(() => {
+      void loadProfile(hasLoadedRef.current ? 'quiet' : 'initial');
+    }, [loadProfile]),
+  );
+
+  const handleStatusChange = useCallback(
+    async (action: MyAskStatusAction) => {
+      if (!selectedAsk || busyAction) return;
+      setBusyAction(action);
+      try {
+        const updated = await setMyAskStatus(selectedAsk.id, action);
+        setProfileView((prev) =>
+          prev
+            ? {
+                ...prev,
+                asks: prev.asks.map((a) =>
+                  a.id === selectedAsk.id
+                    ? { ...a, status: updated.status, completedAt: updated.completedAt }
+                    : a,
+                ),
+              }
+            : prev,
+        );
+        confirmationHaptic();
+        setSelectedAsk(null);
+      } catch {
+        setSelectedAsk(null);
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [busyAction, selectedAsk],
+  );
+
+  const handleDelete = useCallback(async () => {
+    if (!selectedAsk || busyAction) return;
+    setBusyAction('delete');
+    try {
+      const removed = await deleteMyAsk(selectedAsk.id);
+      setProfileView((prev) =>
+        prev
+          ? {
+              ...prev,
+              asksCount: Math.max(0, prev.asksCount - 1),
+              attentionBalance: removed.attentionBalance,
+              asks: prev.asks.filter((a) => a.id !== selectedAsk.id),
+            }
+          : prev,
+      );
+      confirmationHaptic();
+      setSelectedAsk(null);
+    } catch {
+      setSelectedAsk(null);
+    } finally {
+      setBusyAction(null);
+    }
+  }, [busyAction, selectedAsk]);
+
+  const handleRevise = useCallback(() => {
+    if (!selectedAsk) return;
+    const target = selectedAsk;
+    setSelectedAsk(null);
+    begin({
+      contentA: isVoiceNoteFallbackText(target.contentA) ? target.question : target.contentA,
+      contentB: target.contentB,
+      contextOverride: target.displayContext,
+      parentTestId: target.id,
+      media: [],
+      voiceNote: null,
+    });
+    router.push('/perception/revise');
+  }, [begin, selectedAsk]);
+
+  const sheetTarget = useMemo<AskActionSheetTarget | null>(() => {
+    if (!selectedAsk) return null;
+    return {
+      id: selectedAsk.id,
+      question: displayAskHeadline(selectedAsk),
+      displayContext: selectedAsk.displayContext,
+      status: selectedAsk.status,
+      moderationState: selectedAsk.moderationState,
+      sampleSize: selectedAsk.sampleSize,
+      targetResponseCount: selectedAsk.targetResponseCount,
+      notesCount: selectedAsk.notesCount,
+      hasVoiceNote: selectedAsk.hasVoiceNote,
+      thumbnailUrl: selectedAsk.media[0]?.url,
+    };
+  }, [selectedAsk]);
+
+  if (guest) {
     return (
       <Screen edges={['top', 'left', 'right']}>
-        <View accessible accessibilityLabel="Preparing your profile" style={styles.readiness} />
+        <ForefeltHeader showAvatar={false} showInbox={false} showSettings title="You" />
+        <ScrollView
+          contentContainerStyle={[
+            styles.guestScroll,
+            { paddingBottom: (layout.tabBarHeight ?? 80) + insets.bottom + space.xl },
+          ]}
+          showsVerticalScrollIndicator={false}>
+          <Text style={[styles.guestTitle, { color: colors.text }]}>Build your Forefelt.</Text>
+          <Text style={[styles.guestBody, { color: colors.textSecondary }]}>
+            Sign in to save your asks, earn credits, follow people you trust, and keep your profile across devices.
+          </Text>
+          {hasAccountProvider ? <AuthOptions includeGuest={false} /> : null}
+        </ScrollView>
       </Screen>
     );
   }
 
+  const displayName =
+    profileView?.profile.displayName
+    ?? cachedProfile?.displayName
+    ?? 'Your profile';
+  const username = profileView?.profile.username ?? cachedProfile?.username ?? null;
+  const avatarUrl = profileView?.profile.avatarUrl ?? cachedProfile?.avatarUrl ?? null;
+  const asks = profileView?.asks ?? [];
+  const takes = profileView?.takes ?? [];
+
   return (
     <Screen edges={['top', 'left', 'right']}>
-      <ScrollView
-        alwaysBounceVertical={false}
-        bounces={false}
-        contentContainerStyle={styles.scrollContent}
-        contentInsetAdjustmentBehavior="never"
-        keyboardShouldPersistTaps="handled"
-        overScrollMode="never"
-        showsVerticalScrollIndicator={false}>
-        <Reveal style={styles.header}>
-          <Text maxFontSizeMultiplier={1.2} style={[styles.title, { color: colors.text }]}>
-            You
-          </Text>
-          {guest ? (
-            <Text maxFontSizeMultiplier={1.35} style={[styles.subtitle, { color: colors.textSecondary }]}>
-              Using Forefelt as guest.
-            </Text>
-          ) : null}
-        </Reveal>
+      <ForefeltHeader showAvatar={false} showInbox showSettings title="You" />
 
-        {guest && hasAccountProvider ? (
-          <Reveal
-            delay={55}
-            style={[styles.accountInvitation, { borderBottomColor: colors.hairline }]}>
-            <Text style={[styles.accountTitle, { color: colors.text }]}>Save your Forefelt.</Text>
-            <Text style={[styles.accountBody, { color: colors.textSecondary }]}>
-              Keep this device’s eligible progress when you add an account.
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: (layout.tabBarHeight ?? 80) + insets.bottom + space['2xl'] },
+        ]}
+        refreshControl={
+          <RefreshControl
+            onRefresh={() => void loadProfile('refresh')}
+            refreshing={refreshing}
+            tintColor={colors.text}
+          />
+        }
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.identityBlock}>
+          <ProfileAvatar avatarUrl={avatarUrl} displayName={displayName} size={76} />
+          <View style={styles.identityCopy}>
+            <Text numberOfLines={1} style={[styles.displayName, { color: colors.text }]}>
+              {displayName}
             </Text>
-            <AuthOptions includeGuest={false} />
-          </Reveal>
-        ) : !guest ? (
-          <Reveal delay={55} style={styles.accountSummary}>
-            <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>ACCOUNT</Text>
+            <Text numberOfLines={1} style={[styles.username, { color: colors.textSecondary }]}>
+              {username ? `@${username}` : 'Choose a username'}
+            </Text>
+          </View>
+          <View style={styles.identityActions}>
             <Pressable
-              accessibilityHint="Opens Profile Settings"
-              accessibilityLabel="Edit your profile"
               accessibilityRole="button"
-              onPress={() => router.push('/settings/profile')}
+              onPress={() => {
+                selectionHaptic();
+                router.push('/settings/profile' as never);
+              }}
               style={({ pressed }) => [
-                styles.profileEntry,
-                { borderBottomColor: colors.hairline },
+                styles.editPill,
+                { backgroundColor: colors.elevated, borderColor: colors.border },
                 pressed && styles.pressed,
               ]}>
-              <ProfileAvatar
-                avatarUrl={profile?.avatarUrl}
-                displayName={profileName ?? 'Forefelt member'}
-                size={58}
-              />
-              <View style={styles.profileCopy}>
-                <Text style={[styles.profileName, { color: colors.text }]}>{profileName ?? 'Your profile'}</Text>
-                <Text style={[styles.profileUsername, { color: colors.textSecondary }]}>
-                  {profile?.username ? `@${profile.username}` : 'Choose a username'}
-                </Text>
-                <Text style={[styles.profileEmail, { color: colors.textTertiary }]}>{user?.email ?? 'Signed in'}</Text>
-              </View>
-              <ForefeltIcon color={colors.textTertiary} name={icons.chevronRight} size={15} />
+              <Text style={[styles.editPillLabel, { color: colors.text }]}>Edit profile</Text>
             </Pressable>
-            {migrationNotice ? (
-              <Text accessibilityLiveRegion="polite" style={[styles.notice, { color: colors.textSecondary }]}>
-                {migrationNotice}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                selectionHaptic();
+                router.push('/perception/history');
+              }}
+              style={({ pressed }) => [
+                styles.editPill,
+                { backgroundColor: colors.elevated, borderColor: colors.border },
+                pressed && styles.pressed,
+              ]}>
+              <Text style={[styles.editPillLabel, { color: colors.textSecondary }]}>
+                Manage asks
               </Text>
-            ) : null}
-          </Reveal>
-        ) : null}
-
-        <Reveal delay={100} style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>PREFERENCES</Text>
-          <SettingsRow
-            icon={icons.appearance}
-            label="Appearance"
-            onPress={() => router.push('/settings/appearance')}
-            value={appearanceLabels[appearance]}
-          />
-        </Reveal>
-
-        <Reveal delay={145} style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>YOUR DATA</Text>
-          <SettingsRow
-            description="What stays on this device"
-            icon={icons.privacy}
-            label="Privacy & data"
-            onPress={() => router.push('/settings/privacy')}
-          />
-        </Reveal>
-
-        <Reveal delay={190} style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>FOREFELT</Text>
-          <SettingsRow
-            icon={icons.info}
-            label="About"
-            onPress={() => router.push('/settings/about')}
-          />
-        </Reveal>
-
-        {!guest ? (
-          <View style={styles.accountActions}>
-            <Button label="Sign out" onPress={confirmSignOut} showArrow={false} variant="quiet" />
-            {accountError ? (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={[styles.accountError, { color: colors.textSecondary }]}>
-                {accountError}
-              </Text>
-            ) : null}
+            </Pressable>
           </View>
-        ) : null}
+        </View>
 
-        <Text style={[styles.version, { color: colors.textTertiary }]}>
-          Version {Constants.expoConfig?.version ?? '0.1.0'}
-        </Text>
+        <View style={[styles.statsRow, { borderColor: colors.hairline }]}>
+          <View style={styles.statCell}>
+            <Text style={[styles.statValue, { color: colors.text }]}>
+              {formatCompactCount(profileView?.asksCount ?? 0)}
+            </Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Asks</Text>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              selectionHaptic();
+              router.push({
+                pathname: '/follows' as never,
+                params: { targetUserId: user?.id ?? '', kind: 'followers' },
+              });
+            }}
+            style={({ pressed }) => [styles.statCell, pressed && styles.pressed]}>
+            <Text style={[styles.statValue, { color: colors.text }]}>
+              {formatCompactCount(profileView?.followersCount ?? 0)}
+            </Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Followers</Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              selectionHaptic();
+              router.push({
+                pathname: '/follows' as never,
+                params: { targetUserId: user?.id ?? '', kind: 'following' },
+              });
+            }}
+            style={({ pressed }) => [styles.statCell, pressed && styles.pressed]}>
+            <Text style={[styles.statValue, { color: colors.text }]}>
+              {formatCompactCount(profileView?.followingCount ?? 0)}
+            </Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Following</Text>
+          </Pressable>
+
+          <View style={styles.statCell}>
+            <Text style={[styles.statValue, { color: colors.accent }]}>
+              {formatCompactCount(profileView?.attentionBalance ?? 0)}
+            </Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Credits</Text>
+          </View>
+        </View>
+
+        <View style={[styles.tabRow, { borderBottomColor: colors.hairline }]}>
+          {(['asks', 'takes'] as const).map((key) => {
+            const active = activeTab === key;
+            return (
+              <Pressable
+                key={key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  if (active) return;
+                  selectionHaptic();
+                  setActiveTab(key);
+                }}
+                style={styles.tabBtn}>
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    {
+                      color: active ? colors.text : colors.textTertiary,
+                      fontFamily: active ? fonts.semibold : fonts.medium,
+                    },
+                  ]}>
+                  {key === 'asks' ? 'Your asks' : 'Your takes'}
+                </Text>
+                <View
+                  style={[
+                    styles.tabIndicator,
+                    { backgroundColor: active ? colors.accent : 'transparent' },
+                  ]}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {loading && !profileView ? (
+          <View style={styles.emptyBox}>
+            <ActivityIndicator color={colors.textSecondary} />
+          </View>
+        ) : activeTab === 'asks' ? (
+          asks.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>No asks yet</Text>
+              <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
+                Ask people about an outfit, a text, or a moment you’re deciding on.
+              </Text>
+              <Button
+                label="Ask people"
+                onPress={() => {
+                  transitionHaptic();
+                  router.push('/(tabs)');
+                }}
+              />
+            </View>
+          ) : (
+            <View style={styles.list}>
+              {asks.map((ask) => {
+                const leading = askLeadingDisplay(ask);
+                const isLive = ask.status === 'collecting';
+                return (
+                  <Pressable
+                    key={ask.id}
+                    accessibilityRole="button"
+                    onLongPress={() => {
+                      selectionHaptic();
+                      setSelectedAsk(ask);
+                    }}
+                    onPress={() => {
+                      transitionHaptic();
+                      router.push({ pathname: '/perception/results', params: { testId: ask.id } });
+                    }}
+                    style={({ pressed }) => [
+                      styles.askRow,
+                      { borderBottomColor: colors.hairline },
+                      pressed && styles.pressed,
+                    ]}>
+                    {ask.media[0]?.url ? (
+                      <Image
+                        cachePolicy="memory-disk"
+                        contentFit="cover"
+                        source={{ uri: ask.media[0].url }}
+                        style={[styles.rowThumb, { backgroundColor: colors.elevated }]}
+                      />
+                    ) : ask.hasVoiceNote ? (
+                      <View
+                        style={[
+                          styles.rowThumb,
+                          styles.thumbIcon,
+                          { backgroundColor: colors.elevated, borderColor: colors.border },
+                        ]}>
+                        <ForefeltIcon color={colors.text} name={icons.waveform} size={18} />
+                      </View>
+                    ) : null}
+
+                    <View style={styles.rowCopy}>
+                      <View style={styles.rowMetaTop}>
+                        <Text
+                          style={[
+                            styles.statusLabel,
+                            { color: isLive ? colors.accent : colors.textTertiary },
+                          ]}>
+                          {askStatusLabel(ask.status)}
+                        </Text>
+                        <Text style={[styles.metaDot, { color: colors.textTertiary }]}>·</Text>
+                        <Text style={[styles.metaMuted, { color: colors.textTertiary }]}>
+                          {formatShortRelativeTime(ask.createdAt)}
+                        </Text>
+                        {ask.hasVoiceNote && ask.voiceNoteDurationMs ? (
+                          <>
+                            <Text style={[styles.metaDot, { color: colors.textTertiary }]}>·</Text>
+                            <Text style={[styles.metaMuted, { color: colors.textSecondary }]}>
+                              {formatVoiceDuration(ask.voiceNoteDurationMs)}
+                            </Text>
+                          </>
+                        ) : null}
+                      </View>
+
+                      <Text numberOfLines={2} style={[styles.rowHeadline, { color: colors.text }]}>
+                        {displayAskHeadline(ask)}
+                      </Text>
+
+                      <Text numberOfLines={1} style={[styles.rowFooter, { color: colors.textSecondary }]}>
+                        {leading
+                          ? `${leading} · ${ask.sampleSize} ${ask.sampleSize === 1 ? 'take' : 'takes'}`
+                          : `${ask.sampleSize} ${ask.sampleSize === 1 ? 'take' : 'takes'}`}
+                        {ask.notesCount > 0 ? ` · ${ask.notesCount} comments` : ''}
+                      </Text>
+                    </View>
+
+                    <Pressable
+                      accessibilityLabel="Manage ask"
+                      accessibilityRole="button"
+                      hitSlop={10}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        selectionHaptic();
+                        setSelectedAsk(ask);
+                      }}
+                      style={styles.moreBtn}>
+                      <ForefeltIcon color={colors.textTertiary} name={icons.more} size={17} />
+                    </Pressable>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )
+        ) : takes.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No takes yet</Text>
+            <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
+              Weigh in on other people’s asks in Community or Judge to earn credits.
+            </Text>
+            <Button
+              label="Open Judge"
+              onPress={() => {
+                transitionHaptic();
+                router.push('/(tabs)/judge');
+              }}
+              showArrow={false}
+              variant="secondary"
+            />
+          </View>
+        ) : (
+          <View style={styles.list}>
+            {takes.map((take) => (
+              <View
+                key={take.id}
+                style={[styles.askRow, { borderBottomColor: colors.hairline }]}>
+                {take.thumbnailUrl ? (
+                  <Image
+                    cachePolicy="memory-disk"
+                    contentFit="cover"
+                    source={{ uri: take.thumbnailUrl }}
+                    style={[styles.rowThumb, { backgroundColor: colors.elevated }]}
+                  />
+                ) : null}
+                <View style={styles.rowCopy}>
+                  <Text numberOfLines={2} style={[styles.rowHeadline, { color: colors.text }]}>
+                    {take.question}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.rowFooter, { color: colors.textSecondary }]}>
+                    Picked {take.optionLabel} · {formatShortRelativeTime(take.createdAt)}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
       </ScrollView>
+
+      <AskActionSheet
+        ask={sheetTarget}
+        busyAction={busyAction}
+        onChangeStatus={(action) => void handleStatusChange(action)}
+        onClose={() => {
+          if (!busyAction) setSelectedAsk(null);
+        }}
+        onDelete={() => void handleDelete()}
+        onOpenResults={() => {
+          if (!selectedAsk) return;
+          const id = selectedAsk.id;
+          setSelectedAsk(null);
+          router.push({ pathname: '/perception/results', params: { testId: id } });
+        }}
+        onRevise={handleRevise}
+        showOpenResults
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   scrollContent: {
+    flexGrow: 1,
+  },
+  guestScroll: {
+    flexGrow: 1,
     paddingHorizontal: layout.gutter,
-    paddingBottom: layout.tabBarHeight + space['4xl'],
-  },
-  readiness: {
-    flex: 1,
-  },
-  header: {
-    paddingTop: space['3xl'],
-    paddingBottom: space['3xl'],
-  },
-  title: {
-    ...type.display,
-    marginBottom: space.md,
-  },
-  subtitle: {
-    ...type.body,
-    maxWidth: 350,
-  },
-  accountInvitation: {
+    justifyContent: 'center',
     gap: space.lg,
-    marginBottom: space['4xl'],
-    paddingBottom: space['3xl'],
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  accountTitle: {
-    ...type.title,
+  guestTitle: {
+    ...type.display,
+    fontSize: 34,
+    lineHeight: 38,
   },
-  accountBody: {
+  guestBody: {
     ...type.body,
-    maxWidth: 430,
+    maxWidth: 340,
   },
-  accountSummary: {
-    marginBottom: space['4xl'],
+  identityBlock: {
+    alignItems: 'center',
+    paddingHorizontal: layout.gutter,
+    paddingTop: space.md,
+    paddingBottom: space.lg,
+    gap: 10,
   },
-  profileEntry: {
-    minHeight: 86,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  identityCopy: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  displayName: {
+    fontFamily: fonts.bold,
+    fontSize: 22,
+    lineHeight: 27,
+    letterSpacing: -0.45,
+  },
+  username: {
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+  },
+  identityActions: {
     flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  editPill: {
+    height: 34,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editPillLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    lineHeight: 16,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 14,
+    marginHorizontal: layout.gutter,
+  },
+  statCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  statValue: {
+    fontFamily: fonts.bold,
+    fontSize: 17,
+    lineHeight: 21,
+    fontVariant: ['tabular-nums'],
+  },
+  statLabel: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 15,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    paddingHorizontal: layout.gutter,
+    marginTop: space.sm,
+    gap: 24,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tabBtn: {
+    paddingTop: 10,
+    paddingBottom: 10,
+  },
+  tabLabel: {
+    fontSize: 14.5,
+    lineHeight: 18,
+  },
+  tabIndicator: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2,
+    borderRadius: 1,
+  },
+  list: {
+    paddingHorizontal: layout.gutter,
+  },
+  askRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  rowThumb: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.sm,
+  },
+  thumbIcon: {
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  rowMetaTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  statusLabel: {
+    fontFamily: fonts.semibold,
+    fontSize: 11.5,
+    lineHeight: 15,
+  },
+  metaDot: {
+    fontSize: 11,
+  },
+  metaMuted: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 15,
+  },
+  rowHeadline: {
+    fontFamily: fonts.semibold,
+    fontSize: 15.5,
+    lineHeight: 20,
+    letterSpacing: -0.2,
+  },
+  rowFooter: {
+    fontFamily: fonts.regular,
+    fontSize: 12.5,
+    lineHeight: 16,
+  },
+  moreBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyBox: {
+    paddingHorizontal: layout.gutter,
+    paddingVertical: 56,
     alignItems: 'center',
     gap: space.md,
   },
-  profileCopy: { flex: 1, paddingVertical: space.md },
-  profileName: { ...type.bodyStrong, fontSize: 17 },
-  profileUsername: { ...type.caption, marginTop: 2 },
-  profileEmail: { ...type.caption, marginTop: 2 },
-  pressed: { opacity: opacity.pressed },
-  notice: {
+  emptyTitle: {
+    ...type.bodyStrong,
+    fontSize: 17,
+  },
+  emptyBody: {
     ...type.caption,
-    marginTop: space.sm,
+    textAlign: 'center',
+    maxWidth: 300,
   },
-  section: {
-    marginBottom: space['3xl'],
-  },
-  sectionLabel: {
-    ...type.eyebrow,
-    marginBottom: space.xs,
-  },
-  accountActions: {
-    marginTop: -space.md,
-    marginBottom: space['3xl'],
-  },
-  accountError: {
-    ...type.caption,
-    marginTop: space.xs,
-  },
-  version: {
-    ...type.caption,
-    marginTop: space.sm,
+  pressed: {
+    opacity: opacity.pressed,
   },
 });

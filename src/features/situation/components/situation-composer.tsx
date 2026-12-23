@@ -10,13 +10,11 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
-import { ForefeltMaterial } from '@/components/core/forefelt-material';
-import { layout, opacity, radius, space, type } from '@/design/tokens';
+import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useSpeechTranscription } from '@/features/situation/hooks/use-speech-transcription';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { transitionHaptic } from '@/lib/haptics';
-import { Reveal } from '@/motion/reveal';
 
 type SituationComposerProps = {
   value: string;
@@ -57,7 +55,7 @@ function ListeningPresence() {
       {[first, second, third].map((animatedStyle, index) => (
         <Animated.View
           key={index}
-          style={[styles.presenceBar, { backgroundColor: colors.inverse }, animatedStyle]}
+          style={[styles.presenceBar, { backgroundColor: colors.accent }, animatedStyle]}
         />
       ))}
     </View>
@@ -66,234 +64,251 @@ function ListeningPresence() {
 
 export const SituationComposer = forwardRef<SituationComposerHandle, SituationComposerProps>(
   function SituationComposer({ value, onChangeText, onSubmit, onFocusChange }, forwardedRef) {
-  const { colors, isDark } = useForefeltTheme();
-  const transcriptionPrefix = useRef('');
-  const inputRef = useRef<TextInput>(null);
-  useImperativeHandle(forwardedRef, () => ({
-    blur: () => inputRef.current?.blur(),
-    focus: () => inputRef.current?.focus(),
-  }), []);
-  const {
-    state,
-    error,
-    permissionDenied,
-    start,
-    stop,
-    cancel,
-    openSettings,
-  } = useSpeechTranscription({
-    onTranscript: (transcript) => {
-      const prefix = transcriptionPrefix.current;
-      onChangeText(`${prefix}${prefix && transcript ? ' ' : ''}${transcript}`);
-    },
-  });
-  const canSubmit = Boolean(value.trim()) && state === 'idle';
-  const listening = state === 'listening';
-  const recording = state !== 'idle';
-  const transcriptionAvailable = Platform.OS === 'ios';
+    const { colors, isDark } = useForefeltTheme();
+    const transcriptionPrefix = useRef('');
+    const inputRef = useRef<TextInput>(null);
+    useImperativeHandle(
+      forwardedRef,
+      () => ({
+        blur: () => inputRef.current?.blur(),
+        focus: () => inputRef.current?.focus(),
+      }),
+      [],
+    );
 
-  const toggleRecording = async () => {
-    Keyboard.dismiss();
-    if (recording) {
-      await stop();
-      return;
-    }
-    transcriptionPrefix.current = value.trim();
-    await start();
-  };
+    const {
+      state,
+      error,
+      permissionDenied,
+      start,
+      stop,
+      cancel,
+      openSettings,
+    } = useSpeechTranscription({
+      onTranscript: (transcript) => {
+        const prefix = transcriptionPrefix.current;
+        onChangeText(`${prefix}${prefix && transcript ? ' ' : ''}${transcript}`);
+      },
+    });
+    const canSubmit = Boolean(value.trim()) && state === 'idle';
+    const listening = state === 'listening';
+    const recording = state !== 'idle';
+    const transcriptionAvailable = Platform.OS === 'ios';
 
-  const cancelRecording = async () => {
-    await cancel();
-    onChangeText(transcriptionPrefix.current);
-  };
+    const toggleRecording = async () => {
+      Keyboard.dismiss();
+      if (recording) {
+        await stop();
+        return;
+      }
+      transcriptionPrefix.current = value.trim();
+      await start();
+    };
 
-  const submitSituation = () => {
-    if (!canSubmit) return;
-    Keyboard.dismiss();
-    inputRef.current?.blur();
-    transitionHaptic();
-    onSubmit();
-  };
+    const cancelRecording = async () => {
+      await cancel();
+      onChangeText(transcriptionPrefix.current);
+    };
 
-  return (
-    <View>
-      <ForefeltMaterial
-        accessibilityLabel="Situation composer"
-        materialStyle="regular"
-        style={[styles.editor, { borderColor: colors.border }]}>
+    const submitSituation = () => {
+      if (!canSubmit) return;
+      Keyboard.dismiss();
+      inputRef.current?.blur();
+      transitionHaptic();
+      onSubmit();
+    };
+
+    return (
+      <View style={styles.root}>
         <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: colors.surface }]}
-        />
-        <TextInput
-          ref={inputRef}
-          accessibilityLabel="Describe what you are walking into"
-          allowFontScaling
-          autoCapitalize="sentences"
-          editable={!recording}
-          keyboardAppearance={isDark ? 'dark' : 'light'}
-          enablesReturnKeyAutomatically
-          maxLength={1200}
-          multiline
-          onChangeText={onChangeText}
-          onBlur={() => onFocusChange?.(false)}
-          onFocus={() => onFocusChange?.(true)}
-          onSubmitEditing={submitSituation}
-          placeholder="Describe what’s about to happen…"
-          placeholderTextColor={colors.textTertiary}
-          selectionColor={colors.text}
-          style={[styles.input, { color: colors.text }]}
-          submitBehavior="submit"
-          testID="situation-input"
-          textAlignVertical="top"
-          returnKeyType="send"
-          value={value}
-        />
+          accessibilityLabel="Practice writing area"
+          style={[styles.writingSurface, { borderBottomColor: colors.hairline }]}>
+          <TextInput
+            ref={inputRef}
+            accessibilityLabel="Describe what you are walking into"
+            allowFontScaling
+            autoCapitalize="sentences"
+            editable={!recording}
+            enablesReturnKeyAutomatically
+            keyboardAppearance={isDark ? 'dark' : 'light'}
+            maxLength={1200}
+            multiline
+            onBlur={() => onFocusChange?.(false)}
+            onChangeText={onChangeText}
+            onFocus={() => onFocusChange?.(true)}
+            onSubmitEditing={submitSituation}
+            placeholder="Describe what’s about to happen…"
+            placeholderTextColor={colors.textTertiary}
+            returnKeyType="send"
+            selectionColor={colors.text}
+            style={[styles.input, { color: colors.text }]}
+            submitBehavior="submit"
+            testID="situation-input"
+            textAlignVertical="top"
+            value={value}
+          />
 
-        <View style={styles.toolbar}>
-          <View style={styles.recordingStatus}>
-            {recording ? (
-              <>
-                <ListeningPresence />
-                <Text style={[styles.listeningLabel, { color: colors.textSecondary }]}>
-                  {listening ? 'Listening' : 'Finishing'}
-                </Text>
-              </>
-            ) : (
-              <Text style={[styles.privateText, { color: colors.textTertiary }]}>Private by default</Text>
-            )}
-          </View>
+          <View style={styles.metaRow}>
+            <View style={styles.privateRow}>
+              {recording ? (
+                <>
+                  <ListeningPresence />
+                  <Text style={[styles.listeningLabel, { color: colors.textSecondary }]}>
+                    {listening ? 'Listening' : 'Finishing'}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <ForefeltIcon color={colors.textTertiary} name={icons.lock} size={12} />
+                  <Text style={[styles.privateText, { color: colors.textTertiary }]}>
+                    Private by default
+                  </Text>
+                </>
+              )}
+            </View>
 
-          <View style={styles.actions}>
-            {recording ? (
-              <Pressable
-                accessibilityLabel="Cancel transcription"
-                accessibilityRole="button"
-                hitSlop={8}
-                onPress={() => void cancelRecording()}
-                style={({ pressed }) => [
-                  styles.iconAction,
-                  { borderColor: colors.border },
-                  pressed && styles.pressed,
-                ]}>
-                <ForefeltIcon color={colors.textSecondary} name={icons.close} size={16} />
-              </Pressable>
-            ) : null}
-
-            {transcriptionAvailable ? (
-              <Pressable
-                accessibilityLabel={recording ? 'Stop transcription' : 'Transcribe with microphone'}
-                accessibilityRole="button"
-                accessibilityState={{ selected: recording }}
-                hitSlop={8}
-                onPress={() => void toggleRecording()}
-                style={({ pressed }) => [
-                  styles.iconAction,
-                  recording
-                    ? { backgroundColor: colors.inverse, borderColor: colors.inverse }
-                    : { borderColor: colors.border },
-                  pressed && styles.pressed,
-                ]}>
-                <ForefeltIcon
-                  color={recording ? colors.inverseText : colors.text}
-                  name={recording ? icons.stop : icons.microphone}
-                  size={17}
-                />
-              </Pressable>
-            ) : null}
-
-            {canSubmit ? (
-              <Reveal distance={6}>
+            <View style={styles.micCluster}>
+              {recording ? (
                 <Pressable
-                  accessibilityLabel="Practice this situation"
+                  accessibilityLabel="Cancel transcription"
                   accessibilityRole="button"
-                  onPress={submitSituation}
+                  hitSlop={8}
+                  onPress={() => void cancelRecording()}
                   style={({ pressed }) => [
-                    styles.submit,
-                    { backgroundColor: colors.inverse },
-                    pressed && styles.submitPressed,
+                    styles.iconAction,
+                    { borderColor: colors.border },
+                    pressed && styles.pressed,
                   ]}>
-                  <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={18} />
+                  <ForefeltIcon color={colors.textSecondary} name={icons.close} size={15} />
                 </Pressable>
-              </Reveal>
-            ) : null}
+              ) : null}
+
+              {transcriptionAvailable ? (
+                <Pressable
+                  accessibilityLabel={recording ? 'Stop transcription' : 'Speak your situation'}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: recording }}
+                  hitSlop={8}
+                  onPress={() => void toggleRecording()}
+                  style={({ pressed }) => [
+                    styles.iconAction,
+                    recording
+                      ? { backgroundColor: colors.inverse, borderColor: colors.inverse }
+                      : { borderColor: colors.border },
+                    pressed && styles.pressed,
+                  ]}>
+                  <ForefeltIcon
+                    color={recording ? colors.inverseText : colors.textSecondary}
+                    name={recording ? icons.stop : icons.microphone}
+                    size={16}
+                  />
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </View>
-      </ForefeltMaterial>
 
-      {error ? (
-        <View style={styles.errorRow}>
-          <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.textSecondary }]}>
-            {error}
+        <Pressable
+          accessibilityLabel="Start practice"
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canSubmit }}
+          disabled={!canSubmit}
+          onPress={submitSituation}
+          style={({ pressed }) => [
+            styles.startButton,
+            {
+              backgroundColor: colors.inverse,
+              opacity: canSubmit ? (pressed ? opacity.pressed : 1) : 0.32,
+            },
+          ]}>
+          <Text style={[styles.startButtonLabel, { color: colors.inverseText }]}>
+            Start practice
           </Text>
-          {permissionDenied ? (
-            <Pressable accessibilityRole="button" onPress={() => void openSettings()}>
-              <Text style={[styles.settingsAction, { color: colors.text }]}>Settings</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
+        </Pressable>
+
+        {error ? (
+          <View style={styles.errorRow}>
+            <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.textSecondary }]}>
+              {error}
+            </Text>
+            {permissionDenied ? (
+              <Pressable accessibilityRole="button" onPress={() => void openSettings()}>
+                <Text style={[styles.settingsAction, { color: colors.text }]}>Settings</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
   },
 );
 
 const styles = StyleSheet.create({
-  editor: {
-    minHeight: 126,
-    borderRadius: radius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: space.lg,
-    paddingTop: space.lg,
+  root: {
+    gap: space.md,
+  },
+  writingSurface: {
+    paddingTop: space.xs,
     paddingBottom: space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: space.sm,
   },
   input: {
-    ...type.body,
-    minHeight: 54,
-    maxHeight: 150,
+    fontFamily: fonts.regular,
+    fontSize: 16.5,
+    lineHeight: 24,
+    letterSpacing: -0.15,
+    minHeight: 74,
+    maxHeight: 156,
     padding: 0,
-    paddingBottom: space.sm,
   },
-  toolbar: {
-    minHeight: layout.minimumTouchTarget,
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: space.sm,
+    minHeight: 34,
   },
-  recordingStatus: {
-    minWidth: 90,
+  privateRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
+    gap: 6,
   },
-  actions: {
+  privateText: {
+    fontFamily: fonts.medium,
+    fontSize: 12.5,
+    lineHeight: 16,
+  },
+  listeningLabel: {
+    ...type.caption,
+  },
+  micCluster: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.xs,
   },
   iconAction: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.pill,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  submit: {
-    width: 40,
-    height: 40,
+  startButton: {
+    height: 50,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  submitPressed: {
-    opacity: opacity.pressed,
-    transform: [{ scale: 0.94 }],
+  startButtonLabel: {
+    fontFamily: fonts.semibold,
+    fontSize: 15.5,
+    lineHeight: 20,
+    letterSpacing: -0.15,
   },
   presence: {
-    width: 18,
-    height: 18,
+    width: 16,
+    height: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -301,20 +316,11 @@ const styles = StyleSheet.create({
   },
   presenceBar: {
     width: 2,
-    height: 14,
+    height: 12,
     borderRadius: radius.pill,
-  },
-  listeningLabel: {
-    ...type.caption,
-  },
-  privateText: {
-    ...type.caption,
-    fontSize: 11.5,
   },
   errorRow: {
     minHeight: layout.minimumTouchTarget,
-    paddingHorizontal: space.sm,
-    paddingTop: space.xs,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -326,10 +332,9 @@ const styles = StyleSheet.create({
   },
   settingsAction: {
     ...type.caption,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
   pressed: {
     opacity: opacity.pressed,
-    transform: [{ scale: 0.95 }],
   },
 });

@@ -3,7 +3,9 @@ import { NativeModule, requireNativeModule } from 'expo';
 import type {
   ForefeltSpeechEvents,
   LiveAudioStartOptions,
+  LiveCallNotificationUpdate,
   SpeechPermissionResult,
+  VoiceNoteRecordingResult,
 } from './ForefeltSpeech.types';
 
 declare class ForefeltSpeechNativeModule extends NativeModule<ForefeltSpeechEvents> {
@@ -16,10 +18,18 @@ declare class ForefeltSpeechNativeModule extends NativeModule<ForefeltSpeechEven
   setLiveMutedAsync(muted: boolean): Promise<void>;
   setLiveSpeakerAsync(enabled: boolean): Promise<boolean>;
   setLiveCellphoneEffectAsync(enabled: boolean): Promise<void>;
+  updateLiveCallNotificationAsync(update: LiveCallNotificationUpdate): Promise<void>;
   playLiveAudioAsync(data: string, sampleRate: number): Promise<void>;
   flushLivePlaybackAsync(): Promise<void>;
   stopLivePlaybackAsync(): Promise<void>;
   stopLiveAudioAsync(): Promise<void>;
+  startVoiceNoteRecordingAsync(): Promise<void>;
+  stopVoiceNoteRecordingAsync(): Promise<VoiceNoteRecordingResult>;
+  cancelVoiceNoteRecordingAsync(): Promise<void>;
+  playVoiceNoteAsync(id: string, uri: string): Promise<void>;
+  pauseVoiceNoteAsync(): Promise<void>;
+  seekVoiceNoteAsync(positionMs: number): Promise<void>;
+  stopVoiceNotePlaybackAsync(): Promise<void>;
 }
 
 export default requireNativeModule<ForefeltSpeechNativeModule>('ForefeltSpeech');

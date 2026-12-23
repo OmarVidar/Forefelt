@@ -1,5 +1,10 @@
 import '@/features/visual-rehearsal/providers/beyond-presence/livekit-runtime';
 
+import { InterTight_400Regular } from '@expo-google-fonts/inter-tight/400Regular';
+import { InterTight_500Medium } from '@expo-google-fonts/inter-tight/500Medium';
+import { InterTight_600SemiBold } from '@expo-google-fonts/inter-tight/600SemiBold';
+import { InterTight_700Bold } from '@expo-google-fonts/inter-tight/700Bold';
+import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { NotificationResponse } from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
@@ -22,6 +27,11 @@ import {
   ActiveMissionProvider,
   useActiveMissionState,
 } from '@/features/rehearsal/active-mission-provider';
+import {
+  ActiveVoiceCallProvider,
+  useActiveVoiceCall,
+} from '@/features/rehearsal/active-voice-call-provider';
+import { FloatingVoiceCallBar } from '@/features/rehearsal/components/floating-voice-call-bar';
 import { loadNotifications } from '@/features/rehearsal/notifications-client';
 import { RehearsalProvider, useRehearsal } from '@/features/rehearsal/rehearsal-provider';
 import { SituationDraftProvider, useSituationDraft } from '@/features/situation/situation-draft-provider';
@@ -67,6 +77,9 @@ function ForefeltNavigator() {
         }}>
         <Stack.Screen name="index" options={{ animation: 'none' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+        <Stack.Screen name="inbox" />
+        <Stack.Screen name="follows" />
+        <Stack.Screen name="profile/[userId]" />
         <Stack.Screen name="situation/review" />
         <Stack.Screen name="perception/confirm" />
         <Stack.Screen name="perception/results" />
@@ -100,11 +113,12 @@ function ForefeltNavigator() {
           }}
         />
         <Stack.Screen name="rehearsal/ready" />
-        <Stack.Screen name="rehearsal/live" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="rehearsal/live" options={{ gestureEnabled: true }} />
         <Stack.Screen name="rehearsal/video" options={{ gestureEnabled: false, animation: 'fade' }} />
         <Stack.Screen name="rehearsal/result" options={{ gestureEnabled: false }} />
         <Stack.Screen name="rehearsal/go-live" options={{ gestureEnabled: false }} />
         <Stack.Screen name="debrief" />
+        <Stack.Screen name="settings/index" />
         <Stack.Screen
           name="settings/appearance"
           options={{
@@ -123,13 +137,13 @@ function ForefeltNavigator() {
   );
 }
 
-function AppShell() {
+function AppShell({ fontsReady }: { fontsReady: boolean }) {
   const theme = useForefeltTheme();
   const { status } = useEntrySession();
 
   useEffect(() => {
-    if (theme.ready) void SplashScreen.hideAsync();
-  }, [theme.ready]);
+    if (theme.ready && fontsReady) void SplashScreen.hideAsync();
+  }, [fontsReady, theme.ready]);
 
   useEffect(() => {
     if (status === 'loading' || status === 'entry') return;
@@ -177,7 +191,9 @@ function AppShell() {
             <PerceptionDraftProvider>
               <ActiveMissionProvider>
                 <RehearsalProvider>
-                  <ReadyApplication />
+                  <ActiveVoiceCallProvider>
+                    <ReadyApplication fontsReady={fontsReady} />
+                  </ActiveVoiceCallProvider>
                 </RehearsalProvider>
               </ActiveMissionProvider>
             </PerceptionDraftProvider>
@@ -188,11 +204,12 @@ function AppShell() {
   );
 }
 
-function ReadyApplication() {
+function ReadyApplication({ fontsReady }: { fontsReady: boolean }) {
   const theme = useForefeltTheme();
   const { ownerKey, status } = useEntrySession();
   const { clear: clearPerceptionDraft } = usePerceptionDraft();
   const { resetRehearsal } = useRehearsal();
+  const { endCall } = useActiveVoiceCall();
   const { ready: activeMissionReady } = useActiveMissionState();
   const { localReady: userProfileLocalReady } = useUserProfileState();
   const { ready: localExperienceReady } = useSituationDraft();
@@ -201,15 +218,18 @@ function ReadyApplication() {
   useLayoutEffect(() => {
     if (previousOwner.current === ownerKey) return;
     previousOwner.current = ownerKey;
+    void endCall({ navigateToResult: false });
     clearPerceptionDraft();
     resetRehearsal();
-  }, [clearPerceptionDraft, ownerKey, resetRehearsal]);
+  }, [clearPerceptionDraft, endCall, ownerKey, resetRehearsal]);
 
   return (
     <>
       <ForefeltNavigator />
+      <FloatingVoiceCallBar />
       <ForefeltLaunchOverlay
         appReady={
+          fontsReady &&
           theme.ready &&
           status !== 'loading' &&
           localExperienceReady &&
@@ -228,13 +248,21 @@ const styles = StyleSheet.create({
 });
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    InterTight_400Regular,
+    InterTight_500Medium,
+    InterTight_600SemiBold,
+    InterTight_700Bold,
+  });
+  const fontsReady = fontsLoaded || Boolean(fontError);
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider preload={false}>
         <ReducedMotionProvider>
           <ForefeltThemeProvider>
             <EntrySessionProvider>
-              <AppShell />
+              <AppShell fontsReady={fontsReady} />
             </EntrySessionProvider>
           </ForefeltThemeProvider>
         </ReducedMotionProvider>
