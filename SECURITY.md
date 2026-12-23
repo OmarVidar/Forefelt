@@ -8,8 +8,8 @@ Use GitHub's private vulnerability reporting feature on the repository's Securit
 
 ## Deployment boundaries
 
-- Keep backend service-role keys, AI provider credentials and session-signing secrets in the backend's secret store. Only public client configuration belongs in `EXPO_PUBLIC_*` variables.
-- Configure Supabase authentication, row-level security, Storage policies and private Realtime authorization for the deployment. Review migrations before applying them to a live project.
+- Keep backend service-role keys, AI provider credentials and session-signing secrets in the private backend's secret store. Only public client configuration belongs in `EXPO_PUBLIC_*` variables.
+- Forefelt's backend API and Supabase schema/migrations are closed source and maintained privately outside this repository.
 - Use separate test and production environments. Keep signing keys and diagnostic exports outside the repository.
 - The Android developer preview uses a debug signing certificate. A production distribution needs a dedicated protected release key and a security and device verification pass.
 

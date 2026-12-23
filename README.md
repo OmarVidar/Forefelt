@@ -80,24 +80,14 @@ npm run start:device
 
 Use `npm run ios:device` for a physical iPhone and `npm run start:simulator` for an existing simulator build. Native development clients need a reachable Metro server. A bundled distribution build can run without Metro.
 
-The project has local checks available through `npm run check` and, in `backend/`, `npm run check`. Refer to [the backend guide](backend/README.md) to configure and deploy your own API. Do not copy production credentials into Expo configuration.
+The project has local checks available through `npm run check`. Do not copy production credentials into Expo configuration.
 
-### Database and profile setup
+### Backend and database
 
-Link your own Supabase project and review the SQL under `supabase/migrations/` before applying it:
-
-```sh
-npx supabase login
-npx supabase link --project-ref YOUR_PROJECT_REF
-npx supabase db push
-```
-
-The migration sequence creates the core account schema, decision flows, Community, username constraints, and avatar storage. The social-profile migration must be applied for the new signup and Profile Settings functionality. Community uses private authenticated Realtime topics. The avatar bucket serves intentionally public profile photos and restricts writes to their owners.
+Forefelt's trusted Cloudflare Worker API, Supabase database migrations, RLS policies, and server-side datasets are closed source and maintained in a private repository. Point `.env.local` to your own compatible API and Supabase deployment when running a local development build.
 
 ## Privacy and security
 
 The app uses public client credentials and server-side authorization. Permanent AI keys, privileged database credentials and session-signing secrets belong in the trusted backend. Local environment files, private signing keys, generated diagnostic logs, and installer binaries are excluded from Git.
 
-See [SECURITY.md](SECURITY.md) for responsible disclosure and beta distribution limitations. Public source availability does not grant a license to redistribute the app, branding, or bundled assets. Third-party components retain their own licenses. The provided name-frequency dataset originates from the US Social Security Administration.
-
-Only the 1980–2025 raw name data used by the generator is tracked, together with the generated seed CSV. The Worker has its own dependency manifest and requires no mobile SDK or native project.
+See [SECURITY.md](SECURITY.md) for responsible disclosure and beta distribution limitations. Public source availability covers the mobile client only and does not grant a license to redistribute the app, branding, or bundled assets. Third-party components retain their own licenses.

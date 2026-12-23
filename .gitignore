@@ -39,13 +39,11 @@ repomix-output*
 forefelt-login-user.mjs
 Forefelt-main-github/
 /Forefelt.png
-# The Worker is not a second mobile app.
-/backend/ios/
-/backend/android/
-/backend/app.json
-# Name generator only uses source years from 1980 onward.
-/data/ssa-names/raw/yob18*.txt
-/data/ssa-names/raw/yob19[0-7]*.txt
+# Private server-side components are maintained in a separate private repository.
+/backend/
+/supabase/
+/data/
+/scripts/build-partner-names.mjs
 
 # macOS
 .DS_Store
