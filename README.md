@@ -42,7 +42,7 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 | Build | Android Beta 4 (`v0.1.0-b4-dev`, Dec 23, 2026) |
 | Size | ~183.5 MiB |
 | Signing | Official project preview key (grab it only from Releases or Android will beef with the cert) |
-| SHA256 | `a2f1c339f1fd8930e5fdccfc3030b0ab97a4e7a90f78a032619c13829f7f19bf` |
+| SHA256 | `bfa4fa984ce14eabb8a1253c081cba7cf8c84ccfb94ca369c41ce73d88c3731e` |
 | iOS | Compile from source as a native dev build. Apple tax and App Store review can wait. |
 
 ## The 5 Tabs
