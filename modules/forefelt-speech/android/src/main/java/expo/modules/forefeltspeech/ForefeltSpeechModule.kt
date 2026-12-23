@@ -1862,14 +1862,20 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
   }
 
   private fun extractSigningDigests(pkgInfo: PackageInfo): Set<String> {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return emptySet()
-    val signingInfo = pkgInfo.signingInfo ?: return emptySet()
-    val signatures = if (signingInfo.hasMultipleSigners()) {
-      signingInfo.apkContentsSigners
-    } else {
-      signingInfo.signingCertificateHistory ?: signingInfo.apkContentsSigners
-    } ?: return emptySet()
-    return signatures.mapNotNull { signature ->
+    val rawSignatures = mutableListOf<android.content.pm.Signature>()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val signingInfo = pkgInfo.signingInfo
+      if (signingInfo != null) {
+        signingInfo.apkContentsSigners?.let { rawSignatures.addAll(it) }
+        signingInfo.signingCertificateHistory?.let { rawSignatures.addAll(it) }
+      }
+    }
+    if (rawSignatures.isEmpty()) {
+      @Suppress("DEPRECATION")
+      pkgInfo.signatures?.let { rawSignatures.addAll(it) }
+    }
+    if (rawSignatures.isEmpty()) return emptySet()
+    return rawSignatures.mapNotNull { signature ->
       runCatching {
         val md = MessageDigest.getInstance("SHA-256")
         md.digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -1921,6 +1927,9 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       context.packageManager.getPackageArchiveInfo(
         file.absolutePath,
         PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+      ) ?: @Suppress("DEPRECATION") context.packageManager.getPackageArchiveInfo(
+        file.absolutePath,
+        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNATURES.toLong())
       ) ?: context.packageManager.getPackageArchiveInfo(
         file.absolutePath,
         PackageManager.PackageInfoFlags.of(0L)
@@ -1932,11 +1941,15 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
         PackageManager.GET_SIGNING_CERTIFICATES
       ) ?: @Suppress("DEPRECATION") context.packageManager.getPackageArchiveInfo(
         file.absolutePath,
+        PackageManager.GET_SIGNATURES
+      ) ?: @Suppress("DEPRECATION") context.packageManager.getPackageArchiveInfo(
+        file.absolutePath,
         0
       )
     } else {
       @Suppress("DEPRECATION")
-      context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+      context.packageManager.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNATURES)
+        ?: @Suppress("DEPRECATION") context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
     }
 
     if (archiveInfo == null) {
@@ -1985,18 +1998,16 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       )
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      val installedSigners = extractSigningDigests(installedInfo)
-      val archiveSigners = extractSigningDigests(archiveInfo)
-      if (installedSigners.isNotEmpty() && archiveSigners.isNotEmpty() && installedSigners.intersect(archiveSigners).isEmpty()) {
-        return mapOf(
-          "valid" to false,
-          "reason" to "signature_mismatch",
-          "sha256" to actualSha256,
-          "byteSize" to byteSize,
-          "archiveBuildCode" to archiveBuildCode
-        )
-      }
+    val installedSigners = extractSigningDigests(installedInfo)
+    val archiveSigners = extractSigningDigests(archiveInfo)
+    if (installedSigners.isNotEmpty() && archiveSigners.isNotEmpty() && installedSigners.intersect(archiveSigners).isEmpty()) {
+      return mapOf(
+        "valid" to false,
+        "reason" to "signature_mismatch",
+        "sha256" to actualSha256,
+        "byteSize" to byteSize,
+        "archiveBuildCode" to archiveBuildCode
+      )
     }
 
     val result = mutableMapOf<String, Any>(

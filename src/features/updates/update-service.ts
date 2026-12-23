@@ -535,7 +535,7 @@ export async function downloadApkWithProgress({
     dir.create({ idempotent: true, intermediates: true });
   }
 
-  const partFile = new File(dir, `${destinationFile.name}.part`);
+  const partFile = new File(dir, `${destinationFile.name}.${Date.now()}.part`);
   if (partFile.exists) {
     try {
       partFile.delete();
