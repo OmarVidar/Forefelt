@@ -1,5 +1,6 @@
 import { retireBackendGuestIdentity, getValidBackendGuestSession } from '@/features/auth/backend-guest-session';
 import { secureStorage } from '@/features/auth/secure-storage';
+import { migrateGuestTrainingHistory } from '@/features/rehearsal/training-repository';
 import { forefeltApi } from '@/services/forefelt-api';
 
 export type LocalExperienceState = {
@@ -90,7 +91,8 @@ export async function associateGuestExperience({
   const userOwner = `user:${userId}` as const;
   const guestState = await readLocalExperience(guestOwner);
   const userState = await readLocalExperience(userOwner);
-  const migratedLocal = Boolean(guestState);
+  const migratedTraining = await migrateGuestTrainingHistory(guestOwner, userOwner);
+  const migratedLocal = Boolean(guestState) || migratedTraining;
 
   if (guestState && (!userState || guestState.updatedAt > userState.updatedAt)) {
     await secureStorage.setItem(stateKey(userOwner), JSON.stringify(guestState));

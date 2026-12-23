@@ -179,6 +179,13 @@ export const forefeltApi = {
     });
   },
 
+  appUpdateConfig(platform: 'android' | 'ios') {
+    return forefeltRequest<{ config: Record<string, unknown> | null }>(
+      `/v1/app/update-config?platform=${platform}`,
+      { timeoutMs: 8_000 },
+    );
+  },
+
   emailAccountStatus(email: string) {
     return forefeltRequest<{ exists: boolean }>('/v1/auth/email-account-status', {
       method: 'POST',

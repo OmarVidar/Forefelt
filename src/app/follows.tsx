@@ -34,16 +34,22 @@ export default function FollowsListScreen() {
   const [loading, setLoading] = useState(true);
   const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
   const togglingRef = useRef(new Set<string>());
+  const requestSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     try {
       const list = await fetchFollowList(targetUserId, kind);
+      if (seq !== requestSeqRef.current) return;
       setUsers(list);
     } catch {
+      if (seq !== requestSeqRef.current) return;
       setUsers([]);
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [kind, targetUserId]);
 

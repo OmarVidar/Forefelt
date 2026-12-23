@@ -42,10 +42,22 @@ export default function PublicProfileScreen() {
   const followLockRef = useRef(false);
   const dataRef = useRef<PublicProfileView | null>(null);
   const hasLoadedRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const lastTargetIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+
+  useEffect(() => {
+    if (lastTargetIdRef.current !== userId) {
+      lastTargetIdRef.current = userId;
+      hasLoadedRef.current = false;
+      requestSeqRef.current += 1;
+      setData(null);
+      setLoading(Boolean(userId));
+    }
+  }, [userId]);
 
   const load = useCallback(
     async (kind: 'initial' | 'refresh' | 'quiet' = 'initial') => {
@@ -53,17 +65,21 @@ export default function PublicProfileScreen() {
         setLoading(false);
         return;
       }
+      const seq = ++requestSeqRef.current;
       if (kind === 'refresh') setRefreshing(true);
       else if (kind === 'initial' && !hasLoadedRef.current) setLoading(true);
       try {
         const res = await fetchPublicProfileView(userId);
+        if (seq !== requestSeqRef.current) return;
         hasLoadedRef.current = true;
         setData(res);
       } catch {
         // Handled cleanly below.
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [userId],

@@ -100,7 +100,7 @@ const PhotoTile = memo(function PhotoTile({
   selected: boolean;
   uri?: string;
 }) {
-  const { colors } = useForefeltTheme();
+  const { colors, isDark } = useForefeltTheme();
   const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
 
@@ -143,7 +143,7 @@ const PhotoTile = memo(function PhotoTile({
           styles.frame,
           {
             backgroundColor: colors.elevated,
-            borderColor: selected ? colors.accent : 'rgba(255,255,255,0.08)',
+            borderColor: selected ? colors.accent : isDark ? '#1D1D1C' : colors.border,
             borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
           },
         ]}>
@@ -155,7 +155,7 @@ const PhotoTile = memo(function PhotoTile({
             recyclingKey={uri}
             source={{ uri }}
             style={StyleSheet.absoluteFill}
-            transition={reducedMotion ? 0 : 140}
+            transition={0}
           />
         ) : null}
 

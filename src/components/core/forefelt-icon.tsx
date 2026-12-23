@@ -25,6 +25,7 @@ export const icons = {
   comment: { ios: 'bubble.right', android: 'chat_bubble_outline', web: 'chat_bubble_outline' },
   copy: { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' },
   delete: { ios: 'trash', android: 'delete', web: 'delete' },
+  download: { ios: 'arrow.down.circle', android: 'download', web: 'download' },
   edit: { ios: 'pencil', android: 'edit', web: 'edit' },
   eyeOff: { ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' },
   flashOff: { ios: 'bolt.slash.fill', android: 'flash_off', web: 'flash_off' },

@@ -1,19 +1,40 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BackButton } from '@/components/core/back-button';
 import { ForefeltMark } from '@/components/core/forefelt-mark';
 import { Screen } from '@/components/core/screen';
-import { layout, space, type } from '@/design/tokens';
+import { layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { useAppUpdate } from '@/features/updates/app-update-provider';
+import { selectionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 
 export default function AboutScreen() {
   const { colors } = useForefeltTheme();
-  const buildNumber = Constants.platform?.ios?.buildNumber
+  const { checking, installedBuild, checkForUpdatesManually } = useAppUpdate();
+  const [checkNote, setCheckNote] = useState<string | null>(null);
+
+  const versionName =
+    installedBuild?.versionName ?? Constants.expoConfig?.version ?? '0.1.0';
+  const buildNumber =
+    installedBuild?.buildCode?.toString()
+    ?? Constants.platform?.ios?.buildNumber
     ?? Constants.platform?.android?.versionCode?.toString()
     ?? '1';
+
+  const handleCheckUpdates = async () => {
+    selectionHaptic();
+    setCheckNote(null);
+    const outcome = await checkForUpdatesManually();
+    if (outcome === 'up_to_date') {
+      setCheckNote("You're on the latest version.");
+    } else if (outcome === 'error') {
+      setCheckNote("Couldn't reach the update server right now.");
+    }
+  };
 
   return (
     <Screen contentStyle={styles.screen}>
@@ -44,10 +65,42 @@ export default function AboutScreen() {
           </Text>
         </Reveal>
 
-        <Text style={[styles.version, { color: colors.textTertiary }]}>
-          Version {Constants.expoConfig?.version ?? '0.1.0'} · Build{' '}
-          {buildNumber}
-        </Text>
+        <View style={styles.footerBlock}>
+          <Pressable
+            accessibilityLabel="Check for updates"
+            accessibilityRole="button"
+            disabled={checking}
+            onPress={() => {
+              void handleCheckUpdates();
+            }}
+            style={({ pressed }) => [
+              styles.updateButton,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+              checking && styles.disabled,
+              pressed && styles.pressed,
+            ]}>
+            {checking ? (
+              <ActivityIndicator color={colors.text} size="small" />
+            ) : (
+              <Text style={[styles.updateButtonLabel, { color: colors.text }]}>
+                Check for updates
+              </Text>
+            )}
+          </Pressable>
+
+          {checkNote ? (
+            <Text style={[styles.checkNote, { color: colors.textSecondary }]}>
+              {checkNote}
+            </Text>
+          ) : null}
+
+          <Text style={[styles.version, { color: colors.textTertiary }]}>
+            Version {versionName} · Build {buildNumber}
+          </Text>
+        </View>
       </ScrollView>
     </Screen>
   );
@@ -104,5 +157,30 @@ const styles = StyleSheet.create({
   },
   version: {
     ...type.caption,
+  },
+  footerBlock: {
+    gap: space.sm,
+    alignItems: 'flex-start',
+  },
+  updateButton: {
+    minHeight: 42,
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  updateButtonLabel: {
+    ...type.caption,
+    fontSize: 13.5,
+  },
+  checkNote: {
+    ...type.caption,
+  },
+  pressed: {
+    opacity: opacity.pressed,
+  },
+  disabled: {
+    opacity: opacity.disabled,
   },
 });

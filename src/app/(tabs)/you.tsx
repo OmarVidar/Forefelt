@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -74,10 +74,23 @@ export default function YouScreen() {
   const [selectedAsk, setSelectedAsk] = useState<MyAskItem | null>(null);
   const [busyAction, setBusyAction] = useState<MyAskStatusAction | 'delete' | null>(null);
   const hasLoadedRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const lastUserIdRef = useRef<string | null>(null);
 
   const guest = status === 'guest';
   const hasAccountProvider = providers.apple || providers.google || providers.email;
   const cachedProfile = profileState.status === 'ready' ? profileState.profile : null;
+
+  useEffect(() => {
+    const currentUserId = user?.id ?? null;
+    if (lastUserIdRef.current !== currentUserId) {
+      lastUserIdRef.current = currentUserId;
+      hasLoadedRef.current = false;
+      requestSeqRef.current += 1;
+      setProfileView(null);
+      setLoading(status === 'authenticated');
+    }
+  }, [status, user?.id]);
 
   const loadProfile = useCallback(
     async (kind: 'initial' | 'refresh' | 'quiet' = 'initial') => {
@@ -85,17 +98,21 @@ export default function YouScreen() {
         setLoading(false);
         return;
       }
+      const seq = ++requestSeqRef.current;
       if (kind === 'initial' && !hasLoadedRef.current) setLoading(true);
       if (kind === 'refresh') setRefreshing(true);
       try {
         const data = await fetchPublicProfileView(null);
+        if (seq !== requestSeqRef.current) return;
         hasLoadedRef.current = true;
         setProfileView(data);
       } catch {
         // Keep cached display gracefully.
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [status],

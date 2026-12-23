@@ -163,6 +163,7 @@ export class GeminiLiveSession {
   private initialReadyStateDelivered = false;
   private openingPromptSent = false;
   private openingResponseStarted = false;
+  private openingTurnCompleted = false;
   private currentState: LiveState = 'connecting';
 
   private connectionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -187,6 +188,7 @@ export class GeminiLiveSession {
   private microphoneChunkCount = 0;
   private microphoneBase64Characters = 0;
   private microphoneChunksSent = 0;
+  private microphoneChunksSinceStart = 0;
   private microphoneNonSilentChunks = 0;
   private microphonePeakLevel = 0;
   private microphoneLastDiagnosticAt = 0;
@@ -520,11 +522,12 @@ export class GeminiLiveSession {
   }
 
   private isWaitingForOpeningResponse() {
-    // Hold outbound mic chatter while the AI cooks its opening line so nothing interrupts the intro
+    // Hold outbound mic audio until the AI finishes its opening turn so ambient
+    // noise or early chunks never interrupt or confuse the opening greeting.
     return (
       Boolean(this.callbacks.openingPrompt?.trim()) &&
       this.openingPromptSent &&
-      !this.openingResponseStarted
+      !this.openingTurnCompleted
     );
   }
 
@@ -552,9 +555,10 @@ export class GeminiLiveSession {
         timeoutMs,
       });
       this.callbacks.onStageTrace?.('thinking_timeout_recovered');
-      if (this.openingPromptSent && !this.openingResponseStarted) {
+      if (this.openingPromptSent && !this.openingTurnCompleted) {
         // Never trap the mic on mute if the opening turn ghosts us
         this.openingResponseStarted = true;
+        this.openingTurnCompleted = true;
       }
       this.userTurnObserved = false;
       this.emitState('listening');
@@ -567,6 +571,9 @@ export class GeminiLiveSession {
 
     this.actorTurnCompletePendingDrain = false;
     this.resetActorAudioMetrics();
+    if (this.openingPromptSent && !this.openingTurnCompleted) {
+      this.openingTurnCompleted = true;
+    }
     this.userTurnObserved = false;
     this.postPlaybackEchoGuardUntil = Date.now() + POST_PLAYBACK_ECHO_GUARD_MS;
     this.callbacks.onActorAudioLevel?.(0);
@@ -585,8 +592,10 @@ export class GeminiLiveSession {
 
       this.microphoneReady = false;
       this.microphoneStartedAt = null;
+      this.microphoneChunksSinceStart = 0;
       this.openingPromptSent = false;
       this.openingResponseStarted = false;
+      this.openingTurnCompleted = false;
 
       this.removeAudioSubscriptions();
 
@@ -671,11 +680,12 @@ export class GeminiLiveSession {
           );
 
           this.microphoneChunksSent += 1;
+          this.microphoneChunksSinceStart += 1;
           if (this.microphoneChunksSent === 1) {
             console.log('[GeminiLive] input_audio_first_sent');
             this.callbacks.onStageTrace?.('input_audio_first_sent');
           }
-          if (this.microphoneChunksSent === 25) {
+          if (this.microphoneChunksSinceStart === 25) {
             // Mic stream is stably flowing; allow future route-change recoveries.
             this.microphoneRestartCount = 0;
           }
@@ -843,6 +853,9 @@ export class GeminiLiveSession {
       void ForefeltSpeech.stopLivePlaybackAsync().catch(() => undefined);
       this.flushActor();
       this.resetActorAudioMetrics();
+      if (this.openingPromptSent && !this.openingTurnCompleted) {
+        this.openingTurnCompleted = true;
+      }
       this.userTurnObserved = false;
       this.callbacks.onActorAudioLevel?.(0);
       this.emitState('listening');
@@ -875,6 +888,12 @@ export class GeminiLiveSession {
       if (this.actorAudioChunkCount === 0 || this.actorAudioRoutedExternally) {
         this.clearPlaybackDrainTimer();
         this.actorTurnCompletePendingDrain = false;
+        if (this.openingPromptSent && !this.openingTurnCompleted) {
+          this.openingTurnCompleted = true;
+        }
+        if (this.actorAudioRoutedExternally) {
+          this.postPlaybackEchoGuardUntil = Date.now() + POST_PLAYBACK_ECHO_GUARD_MS;
+        }
         this.resetActorAudioMetrics();
         this.userTurnObserved = false;
         this.callbacks.onActorAudioLevel?.(0);
@@ -1075,6 +1094,7 @@ export class GeminiLiveSession {
       await ForefeltSpeech.stopLiveAudioAsync();
       if (this.closed) return;
       this.microphoneStartedAt = null;
+      this.microphoneChunksSinceStart = 0;
       await ForefeltSpeech.startLiveAudioAsync(this.currentStartOptions());
       if (this.closed) return;
       if (this.microphoneMuted) {
@@ -1110,8 +1130,14 @@ export class GeminiLiveSession {
       this.openingPromptSent = true;
       this.socket.send(
         JSON.stringify({
-          realtimeInput: {
-            text: openingPrompt,
+          clientContent: {
+            turns: [
+              {
+                role: 'user',
+                parts: [{ text: openingPrompt }],
+              },
+            ],
+            turnComplete: true,
           },
         }),
       );

@@ -32,9 +32,11 @@ type PerceptionDraftContextValue = {
   submission: PerceptionSubmission | null;
   interpretation: PerceptionInterpretationResponse | null;
   registeredMedia: RegisteredPerceptionMedia[] | null;
+  launchCount: number;
   begin: (input: Omit<PerceptionSubmission, 'idempotencyKey'>) => void;
   setInterpretation: (value: PerceptionInterpretationResponse | null) => void;
   setRegisteredMedia: (value: RegisteredPerceptionMedia[] | null) => void;
+  markLaunched: () => void;
   clear: () => void;
 };
 
@@ -44,6 +46,7 @@ export function PerceptionDraftProvider({ children }: PropsWithChildren) {
   const [submission, setSubmission] = useState<PerceptionSubmission | null>(null);
   const [interpretation, setInterpretation] = useState<PerceptionInterpretationResponse | null>(null);
   const [registeredMedia, setRegisteredMedia] = useState<RegisteredPerceptionMedia[] | null>(null);
+  const [launchCount, setLaunchCount] = useState(0);
 
   const begin = useCallback((input: Omit<PerceptionSubmission, 'idempotencyKey'>) => {
     setSubmission({
@@ -57,6 +60,10 @@ export function PerceptionDraftProvider({ children }: PropsWithChildren) {
     setRegisteredMedia(null);
   }, []);
 
+  const markLaunched = useCallback(() => {
+    setLaunchCount((count) => count + 1);
+  }, []);
+
   const clear = useCallback(() => {
     setSubmission(null);
     setInterpretation(null);
@@ -64,8 +71,18 @@ export function PerceptionDraftProvider({ children }: PropsWithChildren) {
   }, []);
 
   const value = useMemo(
-    () => ({ submission, interpretation, registeredMedia, begin, setInterpretation, setRegisteredMedia, clear }),
-    [begin, clear, interpretation, registeredMedia, submission],
+    () => ({
+      submission,
+      interpretation,
+      registeredMedia,
+      launchCount,
+      begin,
+      setInterpretation,
+      setRegisteredMedia,
+      markLaunched,
+      clear,
+    }),
+    [begin, clear, interpretation, launchCount, markLaunched, registeredMedia, submission],
   );
 
   return <PerceptionDraftContext.Provider value={value}>{children}</PerceptionDraftContext.Provider>;

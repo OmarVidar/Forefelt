@@ -2,14 +2,13 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
   FadeIn,
@@ -145,7 +144,11 @@ export default function ProfileCompletionScreen() {
 
   const goBack = () => {
     if (stepIndex === 0) {
-      router.back();
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/(tabs)');
+      }
       return;
     }
 
@@ -176,7 +179,11 @@ export default function ProfileCompletionScreen() {
 
     try {
       await saveUserProfile(user.id, profile);
-      router.back();
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/(tabs)');
+      }
     } catch (caught) {
       const message = caught instanceof Error
         ? caught.message
@@ -212,7 +219,7 @@ export default function ProfileCompletionScreen() {
   return (
     <Screen contentStyle={styles.screen}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         style={styles.keyboardAvoider}>
         <View style={styles.topBar}>
           <BackButton onPress={goBack} />

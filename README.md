@@ -10,7 +10,7 @@ iOS & Android · obsidian aesthetic · zero corporate slop · built while losing
 
 <br />
 
-**[Download Android Beta 4](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
+**[Download Android Beta 4.1](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.1-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
 
 </div>
 
@@ -33,16 +33,16 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 ## Grab the APK
 
 > [!IMPORTANT]
-> **[Download Android Beta 4 (`v0.1.0-b4-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4-dev)**
+> **[Download Android Beta 4.1 (`v0.1.0-b4.1-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.1-dev)**
 >
-> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Install straight over beta 3 and keep your stuff.
+> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Install straight over beta 4 (or let the built in updater pull it right inside the app) and keep all your stuff.
 
 | Spec | Details |
 | --- | --- |
-| Build | Android Beta 4 (`v0.1.0-b4-dev`, Dec 23, 2026) |
+| Build | Android Beta 4.1 (`v0.1.0-b4.1-dev`, build 3, Dec 23, 2026) |
 | Size | ~183.5 MiB |
 | Signing | Official project preview key (grab it only from Releases or Android will beef with the cert) |
-| SHA256 | `bfa4fa984ce14eabb8a1253c081cba7cf8c84ccfb94ca369c41ce73d88c3731e` |
+| SHA256 | `a6f744491cff6a3df180fa17e981086dfdc01804301fd04a8e035f20b08c13db` |
 | iOS | Compile from source as a native dev build. Apple tax and App Store review can wait. |
 
 ## The 5 Tabs
@@ -70,7 +70,8 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 | Nov 7, late | Unique handles, editable profiles, avatar uploads, and live identity sync. | Profile era achieved. |
 | Dec 23, AM | Security dependency purge, GitHub check cleanup, portable Android builds, fresh Ask slate, and 1,000 signup credits. | Patched the dependency boss fight and handed out stimmy credits to the whole server. |
 | Dec 23, noon | **Beta 3:** AI speaks first using your real name on a genuine phone call UI with cellphone DSP, ear proximity sleep, Android idle lag fixes, and unsticking situation loading. | AI finally stopped sitting in awkward VC silence and Android stopped running at 3 FPS after a nap. |
-| Dec 23, now | **Beta 4:** Complete obsidian and Inter Tight UI glow up, social Community feed + Topic cards, direct tap Judge, native voice notes, silent shutter + working flash, My Asks controls, popout background calls, and Android GPU fixes. | Generational aura upgrade. Still typed this README while sitting on porcelain. |
+| Dec 23, afternoon | **Beta 4:** Complete obsidian and Inter Tight UI glow up, social Community feed + Topic cards, direct tap Judge, native voice notes, silent shutter + working flash, My Asks controls, popout background calls, and Android GPU fixes. | Generational aura upgrade. Still typed this README while sitting on porcelain. |
+| Dec 23, now | **Beta 4.1:** Nuked the AI rehearsal "Oh" and "Uh" opening stutter so it immediately locks in with a full sentence and your name, fixed Ask keyboard flashing and closing, cleaned Judge into one continuous blur with zero box seams or photo halos, glued Community comments flush to the keyboard, shipped the server controlled in app updater with native signature and downgrade checks, unlocked single photo voting in the feed, and tuned Telegram grade list scrolling plus native Android and iOS audio stability. | Told the keyboard and the AI to stop acting shy. Still dropping patch notes from the porcelain throne while my legs go numb. |
 
 ## Under the hood
 
@@ -109,17 +110,30 @@ npm run start:device
 
 Use `npm run ios:device` for a real iPhone and `npm run start:simulator` for an existing simulator build. Anytime native deps change, reinstall iOS pods and rebuild your dev client. Dev clients need Metro; published release APKs run completely solo.
 
-Run `npm run check` before pushing so you do not break the build. Do not paste prod secrets into Expo config unless you enjoy speedrunning a security incident.
+Run `npm run check` at the root and `npm run check` inside `backend/`. Read [the backend guide](backend/README.md) when wiring up your own Worker API. Do not paste prod secrets into Expo config unless you enjoy speedrunning a security incident.
 
-### Where is the backend?
+<details>
+<summary><strong>Database & Supabase migrations (click to open)</strong></summary>
 
-Locked in the private vault. Forefelt's Cloudflare Worker API, Supabase migrations, RLS policies, and server side datasets stay closed source. Point `.env.local` at your own compatible API and Supabase setup when running locally.
+<br />
+
+Link your own Supabase project and eyeball the SQL under `supabase/migrations/` before pushing:
+
+```sh
+npx supabase login
+npx supabase link --project-ref YOUR_PROJECT_REF
+npx supabase db push
+```
+
+This creates accounts, decision flows, the social feed, likes, follows, comments, voice note storage, Ask management RPCs, Community realtime rooms, unique handles, signup credits, and avatar storage. Community rooms use private authenticated Realtime topics, and avatars live in a public bucket with owner only write locks.
+
+</details>
 
 ## Privacy & Security (don't be weird)
 
 The mobile app only touches public client keys. Every sensitive move runs through server side checks, while permanent AI keys, privileged database creds, and session signing secrets stay locked inside the trusted backend. Local env files, signing keys, crash logs, and APK binaries stay ignored by Git.
 
-Read [SECURITY.md](SECURITY.md) for responsible disclosure and beta rules. Public source covers the mobile client only and does not give you a license to clone the app, steal the brand, or resell bundled assets. Third party packages keep their own licenses.
+Read [SECURITY.md](SECURITY.md) for responsible disclosure and beta rules. Reading the source does not give you a license to clone the app, steal the brand, or resell bundled assets. Third party packages keep their own licenses. The name frequency seed comes from the US Social Security Administration (only the 1980 to 2025 raw name dataset and generated seed CSV are tracked; the Cloudflare Worker stays decoupled with its own manifest and zero mobile SDK baggage).
 
 <br />
 

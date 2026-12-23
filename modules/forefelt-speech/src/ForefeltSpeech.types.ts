@@ -57,6 +57,25 @@ export type SpeechPermissionResult = {
   microphone: boolean;
 };
 
+export type AppBuildInfo = {
+  versionName: string;
+  buildCode: number;
+  packageName: string;
+};
+
+export type ApkVerificationResult = {
+  valid: boolean;
+  reason?: string;
+  sha256?: string;
+  byteSize: number;
+  archiveVersionName?: string;
+  archiveBuildCode?: number;
+};
+
+export type ApkInstallResult = {
+  status: 'launched' | 'permission_required' | 'unsupported';
+};
+
 export type ForefeltSpeechEvents = {
   onTranscription: (event: { transcript: string; isFinal: boolean }) => void;
   onSpeechState: (event: { state: SpeechState }) => void;

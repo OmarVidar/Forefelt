@@ -18,12 +18,11 @@ import Animated, {
   Easing,
   FadeIn,
   cancelAnimation,
-  interpolate,
-  useAnimatedKeyboard,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, type CameraCapturedPicture } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
@@ -77,7 +76,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const compact = width < 380 || height < 720;
   const { status } = useEntrySession();
-  const { begin } = usePerceptionDraft();
+  const { begin, launchCount } = usePerceptionDraft();
   const [contentA, setContentA] = useState('');
   const [media, setMedia] = useState<LocalPerceptionMedia[]>([]);
   const [voiceNote, setVoiceNote] = useState<LocalPerceptionVoiceNote | null>(null);
@@ -89,26 +88,37 @@ export default function HomeScreen() {
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const [screenActive, setScreenActive] = useState(true);
-  const [restingComposerHeight, setRestingComposerHeight] = useState(124);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusBlurTargetRef = useRef<View>(null);
   const focusedRef = useRef(false);
+  const focusedAtRef = useRef(0);
+  const seenLaunchCountRef = useRef(launchCount);
   const pickingPhotosRef = useRef(false);
   const cameraOpeningRef = useRef(false);
   const apertureIntentRef = useRef<ApertureIntent | null>(null);
   const navigationPendingRef = useRef(false);
   const reducedMotion = useReducedMotion();
-  const keyboard = useAnimatedKeyboard();
+  const keyboard = useReanimatedKeyboardAnimation();
   const screenFocused = useSharedValue(true);
   const focusProgress = useSharedValue(0);
-  const containerHeight = useSharedValue(height);
-  const composerY = useSharedValue(0);
-  const currentComposerY = useSharedValue(0);
-  const composerHeight = useSharedValue(124);
   const mediaMode = media.length > 0;
   const composerRestingBottom = (layout.tabBarHeight ?? 80) + Math.max(insets.bottom, 6) + space.xs;
+  const scrollBottomPadding = composerRestingBottom + (voiceNote ? 184 : 136) + space.lg;
+
+  useEffect(() => {
+    if (launchCount === seenLaunchCountRef.current) return;
+    seenLaunchCountRef.current = launchCount;
+    setContentA('');
+    setMedia([]);
+    setVoiceNote(null);
+    setSelectedTopic(null);
+    setIsAnonymous(false);
+  }, [launchCount]);
 
   const handleComposerFocusChange = useCallback((focused: boolean) => {
+    if (focused) {
+      focusedAtRef.current = Date.now();
+    }
     focusedRef.current = focused;
     setComposerFocused(focused);
   }, []);
@@ -122,7 +132,7 @@ export default function HomeScreen() {
   useEffect(() => {
     focusProgress.set(
       withTiming(composerFocused ? 1 : 0, {
-        duration: reducedMotion ? 130 : 300,
+        duration: reducedMotion ? 130 : 280,
         easing: Easing.bezier(0.22, 0.72, 0.2, 1),
       }),
     );
@@ -131,45 +141,28 @@ export default function HomeScreen() {
 
   useEffect(() => {
     const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const subscription = Keyboard.addListener(eventName, () => {
+    const sub = Keyboard.addListener(eventName, () => {
       if (!focusedRef.current) return;
+      if (Date.now() - focusedAtRef.current < 300) return;
       composerRef.current?.blur();
       handleComposerFocusChange(false);
     });
-    return () => subscription.remove();
+    return () => sub.remove();
   }, [handleComposerFocusChange]);
-
-  const backgroundStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.64]),
-    transform: [{ scale: interpolate(focusProgress.value, [0, 1], [1, 0.985]) }],
-  }));
 
   const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
 
   const composerStyle = useAnimatedStyle(() => {
     if (!screenFocused.value && focusProgress.value === 0) {
-      return {
-        transform: [{ translateY: 0 }, { scale: 1 }],
-      };
+      return { transform: [{ translateY: 0 }] };
     }
-    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
-    const compositionHeight = composerHeight.value;
-    const centeredTop = (availableHeight - compositionHeight) / 2;
-    const targetTop = Math.max(
-      insets.top + space.xl,
-      Math.min(centeredTop, availableHeight - compositionHeight - space.md),
-    );
+    const keyboardHeight = Math.max(0, -keyboard.height.value);
+    const keyboardLift = Math.max(0, keyboardHeight + 12 - composerRestingBottom);
+    const focusLift = 8 * focusProgress.value;
     return {
-      transform: [
-        {
-          translateY:
-            composerY.value - currentComposerY.value
-            + (targetTop - composerY.value) * focusProgress.value,
-        },
-        { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.015]) },
-      ],
+      transform: [{ translateY: -Math.max(keyboardLift, focusLift) }],
     };
-  }, [insets.top, reducedMotion]);
+  }, [composerRestingBottom]);
 
   useFocusEffect(
     useCallback(() => {
@@ -407,15 +400,12 @@ export default function HomeScreen() {
   };
 
   return (
-    <View
-      onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
-      style={[styles.root, { backgroundColor: colors.canvas }]}>
+    <View style={[styles.root, { backgroundColor: colors.canvas }]}>
       <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
-        <Screen edges={['top', 'left', 'right']}>
-          <Animated.View
-            pointerEvents={composerFocused ? 'none' : 'auto'}
-            renderToHardwareTextureAndroid
-            style={[styles.homeContent, backgroundStyle]}>
+        <View
+          pointerEvents={composerFocused ? 'none' : 'auto'}
+          style={styles.homeContent}>
+          <Screen edges={['top', 'left', 'right']}>
             <ForefeltHeader
               rightSlot={
                 status === 'authenticated' && asksSummary && asksSummary.totalCount > 0 ? (
@@ -449,7 +439,7 @@ export default function HomeScreen() {
             <ScrollView
               contentContainerStyle={[
                 styles.scrollContent,
-                { paddingBottom: composerRestingBottom + restingComposerHeight + space.lg },
+                { paddingBottom: scrollBottomPadding },
               ]}
               contentInsetAdjustmentBehavior="never"
               keyboardShouldPersistTaps="handled"
@@ -606,8 +596,8 @@ export default function HomeScreen() {
                 </Pressable>
               )}
             </ScrollView>
-          </Animated.View>
-        </Screen>
+          </Screen>
+        </View>
       </BlurTargetView>
 
       <FocusBlurBackdrop
@@ -621,18 +611,6 @@ export default function HomeScreen() {
       />
 
       <Animated.View
-        onLayout={(event) => {
-          const measuredHeight = event.nativeEvent.layout.height;
-          const nextY = event.nativeEvent.layout.y;
-          currentComposerY.set(nextY);
-          if (!focusedRef.current) composerY.set(nextY);
-          composerHeight.set(measuredHeight);
-          if (!composerFocused) {
-            setRestingComposerHeight((current) =>
-              Math.abs(current - measuredHeight) > 0.5 ? measuredHeight : current,
-            );
-          }
-        }}
         style={[
           styles.composerWrap,
           { bottom: composerRestingBottom },
@@ -843,6 +821,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter,
     zIndex: 2,
   },
-  backdrop: { zIndex: 1 },
+  backdrop: {
+    zIndex: 1,
+    elevation: 0,
+  },
   pressed: { opacity: opacity.pressed },
 });

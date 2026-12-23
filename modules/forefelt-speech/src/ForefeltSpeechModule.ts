@@ -1,6 +1,9 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
 import type {
+  ApkInstallResult,
+  ApkVerificationResult,
+  AppBuildInfo,
   ForefeltSpeechEvents,
   LiveAudioStartOptions,
   LiveCallNotificationUpdate,
@@ -30,6 +33,13 @@ declare class ForefeltSpeechNativeModule extends NativeModule<ForefeltSpeechEven
   pauseVoiceNoteAsync(): Promise<void>;
   seekVoiceNoteAsync(positionMs: number): Promise<void>;
   stopVoiceNotePlaybackAsync(): Promise<void>;
+  getAppBuildInfoAsync(): Promise<AppBuildInfo>;
+  canInstallPackagesAsync(): Promise<boolean>;
+  verifyDownloadedApkAsync(
+    fileUri: string,
+    expectedSha256?: string | null,
+  ): Promise<ApkVerificationResult>;
+  installApkAsync(fileUri: string): Promise<ApkInstallResult>;
 }
 
 export default requireNativeModule<ForefeltSpeechNativeModule>('ForefeltSpeech');

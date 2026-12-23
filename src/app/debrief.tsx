@@ -16,12 +16,11 @@ import Animated, {
   FadeIn,
   FadeOut,
   cancelAnimation,
-  interpolate,
-  useAnimatedKeyboard,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
@@ -90,11 +89,9 @@ export default function DebriefScreen() {
   const noteInputRef = useRef<TextInput>(null);
   const focusBlurTargetRef = useRef<View>(null);
   const noteFocusedRef = useRef(false);
-  const keyboard = useAnimatedKeyboard();
+  const noteFocusedAtRef = useRef(0);
+  const keyboard = useReanimatedKeyboardAnimation();
   const focusProgress = useSharedValue(0);
-  const containerHeight = useSharedValue(0);
-  const noteY = useSharedValue(0);
-  const noteHeight = useSharedValue(82);
 
   useEffect(() => {
     let active = true;
@@ -132,6 +129,9 @@ export default function DebriefScreen() {
   const voice = useLiveDebriefSession({ mission, evaluation });
 
   useEffect(() => {
+    if (noteFocused) {
+      noteFocusedAtRef.current = Date.now();
+    }
     noteFocusedRef.current = noteFocused;
     focusProgress.set(withTiming(noteFocused ? 1 : 0, {
       duration: reducedMotion ? motion.duration.response : motion.duration.standard,
@@ -144,6 +144,7 @@ export default function DebriefScreen() {
     const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const subscription = Keyboard.addListener(eventName, () => {
       if (!noteFocusedRef.current) return;
+      if (Date.now() - noteFocusedAtRef.current < 300) return;
       noteInputRef.current?.blur();
       setNoteFocused(false);
     });
@@ -153,27 +154,20 @@ export default function DebriefScreen() {
     };
   }, []);
 
-  const backgroundStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.66]),
-    transform: [{ scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 0.987]) }],
-  }), [reducedMotion]);
-
   const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
 
+  const noteRestingBottom = insets.bottom + 58 + space.lg;
   const noteComposerStyle = useAnimatedStyle(() => {
-    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
-    const centeredTop = (availableHeight - noteHeight.value) / 2;
-    const targetTop = Math.max(
-      insets.top + space.lg,
-      Math.min(centeredTop, availableHeight - noteHeight.value - space.lg),
-    );
+    const keyboardHeight = Math.max(0, -keyboard.height.value);
+    const keyboardLift =
+      keyboardHeight > 0
+        ? Math.max(0, keyboardHeight - noteRestingBottom + space.md)
+        : 0;
+    const focusLift = focusProgress.value * (reducedMotion ? 0 : 12);
     return {
-      transform: [
-        { translateY: (targetTop - noteY.value) * focusProgress.value },
-        { scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 1.012]) },
-      ],
+      transform: [{ translateY: -Math.max(keyboardLift, focusLift) }],
     };
-  }, [insets.top, reducedMotion]);
+  }, [noteRestingBottom, reducedMotion]);
 
   const transition = reducedMotion
     ? FadeIn.duration(motion.duration.response)
@@ -272,16 +266,13 @@ export default function DebriefScreen() {
   }
 
   return (
-    <View
-      onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
-      style={[styles.root, { backgroundColor: colors.canvas }]}>
+    <View style={[styles.root, { backgroundColor: colors.canvas }]}>
       <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
-        <Animated.View
+        <View
           accessibilityElementsHidden={noteFocused}
           importantForAccessibility={noteFocused ? 'no-hide-descendants' : 'auto'}
           pointerEvents={noteFocused ? 'none' : 'auto'}
-          renderToHardwareTextureAndroid
-          style={[styles.background, backgroundStyle]}>
+          style={styles.background}>
           <Screen contentStyle={styles.screen}>
           <View style={styles.contentFrame}>
       <View accessibilityLabel={`Debrief step ${stageIndex(stage)} of 4`} style={styles.progress}>
@@ -433,7 +424,7 @@ export default function DebriefScreen() {
       </View>
           </View>
           </Screen>
-        </Animated.View>
+        </View>
       </BlurTargetView>
 
       <FocusBlurBackdrop
@@ -452,14 +443,9 @@ export default function DebriefScreen() {
 
       {stage === 'story' ? (
         <Animated.View
-          onLayout={(event) => {
-            noteY.set(event.nativeEvent.layout.y);
-            noteHeight.set(event.nativeEvent.layout.height);
-          }}
-          renderToHardwareTextureAndroid
           style={[
             styles.noteComposer,
-            { bottom: insets.bottom + 58 + space.lg },
+            { bottom: noteRestingBottom },
             noteComposerStyle,
           ]}>
           <Text style={[styles.noteLabel, { color: colors.textTertiary }]}>ADD A QUICK NOTE</Text>
@@ -663,5 +649,6 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     zIndex: 1,
+    elevation: 0,
   },
 });

@@ -63,6 +63,7 @@ export default function PracticeScreen() {
   const [composerFocused, setComposerFocused] = useState(false);
   const composerRef = useRef<SituationComposerHandle>(null);
   const focusedRef = useRef(false);
+  const focusedAtRef = useRef(0);
   const navigationPendingRef = useRef(false);
   const reducedMotion = useReducedMotion();
   const focusProgress = useSharedValue(0);
@@ -70,6 +71,9 @@ export default function PracticeScreen() {
     activeMissionState.status === 'available' ? activeMissionState.mission : null;
 
   const handleComposerFocusChange = useCallback((focused: boolean) => {
+    if (focused) {
+      focusedAtRef.current = Date.now();
+    }
     focusedRef.current = focused;
     setComposerFocused(focused);
   }, []);
@@ -96,6 +100,7 @@ export default function PracticeScreen() {
     const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const subscription = Keyboard.addListener(eventName, () => {
       if (!focusedRef.current) return;
+      if (Date.now() - focusedAtRef.current < 300) return;
       composerRef.current?.blur();
       handleComposerFocusChange(false);
     });

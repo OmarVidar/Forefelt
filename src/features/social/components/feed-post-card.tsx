@@ -55,8 +55,8 @@ export const FeedPostCard = memo(function FeedPostCard({
     && !item.contentB
     && isVoiceNoteFallbackText(item.contentA),
   );
-  const canVoteTextOptions =
-    item.media.length === 0
+  const canVoteOptions =
+    item.media.length < 2
     && !item.myOptionId
     && !item.author.isMe
     && item.status === 'collecting'
@@ -125,6 +125,45 @@ export const FeedPostCard = memo(function FeedPostCard({
             selectedOptionId={item.myOptionId}
             variant="feed"
           />
+          {item.media.length === 1 && item.responseOptions.length > 0 ? (
+            <View style={styles.singlePhotoOptions}>
+              {item.responseOptions.map((opt) => {
+                const matchedResult = item.resultsRevealed
+                  ? item.results.find((r) => r.id.toLowerCase() === opt.id.toLowerCase())
+                  : undefined;
+                const selected = item.myOptionId?.toLowerCase() === opt.id.toLowerCase();
+                return (
+                  <Pressable
+                    key={opt.id}
+                    accessibilityRole="button"
+                    disabled={!canVoteOptions}
+                    onPress={() => onVote(item, opt.id)}
+                    style={({ pressed }) => [
+                      styles.textOptionPill,
+                      {
+                        backgroundColor: selected ? colors.accentSoft : colors.surface,
+                        borderColor: selected ? colors.accent : colors.border,
+                      },
+                      pressed && canVoteOptions && styles.pressed,
+                    ]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.textOptionLabel,
+                        { color: selected ? colors.text : colors.textSecondary },
+                      ]}>
+                      {opt.label}
+                    </Text>
+                    {matchedResult ? (
+                      <Text style={[styles.textOptionPct, { color: colors.text }]}>
+                        {matchedResult.percentage}%
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
       ) : !hideFallbackText ? (
         <View
@@ -158,7 +197,7 @@ export const FeedPostCard = memo(function FeedPostCard({
                   <Pressable
                     key={opt.id}
                     accessibilityRole="button"
-                    disabled={!canVoteTextOptions}
+                    disabled={!canVoteOptions}
                     onPress={() => onVote(item, opt.id)}
                     style={({ pressed }) => [
                       styles.textOptionPill,
@@ -166,7 +205,7 @@ export const FeedPostCard = memo(function FeedPostCard({
                         backgroundColor: selected ? colors.accentSoft : colors.surface,
                         borderColor: selected ? colors.accent : colors.border,
                       },
-                      pressed && canVoteTextOptions && styles.pressed,
+                      pressed && canVoteOptions && styles.pressed,
                     ]}>
                     <Text
                       numberOfLines={1}
@@ -318,6 +357,12 @@ const styles = StyleSheet.create({
   },
   mediaWrap: {
     marginTop: 2,
+    gap: 10,
+  },
+  singlePhotoOptions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   textCard: {
     borderRadius: radius.md,

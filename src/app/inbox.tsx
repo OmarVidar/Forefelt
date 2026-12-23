@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { BlurTargetView } from 'expo-blur';
@@ -6,7 +7,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Clipboard,
   FlatList,
   Keyboard,
   Modal,
@@ -90,6 +90,12 @@ const reportReasons: { label: string; value: CommunityReportReason }[] = [
 // Runtime measurement replaces this baseline as soon as richer composer content appears.
 const communityComposerBaseHeight = 76;
 const communityComposerTopInset = 2;
+
+type TimelineRow = {
+  message: CommunityMessage;
+  grouped: boolean;
+  dayText: string | null;
+};
 
 type PendingLatestScroll = {
   animated: boolean;
@@ -221,13 +227,15 @@ export default function InboxScreen() {
   const [composerContentHeight, setComposerContentHeight] = useState(communityComposerBaseHeight);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(184);
   const [preserveReadingPosition, setPreserveReadingPosition] = useState(false);
-  const listRef = useRef<FlatList<CommunityMessage>>(null);
+  const listRef = useRef<FlatList<TimelineRow>>(null);
   const conversationBlurTargetRef = useRef<View>(null);
   const focusedRef = useRef(false);
   const nearBottomRef = useRef(true);
   const scrollOffsetRef = useRef(0);
   const listViewportHeightRef = useRef(0);
   const messageCountRef = useRef(0);
+  const latestMessageIdRef = useRef<string | null>(null);
+  const oldestMessageRef = useRef<{ createdAt: string; id: string } | null>(null);
   const listLayoutReadyRef = useRef(false);
   const listContentReadyRef = useRef(false);
   const laidOutLatestNonceRef = useRef<string | null>(null);
@@ -397,8 +405,11 @@ export default function InboxScreen() {
 
   useEffect(() => {
     messageCountRef.current = messages.length;
+    latestMessageIdRef.current = messages[0]?.id ?? null;
+    const oldest = messages.at(-1);
+    oldestMessageRef.current = oldest ? { createdAt: oldest.createdAt, id: oldest.id } : null;
     flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
-  }, [flushPendingLatestScroll, messages.length]);
+  }, [flushPendingLatestScroll, messages]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -546,7 +557,7 @@ export default function InboxScreen() {
   const loadOlder = useCallback(async () => {
     if (!selectedChannelId || loadingOlder || loadingMessages || !hasMore) return;
     const channelId = selectedChannelId;
-    const oldest = messages.at(-1);
+    const oldest = oldestMessageRef.current;
     if (!oldest) return;
     setLoadingOlder(true);
     try {
@@ -564,7 +575,7 @@ export default function InboxScreen() {
     } finally {
       setLoadingOlder(false);
     }
-  }, [hasMore, loadingMessages, loadingOlder, messages, selectedChannelId]);
+  }, [hasMore, loadingMessages, loadingOlder, selectedChannelId]);
 
   const onRefresh = useCallback(async () => {
     if (!selectedChannelId) return;
@@ -917,8 +928,8 @@ export default function InboxScreen() {
       nearBottomRef.current = true;
       setPreserveReadingPosition(false);
       if (reachedLatestRegion) setNewMessageCount(0);
-      if (reachedLatestRegion && selectedChannelId && messages[0]) {
-        void markChannelRead(selectedChannelId, messages[0].id);
+      if (reachedLatestRegion && selectedChannelId && latestMessageIdRef.current) {
+        void markChannelRead(selectedChannelId, latestMessageIdRef.current);
       }
       if (offset <= 1) latestScrollInFlightRef.current = false;
       return;
@@ -930,13 +941,13 @@ export default function InboxScreen() {
 
     if (nearBottom !== nearBottomRef.current) {
       setPreserveReadingPosition(!nearBottom);
-      if (nearBottom && selectedChannelId && messages[0]) {
+      if (nearBottom && selectedChannelId && latestMessageIdRef.current) {
         setNewMessageCount(0);
-        void markChannelRead(selectedChannelId, messages[0].id);
+        void markChannelRead(selectedChannelId, latestMessageIdRef.current);
       }
     }
     nearBottomRef.current = nearBottom;
-  }, [markChannelRead, messages, selectedChannelId]);
+  }, [markChannelRead, selectedChannelId]);
 
   const handleScrollBeginDrag = useCallback(() => {
     // A direct drag always wins over an in-progress automatic move.
@@ -950,8 +961,20 @@ export default function InboxScreen() {
     flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
   }, [flushPendingLatestScroll, handleScroll]);
 
+  const timelineItems = useMemo<TimelineRow[]>(() => (
+    messages.map((message, index) => {
+      const older = messages[index + 1];
+      const showDay = !older || !sameDay(message.createdAt, older.createdAt);
+      return {
+        message,
+        grouped: groupedWithOlder(message, older),
+        dayText: showDay ? dayLabel(message.createdAt) : null,
+      };
+    })
+  ), [messages]);
+
   const keyExtractor = useCallback(
-    (message: CommunityMessage) => `${message.author.id}:${message.clientNonce}`,
+    (row: TimelineRow) => `${row.message.author.id}:${row.message.clientNonce}`,
     [],
   );
 
@@ -1044,32 +1067,27 @@ export default function InboxScreen() {
     [colors.text, onRefresh, refreshing],
   );
 
-  const renderTimelineItem = useCallback(({ item, index }: { item: CommunityMessage; index: number }) => {
-    const older = messages[index + 1];
-    const showDay = !older || !sameDay(item.createdAt, older.createdAt);
-    return (
-      <CommunityTimelineItem
-        animateEnter={liveArrivalNoncesRef.current.has(item.clientNonce)}
-        dayText={showDay ? dayLabel(item.createdAt) : null}
-        grouped={groupedWithOlder(item, older)}
-        isLatest={index === 0}
-        message={item}
-        onLatestLayout={handleLatestMessageLayout}
-        onLongPress={handleMessageLongPress}
-        onOpenImage={handleOpenMessageImage}
-        onOpenProfile={openMemberProfile}
-        onReaction={handleMessageReaction}
-        onRetry={retryMessage}
-        online={onlineUserIdSet.has(item.author.id)}
-        own={item.author.id === user?.id}
-      />
-    );
-  }, [
+  const renderTimelineItem = useCallback(({ item, index }: { item: TimelineRow; index: number }) => (
+    <CommunityTimelineItem
+      animateEnter={liveArrivalNoncesRef.current.has(item.message.clientNonce)}
+      dayText={item.dayText}
+      grouped={item.grouped}
+      isLatest={index === 0}
+      message={item.message}
+      onLatestLayout={handleLatestMessageLayout}
+      onLongPress={handleMessageLongPress}
+      onOpenImage={handleOpenMessageImage}
+      onOpenProfile={openMemberProfile}
+      onReaction={handleMessageReaction}
+      onRetry={retryMessage}
+      online={onlineUserIdSet.has(item.message.author.id)}
+      own={item.message.author.id === user?.id}
+    />
+  ), [
     handleLatestMessageLayout,
     handleMessageLongPress,
     handleMessageReaction,
     handleOpenMessageImage,
-    messages,
     onlineUserIdSet,
     openMemberProfile,
     retryMessage,
@@ -1125,7 +1143,7 @@ export default function InboxScreen() {
             <FlatList
               ref={listRef}
               contentContainerStyle={listContentContainerStyle}
-              data={messages}
+              data={timelineItems}
               initialNumToRender={16}
               inverted
               keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
@@ -1331,7 +1349,7 @@ export default function InboxScreen() {
         own={contextMessage?.author.id === user?.id}
         onClose={() => setContextMessage(null)}
         onCopy={() => {
-          if (contextMessage?.body) Clipboard.setString(contextMessage.body);
+          if (contextMessage?.body) void Clipboard.setStringAsync(contextMessage.body);
           setContextMessage(null);
           confirmationHaptic();
         }}

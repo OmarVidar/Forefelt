@@ -35,6 +35,7 @@ import { FloatingVoiceCallBar } from '@/features/rehearsal/components/floating-v
 import { loadNotifications } from '@/features/rehearsal/notifications-client';
 import { RehearsalProvider, useRehearsal } from '@/features/rehearsal/rehearsal-provider';
 import { SituationDraftProvider, useSituationDraft } from '@/features/situation/situation-draft-provider';
+import { AppUpdateProvider } from '@/features/updates/app-update-provider';
 import { ReducedMotionProvider, useReducedMotion } from '@/hooks/use-reduced-motion';
 
 void SplashScreen.preventAutoHideAsync();
@@ -165,11 +166,10 @@ function AppShell({ fontsReady }: { fontsReady: boolean }) {
 
       const openNotification = (response: NotificationResponse | null) => {
         const route = response?.notification.request.content.data?.route;
-        if (route !== '/debrief' && route !== '/(tabs)/community') return;
+        if (route !== '/debrief' && route !== '/inbox' && route !== '/(tabs)/community') return;
         Notifications.clearLastNotificationResponse();
         if (route === '/debrief') router.push('/debrief');
-        // Expo Router's generated route union refreshes on the next dev-server start.
-        else router.push('/(tabs)/community' as never);
+        else router.push('/inbox' as never);
       };
 
       openNotification(Notifications.getLastNotificationResponse());
@@ -223,21 +223,20 @@ function ReadyApplication({ fontsReady }: { fontsReady: boolean }) {
     resetRehearsal();
   }, [clearPerceptionDraft, endCall, ownerKey, resetRehearsal]);
 
+  const appReady =
+    fontsReady &&
+    theme.ready &&
+    status !== 'loading' &&
+    localExperienceReady &&
+    activeMissionReady &&
+    userProfileLocalReady;
+
   return (
-    <>
+    <AppUpdateProvider appReady={appReady}>
       <ForefeltNavigator />
       <FloatingVoiceCallBar />
-      <ForefeltLaunchOverlay
-        appReady={
-          fontsReady &&
-          theme.ready &&
-          status !== 'loading' &&
-          localExperienceReady &&
-          activeMissionReady &&
-          userProfileLocalReady
-        }
-      />
-    </>
+      <ForefeltLaunchOverlay appReady={appReady} />
+    </AppUpdateProvider>
   );
 }
 

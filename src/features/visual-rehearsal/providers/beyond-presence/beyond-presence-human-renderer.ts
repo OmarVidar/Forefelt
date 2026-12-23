@@ -46,6 +46,7 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
   private remoteSpeechWatchStartedAt = 0;
   private remoteSpeechWatchTimer: ReturnType<typeof setTimeout> | null = null;
   private remoteSpeechWatchActive = false;
+  private remoteSpeechWatchPending = false;
 
   constructor(private readonly callbacks: BeyondPresenceRendererCallbacks) {}
 
@@ -125,6 +126,10 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
         track.setVolume(0);
         this.remoteAudioTrack = track;
         debugBeyond('synchronized_audio_received');
+        if (this.remoteSpeechWatchPending) {
+          this.remoteSpeechWatchPending = false;
+          this.startRemoteSpeechWatch();
+        }
       }
     });
     room.on(RoomEvent.TrackSubscriptionFailed, (trackSid, participant, reason) => {
@@ -299,7 +304,12 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
   }
 
   private startRemoteSpeechWatch() {
-    if (this.remoteSpeechWatchActive || !this.remoteAudioTrack) return;
+    if (this.remoteSpeechWatchActive) return;
+    if (!this.remoteAudioTrack) {
+      this.remoteSpeechWatchPending = true;
+      return;
+    }
+    this.remoteSpeechWatchPending = false;
     this.remoteSpeechWatchActive = true;
     this.remoteSpeechWatchStartedAt = Date.now();
     void this.captureRemoteSpeechBaseline();
@@ -345,6 +355,7 @@ export class BeyondPresenceHumanRenderer implements VisualHumanRenderer {
     if (this.remoteSpeechWatchTimer) clearTimeout(this.remoteSpeechWatchTimer);
     this.remoteSpeechWatchTimer = null;
     this.remoteSpeechWatchActive = false;
+    this.remoteSpeechWatchPending = false;
     this.remoteSpeechBaselineEnergy = 0;
     this.remoteSpeechBaselineDuration = 0;
     this.remoteSpeechWatchStartedAt = 0;

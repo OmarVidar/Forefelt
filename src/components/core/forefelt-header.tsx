@@ -8,7 +8,7 @@ import { useForefeltTheme } from '@/design/theme-provider';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { useUserProfileState } from '@/features/auth/user-profile-provider';
-import { useCommunity } from '@/features/community/community-provider';
+import { useCommunityUnread } from '@/features/community/community-provider';
 import { selectionHaptic } from '@/lib/haptics';
 
 type Props = {
@@ -33,8 +33,8 @@ export const ForefeltHeader = memo(function ForefeltHeader({
   const { colors } = useForefeltTheme();
   const { status } = useEntrySession();
   const { state: profileState } = useUserProfileState();
-  const { unreadTotal, notificationUnread } = useCommunity();
-  const hasUnread = status === 'authenticated' && unreadTotal + notificationUnread > 0;
+  const totalUnread = useCommunityUnread();
+  const hasUnread = status === 'authenticated' && totalUnread > 0;
   const profile = profileState.status === 'ready' ? profileState.profile : null;
   const displayName = profile?.displayName ?? 'Forefelt';
 

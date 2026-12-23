@@ -1,4 +1,6 @@
+import { Camera } from 'expo-camera';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 
 import ForefeltSpeech from '../../../../modules/forefelt-speech';
 import type { RehearsalEvaluation, RehearsalTurn } from '@/features/rehearsal/model';
@@ -43,7 +45,10 @@ export function useLiveDebriefSession({
     setState('connecting');
 
     try {
-      const microphoneGranted = await ForefeltSpeech.requestMicrophonePermissionAsync();
+      const microphoneGranted =
+        Platform.OS === 'android'
+          ? (await Camera.requestMicrophonePermissionsAsync()).granted
+          : await ForefeltSpeech.requestMicrophonePermissionAsync();
       if (!microphoneGranted) {
         setError('Microphone access is needed. You can add a quick note instead.');
         setState('idle');
@@ -62,11 +67,9 @@ export function useLiveDebriefSession({
       });
       const session = new GeminiLiveSession(provisioning, {
         openingPrompt: [
-          'Begin the debrief now.',
-          'Speak first.',
-          'In one very short, natural sentence, ask the user what happened in the real-life situation they just completed.',
-          'Use the provided situation context naturally when possible.',
-          'Do not give feedback yet. Just invite them to tell you what happened.',
+          '[Debrief connected. Speak first immediately.',
+          'In one clear, natural sentence, ask them what happened in the real-life situation they just had, using the situation context naturally.',
+          'Do not open with filler words like "Oh" or "Uh", do not give feedback yet, and do not read this cue aloud.]',
         ].join(' '),
         onState: setState,
         onTurns: setTurns,

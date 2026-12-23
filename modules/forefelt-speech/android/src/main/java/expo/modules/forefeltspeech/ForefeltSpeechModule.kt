@@ -3,6 +3,8 @@ package expo.modules.forefeltspeech
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -16,11 +18,15 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.Base64
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -28,6 +34,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -497,6 +505,46 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       stopVoiceNotePlaybackInternal(emitIdle = true)
     }
 
+    AsyncFunction("getAppBuildInfoAsync") {
+      getAppBuildInfo()
+    }
+
+    AsyncFunction("canInstallPackagesAsync") {
+      canRequestPackageInstalls()
+    }
+
+    AsyncFunction("verifyDownloadedApkAsync") {
+        fileUri: String,
+        expectedSha256: String?,
+        promise: Promise ->
+      Thread(
+        {
+          try {
+            promise.resolve(verifyDownloadedApk(fileUri, expectedSha256))
+          } catch (error: Throwable) {
+            promise.reject(
+              "ERR_APK_VERIFY",
+              error.message ?: "Downloaded update could not be verified.",
+              error
+            )
+          }
+        },
+        "forefelt-apk-verify"
+      ).start()
+    }
+
+    AsyncFunction("installApkAsync") { fileUri: String, promise: Promise ->
+      try {
+        promise.resolve(installApk(fileUri))
+      } catch (error: Throwable) {
+        promise.reject(
+          "ERR_APK_INSTALL",
+          error.message ?: "Android installer could not be launched.",
+          error
+        )
+      }
+    }
+
     OnDestroy {
       cancelVoiceNoteRecordingInternal()
       stopVoiceNotePlaybackInternal(emitIdle = false)
@@ -518,6 +566,8 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       )
     }
 
+    cancelVoiceNoteRecordingInternal()
+    stopVoiceNotePlaybackInternal(emitIdle = true)
     stopLiveAudioInternal(emitStopped = false)
 
     val initialRoute = options?.initialRoute ?: "speaker"
@@ -770,23 +820,23 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       )
     }
 
-    val outputBytes =
-      if (liveCellphoneEffect) {
-        synchronized(dspLock) {
-          cellphoneProcessor.processPcm16(rawBytes, sampleRate)
-        }
-      } else {
-        rawBytes
-      }
-
     ensurePlaybackWorkerStarted()
-    playbackQueue.offer(
-      PlaybackCommand.AudioChunk(
-        epoch = playbackEpoch.get(),
-        bytes = outputBytes,
-        sampleRate = roundedRate
+    synchronized(dspLock) {
+      val outputBytes =
+        if (liveCellphoneEffect) {
+          cellphoneProcessor.processPcm16(rawBytes, sampleRate)
+        } else {
+          rawBytes
+        }
+
+      playbackQueue.offer(
+        PlaybackCommand.AudioChunk(
+          epoch = playbackEpoch.get(),
+          bytes = outputBytes,
+          sampleRate = roundedRate
+        )
       )
-    )
+    }
   }
 
   @Synchronized
@@ -1126,6 +1176,13 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         )
+        .setOnAudioFocusChangeListener { focusChange ->
+          if (focusChange == AudioManager.AUDIOFOCUS_GAIN && liveAudioActive.get()) {
+            applyCommunicationRoute(liveSpeakerOn)
+            updateProximityMonitoring()
+            emitCurrentRoute()
+          }
+        }
         .build()
       audioFocusRequest = focusRequest
       runCatching { manager.requestAudioFocus(focusRequest) }
@@ -1177,7 +1234,9 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
           it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
             || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
             || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+            || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
             || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
         } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
       }
 
@@ -1188,7 +1247,8 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
           AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth"
           AudioDeviceInfo.TYPE_WIRED_HEADSET,
           AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-          AudioDeviceInfo.TYPE_USB_HEADSET -> "headphones"
+          AudioDeviceInfo.TYPE_USB_HEADSET,
+          AudioDeviceInfo.TYPE_USB_DEVICE -> "headphones"
           else -> "earpiece"
         }
         runCatching { manager.setCommunicationDevice(target) }
@@ -1282,7 +1342,7 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
           "Forefelt:VoiceCallCpu"
         )
         wakeLock.setReferenceCounted(false)
-        wakeLock.acquire(30 * 60 * 1000L)
+        wakeLock.acquire(LIVE_CALL_WAKELOCK_TIMEOUT_MS)
         cpuWakeLock = wakeLock
       }
     }
@@ -1321,7 +1381,7 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
               "Forefelt:VoiceCallProximity"
             )
             wakeLock.setReferenceCounted(false)
-            wakeLock.acquire(30 * 60 * 1000L)
+            wakeLock.acquire(LIVE_CALL_WAKELOCK_TIMEOUT_MS)
             proximityWakeLock = wakeLock
           }
         }
@@ -1400,6 +1460,9 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
   }
 
   private fun startVoiceNoteRecording() {
+    if (liveAudioActive.get()) {
+      throw IllegalStateException("End your active rehearsal call before recording a voice note.")
+    }
     if (!hasMicrophonePermission()) {
       throw SecurityException("Microphone permission is required.")
     }
@@ -1422,6 +1485,16 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       setAudioEncodingBitRate(64_000)
       setAudioChannels(1)
       setMaxDuration(120_000)
+      setOnInfoListener { _, what, _ ->
+        if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+          val meter = synchronized(voiceNoteLock) {
+            val active = voiceNoteMeterRunnable
+            voiceNoteMeterRunnable = null
+            active
+          }
+          meter?.let { voiceNoteHandler.removeCallbacks(it) }
+        }
+      }
       setOutputFile(file.absolutePath)
       prepare()
       start()
@@ -1531,6 +1604,9 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
   }
 
   private fun playVoiceNote(id: String, uri: String) {
+    if (liveAudioActive.get()) {
+      throw IllegalStateException("End your active rehearsal call before playing a voice note.")
+    }
     synchronized(voiceNoteLock) {
       val existing = voiceNotePlayer
       if (existing != null && voiceNotePlayingId == id && voiceNotePlayingUri == uri && voiceNotePlayerPrepared) {
@@ -1714,10 +1790,227 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
     )
   }
 
+  private fun getAppBuildInfo(): Map<String, Any> {
+    val pkgInfo: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.packageManager.getPackageInfo(
+        context.packageName,
+        PackageManager.PackageInfoFlags.of(0L)
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageInfo(context.packageName, 0)
+    }
+
+    val buildCode = PackageInfoCompat.getLongVersionCode(pkgInfo).toInt()
+    val versionName = pkgInfo.versionName ?: "0.1.0"
+
+    return mapOf(
+      "versionName" to versionName,
+      "buildCode" to buildCode,
+      "packageName" to context.packageName
+    )
+  }
+
+  private fun canRequestPackageInstalls(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      context.packageManager.canRequestPackageInstalls()
+    } else {
+      true
+    }
+  }
+
+  private fun resolveSafeAppStorageFile(fileUri: String): File {
+    val trimmed = fileUri.trim()
+    val rawPath = if (trimmed.startsWith("file://", ignoreCase = true)) {
+      Uri.parse(trimmed).path ?: trimmed.removePrefix("file://")
+    } else {
+      trimmed
+    }
+    val candidate = File(rawPath).canonicalFile
+    val cacheRoot = context.cacheDir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+    val filesRoot = context.filesDir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+    if (!candidate.path.startsWith(cacheRoot) && !candidate.path.startsWith(filesRoot)) {
+      throw SecurityException("Update package must live inside app storage.")
+    }
+    return candidate
+  }
+
+  private fun extractSigningDigests(pkgInfo: PackageInfo): Set<String> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return emptySet()
+    val signingInfo = pkgInfo.signingInfo ?: return emptySet()
+    val signatures = if (signingInfo.hasMultipleSigners()) {
+      signingInfo.apkContentsSigners
+    } else {
+      signingInfo.signingCertificateHistory ?: signingInfo.apkContentsSigners
+    } ?: return emptySet()
+    return signatures.mapNotNull { signature ->
+      runCatching {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+      }.getOrNull()
+    }.toSet()
+  }
+
+  private fun verifyDownloadedApk(
+    fileUri: String,
+    expectedSha256: String?
+  ): Map<String, Any> {
+    val file = resolveSafeAppStorageFile(fileUri)
+    if (!file.exists() || !file.isFile || file.length() <= 0L) {
+      return mapOf(
+        "valid" to false,
+        "reason" to "missing_file",
+        "byteSize" to 0L
+      )
+    }
+
+    val byteSize = file.length()
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(65_536)
+    FileInputStream(file).use { input ->
+      while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+
+    val normalizedExpected = expectedSha256
+      ?.trim()
+      ?.lowercase()
+      ?.removePrefix("sha256:")
+      ?.takeIf { it.isNotEmpty() }
+
+    if (normalizedExpected != null && actualSha256 != normalizedExpected) {
+      return mapOf(
+        "valid" to false,
+        "reason" to "checksum_mismatch",
+        "sha256" to actualSha256,
+        "byteSize" to byteSize
+      )
+    }
+
+    val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.packageManager.getPackageArchiveInfo(
+        file.absolutePath,
+        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+      )
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageArchiveInfo(
+        file.absolutePath,
+        PackageManager.GET_SIGNING_CERTIFICATES
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+    }
+
+    if (archiveInfo == null) {
+      return mapOf(
+        "valid" to false,
+        "reason" to "corrupt_apk",
+        "sha256" to actualSha256,
+        "byteSize" to byteSize
+      )
+    }
+
+    if (archiveInfo.packageName != context.packageName) {
+      return mapOf(
+        "valid" to false,
+        "reason" to "package_mismatch",
+        "sha256" to actualSha256,
+        "byteSize" to byteSize
+      )
+    }
+
+    val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.packageManager.getPackageInfo(
+        context.packageName,
+        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+      )
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageInfo(
+        context.packageName,
+        PackageManager.GET_SIGNING_CERTIFICATES
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageInfo(context.packageName, 0)
+    }
+
+    val currentBuildCode = PackageInfoCompat.getLongVersionCode(installedInfo).toInt()
+    val archiveBuildCode = PackageInfoCompat.getLongVersionCode(archiveInfo).toInt()
+    if (archiveBuildCode < currentBuildCode) {
+      return mapOf(
+        "valid" to false,
+        "reason" to "downgrade_blocked",
+        "sha256" to actualSha256,
+        "byteSize" to byteSize,
+        "archiveBuildCode" to archiveBuildCode
+      )
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val installedSigners = extractSigningDigests(installedInfo)
+      val archiveSigners = extractSigningDigests(archiveInfo)
+      if (installedSigners.isNotEmpty() && archiveSigners.isNotEmpty() && installedSigners.intersect(archiveSigners).isEmpty()) {
+        return mapOf(
+          "valid" to false,
+          "reason" to "signature_mismatch",
+          "sha256" to actualSha256,
+          "byteSize" to byteSize,
+          "archiveBuildCode" to archiveBuildCode
+        )
+      }
+    }
+
+    val result = mutableMapOf<String, Any>(
+      "valid" to true,
+      "sha256" to actualSha256,
+      "byteSize" to byteSize,
+      "archiveBuildCode" to archiveBuildCode
+    )
+    archiveInfo.versionName?.let { result["archiveVersionName"] = it }
+    return result
+  }
+
+  private fun installApk(fileUri: String): Map<String, Any> {
+    val file = resolveSafeAppStorageFile(fileUri)
+    if (!file.exists() || !file.isFile || file.length() <= 0L) {
+      throw IllegalStateException("Update package could not be found on device.")
+    }
+
+    val launcher = appContext.currentActivity ?: context
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+      val settingsIntent = Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:${context.packageName}")
+      ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      launcher.startActivity(settingsIntent)
+      return mapOf("status" to "permission_required")
+    }
+
+    val authority = "${context.packageName}.FileSystemFileProvider"
+    val contentUri = FileProvider.getUriForFile(context, authority, file)
+    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(contentUri, "application/vnd.android.package-archive")
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    launcher.startActivity(installIntent)
+    return mapOf("status" to "launched")
+  }
+
   companion object {
     private const val CAPTURE_SAMPLE_RATE = 16_000
     private const val CAPTURE_FRAME_SAMPLES = 640
     private const val PCM16_BYTES_PER_SAMPLE = 2
     private const val PLAYBACK_PRIME_SECONDS = 0.12
+    private const val LIVE_CALL_WAKELOCK_TIMEOUT_MS = 2 * 60 * 60 * 1000L
   }
 }

@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -13,10 +14,8 @@ import {
   Alert,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Linking,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -34,6 +33,7 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../../modules/forefelt-speech';
@@ -392,6 +392,35 @@ type SheetProps = {
   onCommentsCountChange?: (testId: string, nextCount: number) => void;
 };
 
+function orderThreadedComments(list: SocialComment[]): SocialComment[] {
+  if (list.length <= 1) return list;
+  const byId = new Map<string, SocialComment>();
+  for (const item of list) byId.set(item.id, item);
+
+  const repliesByParent = new Map<string, SocialComment[]>();
+  const roots: SocialComment[] = [];
+
+  for (const item of list) {
+    if (item.parentCommentId && byId.has(item.parentCommentId)) {
+      const bucket = repliesByParent.get(item.parentCommentId);
+      if (bucket) bucket.push(item);
+      else repliesByParent.set(item.parentCommentId, [item]);
+    } else {
+      roots.push(item);
+    }
+  }
+
+  const ordered: SocialComment[] = [];
+  for (const root of roots) {
+    ordered.push(root);
+    const replies = repliesByParent.get(root.id);
+    if (replies) {
+      for (const reply of replies) ordered.push(reply);
+    }
+  }
+  return ordered;
+}
+
 export const CommentsSheet = memo(function CommentsSheet({
   testId,
   question,
@@ -400,6 +429,20 @@ export const CommentsSheet = memo(function CommentsSheet({
 }: SheetProps) {
   const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
+  const keyboard = useReanimatedKeyboardAnimation();
+  const restingBottom = Math.max(insets.bottom, 10);
+  // Drive modal bottom padding directly from the IME inset instead of KeyboardAvoidingView:
+  // inside a translucent full-screen Modal on Android, KeyboardAvoidingView subtracts the
+  // non-edge-to-edge window height and adds ~70-90dp of phantom gap above the keyboard.
+  const modalKeyboardStyle = useAnimatedStyle(() => ({
+    paddingBottom: Math.max(0, -keyboard.height.value),
+  }));
+  const sheetInsetStyle = useAnimatedStyle(() => {
+    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
+    return {
+      paddingBottom: restingBottom * (1 - progress),
+    };
+  }, [restingBottom]);
   const reducedMotion = useReducedMotion();
   const { user } = useEntrySession();
   const [comments, setComments] = useState<SocialComment[]>([]);
@@ -519,6 +562,36 @@ export const CommentsSheet = memo(function CommentsSheet({
     }
   }, [onCommentsCountChange, replyTo, sending, testId, text, user?.id, voiceNote]);
 
+  const orderedComments = useMemo(() => orderThreadedComments(comments), [comments]);
+
+  const handleReply = useCallback((target: SocialComment) => {
+    // Keep reply chains one level deep under the root parent so threading stays clear.
+    const rootTarget = target.parentCommentId
+      ? comments.find((item) => item.id === target.parentCommentId) ?? target
+      : target;
+    setReplyTo({ ...rootTarget, author: target.author });
+    composerRef.current?.focus();
+  }, [comments]);
+
+  const handleToggleLikePress = useCallback(
+    (target: SocialComment) => {
+      void handleToggleLike(target);
+    },
+    [handleToggleLike],
+  );
+
+  const renderComment = useCallback(
+    ({ item }: { item: SocialComment }) => (
+      <CommentRow
+        comment={item}
+        isReply={Boolean(item.parentCommentId)}
+        onReply={handleReply}
+        onToggleLike={handleToggleLikePress}
+      />
+    ),
+    [handleReply, handleToggleLikePress],
+  );
+
   if (!testId) return null;
 
   return (
@@ -530,9 +603,7 @@ export const CommentsSheet = memo(function CommentsSheet({
       statusBarTranslucent
       transparent
       visible>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.modalRoot}>
+      <Animated.View style={[styles.modalRoot, modalKeyboardStyle]}>
         <Animated.View
           entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
           exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
@@ -552,8 +623,8 @@ export const CommentsSheet = memo(function CommentsSheet({
             {
               backgroundColor: colors.canvas,
               borderColor: isDark ? 'rgba(255,255,255,0.12)' : colors.border,
-              paddingBottom: Math.max(insets.bottom, 10),
             },
+            sheetInsetStyle,
           ]}>
           <View style={styles.grabberWrap}>
             <View
@@ -587,7 +658,7 @@ export const CommentsSheet = memo(function CommentsSheet({
             <View style={styles.emptyState}>
               <ActivityIndicator color={colors.textSecondary} />
             </View>
-          ) : comments.length === 0 ? (
+          ) : orderedComments.length === 0 ? (
             <View style={styles.emptyState}>
               <Text style={[styles.emptyTitle, { color: colors.text }]}>No comments yet</Text>
               <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
@@ -597,21 +668,14 @@ export const CommentsSheet = memo(function CommentsSheet({
           ) : (
             <FlatList
               contentContainerStyle={styles.listContent}
-              data={comments}
+              data={orderedComments}
+              initialNumToRender={12}
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => (
-                <CommentRow
-                  comment={item}
-                  isReply={Boolean(item.parentCommentId)}
-                  onReply={(target) => {
-                    setReplyTo(target);
-                    composerRef.current?.focus();
-                  }}
-                  onToggleLike={(target) => void handleToggleLike(target)}
-                />
-              )}
+              maxToRenderPerBatch={8}
+              renderItem={renderComment}
               showsVerticalScrollIndicator={false}
+              windowSize={7}
             />
           )}
 
@@ -633,7 +697,7 @@ export const CommentsSheet = memo(function CommentsSheet({
             />
           </View>
         </Animated.View>
-      </KeyboardAvoidingView>
+      </Animated.View>
     </Modal>
   );
 });
@@ -750,8 +814,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.56)',
   },
   sheet: {
-    maxHeight: '82%',
-    minHeight: '54%',
+    maxHeight: '86%',
+    minHeight: '46%',
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -801,7 +865,6 @@ const styles = StyleSheet.create({
   },
   emptyState: {
     flex: 1,
-    minHeight: 190,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: layout.gutter,
@@ -824,6 +887,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: layout.gutter,
     paddingTop: 10,
+    paddingBottom: 8,
   },
   pressed: {
     opacity: opacity.pressed,

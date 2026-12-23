@@ -107,12 +107,12 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     }, []);
 
     useEffect(() => {
-      if (!isScreenActive || reducedMotion || contentA.trim() || placeholderOptions.length < 2) return;
+      if (!isScreenActive || focused || reducedMotion || contentA.trim() || placeholderOptions.length < 2) return;
       const timer = setInterval(() => {
         setPlaceholderIndex((value) => value + 1);
       }, 8_500);
       return () => clearInterval(timer);
-    }, [contentA, isScreenActive, placeholderOptions.length, reducedMotion]);
+    }, [contentA, focused, isScreenActive, placeholderOptions.length, reducedMotion]);
 
     useEffect(() => {
       if (!recording) {
@@ -227,8 +227,10 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
       onSubmit();
     };
 
+    // Keep native wrapper hierarchy and box geometry strictly stable across focus
+    // transitions so Android Fabric never re-layouts or drops TextInput focus.
     return (
-      <View style={focused && styles.focusedShadow}>
+      <View collapsable={false}>
         <ForefeltMaterial
           accessibilityLabel="Ask people question composer"
           materialStyle="regular"
@@ -237,7 +239,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             !hasMedia && compactEmpty && styles.questionPanelCompact,
             {
               borderColor: focused ? colors.accent : colors.border,
-              borderWidth: focused ? 1 : StyleSheet.hairlineWidth,
+              borderWidth: StyleSheet.hairlineWidth,
             },
           ]}>
           <View
@@ -405,13 +407,6 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
 );
 
 const styles = StyleSheet.create({
-  focusedShadow: {
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.24,
-    shadowRadius: 24,
-    elevation: 10,
-  },
   questionPanel: {
     minHeight: 118,
     borderRadius: radius.xl,

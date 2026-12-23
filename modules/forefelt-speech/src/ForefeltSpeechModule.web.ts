@@ -1,6 +1,9 @@
 import { NativeModule } from 'expo';
 
 import type {
+  ApkInstallResult,
+  ApkVerificationResult,
+  AppBuildInfo,
   ForefeltSpeechEvents,
   LiveAudioStartOptions,
   LiveCallNotificationUpdate,
@@ -64,6 +67,30 @@ class ForefeltSpeechWebModule extends NativeModule<ForefeltSpeechEvents> {
   async seekVoiceNoteAsync(): Promise<void> {}
 
   async stopVoiceNotePlaybackAsync(): Promise<void> {}
+
+  async getAppBuildInfoAsync(): Promise<AppBuildInfo> {
+    return {
+      versionName: '0.1.0',
+      buildCode: 1,
+      packageName: 'com.forefelt',
+    };
+  }
+
+  async canInstallPackagesAsync(): Promise<boolean> {
+    return false;
+  }
+
+  async verifyDownloadedApkAsync(): Promise<ApkVerificationResult> {
+    return {
+      valid: false,
+      reason: 'unsupported',
+      byteSize: 0,
+    };
+  }
+
+  async installApkAsync(): Promise<ApkInstallResult> {
+    return { status: 'unsupported' };
+  }
 }
 
 export default new ForefeltSpeechWebModule();

@@ -1,5 +1,6 @@
 import AVFoundation
 import ExpoModulesCore
+import os
 import Speech
 import UIKit
 
@@ -7,6 +8,29 @@ private enum ForefeltSpeechError: Error {
   case recognizerUnavailable
   case onDeviceRecognitionUnavailable
   case invalidAudioFormat
+  case liveAudioBusy
+}
+
+private final class AtomicBoolFlag {
+  private var lock = os_unfair_lock_s()
+  private var storage: Bool
+
+  init(_ initialValue: Bool = false) {
+    self.storage = initialValue
+  }
+
+  var value: Bool {
+    get {
+      os_unfair_lock_lock(&lock)
+      defer { os_unfair_lock_unlock(&lock) }
+      return storage
+    }
+    set {
+      os_unfair_lock_lock(&lock)
+      storage = newValue
+      os_unfair_lock_unlock(&lock)
+    }
+  }
 }
 
 internal struct LiveAudioStartOptions: Record {
@@ -187,8 +211,16 @@ public final class ForefeltSpeechModule: Module {
   private var hasInputTap = false
   private var hasLiveInputTap = false
 
-  private var liveAudioActive = false
-  private var liveMuted = false
+  private let liveAudioActiveFlag = AtomicBoolFlag(false)
+  private let liveMutedFlag = AtomicBoolFlag(false)
+  private var liveAudioActive: Bool {
+    get { liveAudioActiveFlag.value }
+    set { liveAudioActiveFlag.value = newValue }
+  }
+  private var liveMuted: Bool {
+    get { liveMutedFlag.value }
+    set { liveMutedFlag.value = newValue }
+  }
   private var liveSpeakerOn = true
   private var liveCellphoneEffect = false
   private var liveProximityEnabled = false
@@ -452,6 +484,35 @@ public final class ForefeltSpeechModule: Module {
       }
     }
 
+    AsyncFunction("getAppBuildInfoAsync") { () -> [String: Any] in
+      let info = Bundle.main.infoDictionary
+      let versionName = (info?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+      let buildRaw = (info?["CFBundleVersion"] as? String) ?? "1"
+      let buildCode = Int(buildRaw) ?? 1
+      let packageName = Bundle.main.bundleIdentifier ?? "com.forefelt"
+      return [
+        "versionName": versionName,
+        "buildCode": buildCode,
+        "packageName": packageName,
+      ]
+    }
+
+    AsyncFunction("canInstallPackagesAsync") { () -> Bool in
+      return false
+    }
+
+    AsyncFunction("verifyDownloadedApkAsync") { (_: String, _: String?) -> [String: Any] in
+      return [
+        "valid": false,
+        "reason": "unsupported",
+        "byteSize": 0,
+      ]
+    }
+
+    AsyncFunction("installApkAsync") { (_: String) -> [String: Any] in
+      return ["status": "unsupported"]
+    }
+
     OnDestroy {
       self.audioQueue.async {
         self.cancelVoiceNoteRecording()
@@ -611,6 +672,8 @@ public final class ForefeltSpeechModule: Module {
   // MARK: - Gemini Live audio
 
   private func startLiveAudio(options: LiveAudioStartOptions?) throws {
+    cancelVoiceNoteRecording()
+    stopVoiceNotePlayback(emitIdle: true)
     cancelRecognition()
     stopLiveAudio()
 
@@ -856,7 +919,10 @@ public final class ForefeltSpeechModule: Module {
         self.livePlaybackPrimedFrames = 0
         self.cellphoneProcessor.reset()
         do {
+          try self.applyLiveOutputRoute()
           try self.configureAndStartLiveEngine()
+          self.updateProximityMonitoring()
+          self.emitCurrentRoute()
         } catch {
           // Next watchdog cycle can recover if hardware is mid-transition.
         }
@@ -1188,6 +1254,9 @@ public final class ForefeltSpeechModule: Module {
   }
 
   private func startVoiceNoteRecording() throws {
+    guard !liveAudioActive else {
+      throw ForefeltSpeechError.liveAudioBusy
+    }
     stopVoiceNotePlayback(emitIdle: true)
     cancelVoiceNoteRecording()
 
@@ -1268,6 +1337,7 @@ public final class ForefeltSpeechModule: Module {
   }
 
   private func cancelVoiceNoteRecording() {
+    let wasRecording = voiceNoteRecorder != nil
     voiceNoteMeterTimer?.cancel()
     voiceNoteMeterTimer = nil
     if let recorder = voiceNoteRecorder {
@@ -1279,9 +1349,15 @@ public final class ForefeltSpeechModule: Module {
     voiceNoteRecorder = nil
     voiceNoteFileURL = nil
     voiceNoteStartedAt = nil
+    if wasRecording && !liveAudioActive && voiceNotePlayer == nil {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
   }
 
   private func playVoiceNote(id: String, uri: String) throws {
+    guard !liveAudioActive else {
+      throw ForefeltSpeechError.liveAudioBusy
+    }
     if let existing = voiceNotePlayer, voiceNotePlayingId == id, voiceNotePlayingUri == uri {
       let session = AVAudioSession.sharedInstance()
       try? session.setCategory(.playback, mode: .spokenAudio, options: [])
@@ -1378,6 +1454,10 @@ public final class ForefeltSpeechModule: Module {
     voiceNotePlayer = nil
     voiceNotePlayingId = nil
     voiceNotePlayingUri = nil
+
+    if previousPlayer != nil && !liveAudioActive && voiceNoteRecorder == nil {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
 
     if emitIdle, let previousId {
       sendEvent("onVoiceNotePlayback", [

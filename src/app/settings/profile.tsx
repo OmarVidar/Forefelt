@@ -3,7 +3,6 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -12,6 +11,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
@@ -37,6 +38,7 @@ function messageFor(error: unknown, fallback: string) {
 
 export default function ProfileSettingsScreen() {
   const { colors, isDark } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
   const { status, user } = useEntrySession();
   const { state: profileState, refresh } = useUserProfileState();
   const profile = profileState.status === 'ready' ? profileState.profile : null;
@@ -178,7 +180,7 @@ export default function ProfileSettingsScreen() {
   return (
     <Screen edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         style={styles.flex}>
         <View style={styles.topBar}>
           <BackButton onPress={() => router.back()} />
@@ -187,7 +189,10 @@ export default function ProfileSettingsScreen() {
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: insets.bottom + space['5xl'] },
+          ]}
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>

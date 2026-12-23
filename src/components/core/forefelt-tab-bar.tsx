@@ -45,15 +45,15 @@ export const ForefeltTabBar = memo(function ForefeltTabBar({
     };
   }, []);
 
-  if (Platform.OS === 'android' && keyboardOpen) {
-    return null;
-  }
-
+  const hiddenForKeyboard = Platform.OS === 'android' && keyboardOpen;
   const activeRouteName = state.routes[state.index]?.name;
   const bottomPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 10 : 8);
 
   return (
     <View
+      accessibilityElementsHidden={hiddenForKeyboard}
+      importantForAccessibility={hiddenForKeyboard ? 'no-hide-descendants' : 'auto'}
+      pointerEvents={hiddenForKeyboard ? 'none' : 'auto'}
       style={[
         styles.bar,
         {
@@ -61,6 +61,7 @@ export const ForefeltTabBar = memo(function ForefeltTabBar({
           borderTopColor: colors.hairline,
           paddingBottom: bottomPadding,
         },
+        hiddenForKeyboard && styles.hiddenForKeyboard,
       ]}>
       <View style={styles.inner}>
         {TAB_ORDER.map((tab) => {
@@ -182,6 +183,10 @@ const styles = StyleSheet.create({
     bottom: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 6,
+  },
+  hiddenForKeyboard: {
+    opacity: 0,
+    transform: [{ translateY: 140 }],
   },
   inner: {
     flexDirection: 'row',

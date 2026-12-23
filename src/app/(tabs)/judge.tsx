@@ -20,12 +20,11 @@ import Animated, {
   SlideInDown,
   SlideOutDown,
   cancelAnimation,
-  interpolate,
-  useAnimatedKeyboard,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../modules/forefelt-speech';
@@ -95,6 +94,7 @@ export default function JudgeScreen() {
   const [askVoiceNote, setAskVoiceNote] = useState<PerceptionVoiceNote | null>(null);
   const [comments, setComments] = useState<SocialComment[]>([]);
   const [votedOptionId, setVotedOptionId] = useState<string | null>(null);
+  const [earnedCredit, setEarnedCredit] = useState(false);
   const [revealedResults, setRevealedResults] = useState<PerceptionResultOption[]>([]);
   const [attentionBalance, setAttentionBalance] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>('loading');
@@ -112,14 +112,16 @@ export default function JudgeScreen() {
   const requestSequence = useRef(0);
   const exposedAt = useRef(0);
   const hasResolvedQueue = useRef(false);
+  const loadStateRef = useRef<LoadState>('loading');
   const votingLockRef = useRef(false);
   const likingPostRef = useRef(false);
   const likingCommentIdsRef = useRef(new Set<string>());
   const composerRef = useRef<CommentComposerBarHandle>(null);
   const focusBlurTargetRef = useRef<View>(null);
   const focusedRef = useRef(false);
+  const focusedAtRef = useRef(0);
   const commentVoiceRef = useRef<LocalPerceptionVoiceNote | null>(null);
-  const keyboard = useAnimatedKeyboard();
+  const keyboard = useReanimatedKeyboardAnimation();
   const screenFocused = useSharedValue(true);
   const focusProgress = useSharedValue(0);
 
@@ -130,7 +132,14 @@ export default function JudgeScreen() {
     commentVoiceRef.current = commentVoice;
   }, [commentVoice]);
 
+  useEffect(() => {
+    loadStateRef.current = loadState;
+  }, [loadState]);
+
   const handleComposerFocusChange = useCallback((focused: boolean) => {
+    if (focused) {
+      focusedAtRef.current = Date.now();
+    }
     focusedRef.current = focused;
     setComposerFocused(focused);
   }, []);
@@ -168,24 +177,22 @@ export default function JudgeScreen() {
     const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const sub = Keyboard.addListener(eventName, () => {
       if (!focusedRef.current) return;
+      if (Date.now() - focusedAtRef.current < 300) return;
       composerRef.current?.blur();
       handleComposerFocusChange(false);
     });
     return () => sub.remove();
   }, [handleComposerFocusChange]);
 
-  const backgroundStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.68]),
-    transform: [{ scale: interpolate(focusProgress.value, [0, 1], [1, 0.988]) }],
-  }));
-
   const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
+  const dockChromeStyle = useAnimatedStyle(() => ({ opacity: 1 - focusProgress.value }));
 
   const composerDockStyle = useAnimatedStyle(() => {
     if (!screenFocused.value && focusProgress.value === 0) {
       return { transform: [{ translateY: 0 }] };
     }
-    const keyboardLift = Math.max(0, keyboard.height.value + 12 - composerRestingBottom);
+    const keyboardHeight = Math.max(0, -keyboard.height.value);
+    const keyboardLift = Math.max(0, keyboardHeight + 12 - composerRestingBottom);
     const focusLift = 8 * focusProgress.value;
     return {
       transform: [{ translateY: -Math.max(keyboardLift, focusLift) }],
@@ -222,6 +229,7 @@ export default function JudgeScreen() {
         setTest(value.test);
         setAttentionBalance(value.attentionBalance);
         setVotedOptionId(null);
+        setEarnedCredit(false);
         setRevealedResults([]);
         setSocialDetail(null);
         setAskVoiceNote(null);
@@ -256,9 +264,12 @@ export default function JudgeScreen() {
       screenFocused.set(true);
       analytics.track('judge_opened');
       if (status === 'authenticated') {
-        // Don't clobber an ask the user is actively viewing results on.
+        // Don't clobber an ask the user is actively viewing, but re-check when
+        // empty or errored so newly posted asks appear upon returning to Judge.
         if (!hasResolvedQueue.current) {
           void loadNext('initial');
+        } else if (loadStateRef.current === 'empty' || loadStateRef.current === 'error') {
+          void loadNext('background');
         }
       }
       return () => {
@@ -286,6 +297,7 @@ export default function JudgeScreen() {
           exposureDurationMs: exposureMs,
         });
         setVotedOptionId(outcome.myOptionId ?? optionId);
+        setEarnedCredit(Boolean(outcome.accepted && !outcome.duplicate));
         setRevealedResults(outcome.results);
         setAttentionBalance(outcome.attentionBalance);
         setSocialDetail((prev) =>
@@ -466,6 +478,18 @@ export default function JudgeScreen() {
     }
   }, [socialDetail]);
 
+  const handleReplyComment = useCallback((target: SocialComment) => {
+    setReplyTo(target);
+    composerRef.current?.focus();
+  }, []);
+
+  const handleToggleCommentLikePress = useCallback(
+    (target: SocialComment) => {
+      void handleToggleCommentLike(target);
+    },
+    [handleToggleCommentLike],
+  );
+
   const visibleQuestion = test ? judgeQuestion(test) : '';
   const showComposer = loadState === 'ready' && Boolean(test);
   const author = socialDetail?.author ?? null;
@@ -516,10 +540,9 @@ export default function JudgeScreen() {
   return (
     <View style={[styles.root, { backgroundColor: colors.canvas }]}>
       <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
-        <Animated.View
+        <View
           pointerEvents={composerFocused ? 'none' : 'auto'}
-          renderToHardwareTextureAndroid
-          style={[styles.background, backgroundStyle]}>
+          style={styles.background}>
           <Screen edges={['top', 'left', 'right']}>
             <ForefeltHeader title="Judge" />
 
@@ -604,10 +627,7 @@ export default function JudgeScreen() {
                   />
                 </View>
               ) : test ? (
-                <Animated.View
-                  entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
-                  key={test.id}
-                  style={styles.stage}>
+                <View key={test.id} style={styles.stage}>
                   <View style={styles.authorRow}>
                     <Pressable
                       disabled={!canOpenAuthor}
@@ -786,7 +806,7 @@ export default function JudgeScreen() {
                       entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
                       style={styles.nextBar}>
                       <Text style={[styles.earnedHint, { color: colors.textSecondary }]}>
-                        Take saved · +1 credit
+                        {earnedCredit ? 'Take saved · +1 credit' : 'Take saved'}
                       </Text>
                       <Pressable
                         accessibilityRole="button"
@@ -814,11 +834,8 @@ export default function JudgeScreen() {
                         key={comment.id}
                         comment={comment}
                         isReply={Boolean(comment.parentCommentId)}
-                        onReply={(target) => {
-                          setReplyTo(target);
-                          composerRef.current?.focus();
-                        }}
-                        onToggleLike={(target) => void handleToggleCommentLike(target)}
+                        onReply={handleReplyComment}
+                        onToggleLike={handleToggleCommentLikePress}
                       />
                     ))}
 
@@ -836,11 +853,11 @@ export default function JudgeScreen() {
                       </Pressable>
                     ) : null}
                   </View>
-                </Animated.View>
+                </View>
               ) : null}
             </ScrollView>
           </Screen>
-        </Animated.View>
+        </View>
       </BlurTargetView>
 
       <FocusBlurBackdrop
@@ -855,16 +872,23 @@ export default function JudgeScreen() {
 
       {showComposer ? (
         <Animated.View
-          renderToHardwareTextureAndroid
           style={[
             styles.composerDock,
-            {
-              bottom: composerRestingBottom,
-              backgroundColor: composerFocused ? 'transparent' : colors.canvas,
-              borderTopColor: composerFocused ? 'transparent' : colors.hairline,
-            },
+            { bottom: composerRestingBottom },
             composerDockStyle,
           ]}>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              styles.composerDockChrome,
+              {
+                backgroundColor: colors.canvas,
+                borderTopColor: colors.hairline,
+              },
+              dockChromeStyle,
+            ]}
+          />
           <CommentComposerBar
             ref={composerRef}
             disabled={sendingComment}
@@ -1132,6 +1156,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     zIndex: 1,
+    elevation: 0,
   },
   composerDock: {
     position: 'absolute',
@@ -1140,8 +1165,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter,
     paddingTop: 8,
     paddingBottom: 6,
-    borderTopWidth: StyleSheet.hairlineWidth,
     zIndex: 2,
+    backgroundColor: 'transparent',
+  },
+  composerDockChrome: {
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   center: {
     flex: 1,

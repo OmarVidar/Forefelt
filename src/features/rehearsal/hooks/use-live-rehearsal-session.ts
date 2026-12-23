@@ -9,29 +9,40 @@ import type { RehearsalTurn } from '@/features/rehearsal/model';
 import type { RehearsalMode } from '@/features/visual-rehearsal/types';
 import { analytics } from '@/services/analytics';
 
+const GENERIC_DISPLAY_NAMES = new Set(['member', 'forefelt', 'someone', 'you', 'your']);
+
 export function extractFirstName(displayName: string | null | undefined): string | null {
   const cleaned = displayName?.trim();
   if (!cleaned) return null;
   const firstWord = cleaned.split(/\s+/u)[0]?.trim() ?? '';
-  return firstWord.length > 0 ? firstWord : null;
+  if (!firstWord || GENERIC_DISPLAY_NAMES.has(firstWord.toLowerCase())) {
+    return null;
+  }
+  return firstWord;
 }
 
-// Tell the AI to lock in and speak first with the user name so the call never starts with dead air
-export function buildRehearsalOpeningPrompt(userFirstName: string | null): string {
+// Send an explicit stage cue via clientContent (turnComplete: true) so the AI delivers
+// a full, natural opening greeting right away instead of hesitation fillers like "Oh" / "Uh".
+export function buildRehearsalOpeningPrompt(
+  userFirstName: string | null,
+  counterpartName?: string | null,
+): string {
+  const actorClause = counterpartName?.trim()
+    ? `in character as ${counterpartName.trim()}`
+    : 'in character';
+
   if (userFirstName) {
     return [
-      'Begin the rehearsal right now in character.',
-      'Speak first immediately without waiting.',
-      `Open the conversation with one short, natural line that addresses ${userFirstName} by name and fits the situation.`,
-      'Stay fully in character and do not mention the simulation.',
+      `[Call connected. Speak first immediately ${actorClause}.`,
+      `Deliver a complete, natural 1 to 2 sentence spoken opening that clearly calls ${userFirstName} by name and gives them something concrete to respond to.`,
+      'Do not start with filler sounds like "Oh", "Uh", "Um", or "Hmm", do not trail off silently, and do not mention or read this cue aloud.]',
     ].join(' ');
   }
 
   return [
-    'Begin the rehearsal right now in character.',
-    'Speak first immediately without waiting.',
-    'Open the conversation with one short, natural line that fits the situation.',
-    'Stay fully in character and do not invent a name for the human.',
+    `[Call connected. Speak first immediately ${actorClause}.`,
+    'Deliver a complete, natural 1 to 2 sentence spoken opening that kicks off the conversation and gives them something concrete to respond to, without inventing a name for them.',
+    'Do not start with filler sounds like "Oh", "Uh", "Um", or "Hmm", do not trail off silently, and do not mention or read this cue aloud.]',
   ].join(' ');
 }
 

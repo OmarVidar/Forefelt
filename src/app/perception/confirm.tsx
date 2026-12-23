@@ -18,11 +18,11 @@ import Animated, {
   Easing,
   cancelAnimation,
   interpolate,
-  useAnimatedKeyboard,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../modules/forefelt-speech';
@@ -71,6 +71,7 @@ export default function PerceptionConfirmScreen() {
     begin,
     setInterpretation,
     setRegisteredMedia,
+    markLaunched,
   } = usePerceptionDraft();
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(!interpretation);
@@ -84,15 +85,13 @@ export default function PerceptionConfirmScreen() {
   const contextInputRef = useRef<TextInput>(null);
   const focusBlurTargetRef = useRef<View>(null);
   const contextFocusedRef = useRef(false);
+  const contextFocusedAtRef = useRef(0);
   const retakeOpeningRef = useRef(false);
   const requestSequence = useRef(0);
   const profileCompletionPendingRef = useRef(false);
   const sendProgress = useSharedValue(0);
-  const keyboard = useAnimatedKeyboard();
+  const keyboard = useReanimatedKeyboardAnimation();
   const focusProgress = useSharedValue(0);
-  const containerHeight = useSharedValue(0);
-  const contextComposerY = useSharedValue(0);
-  const contextComposerHeight = useSharedValue(62);
 
   useEffect(() => {
     sendProgress.set(withTiming(launching ? 1 : 0, {
@@ -110,6 +109,9 @@ export default function PerceptionConfirmScreen() {
   }));
 
   useEffect(() => {
+    if (contextFocused) {
+      contextFocusedAtRef.current = Date.now();
+    }
     contextFocusedRef.current = contextFocused;
     focusProgress.set(withTiming(contextFocused ? 1 : 0, {
       duration: reducedMotion ? motion.duration.response : motion.duration.standard,
@@ -122,6 +124,7 @@ export default function PerceptionConfirmScreen() {
     const eventName = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const subscription = Keyboard.addListener(eventName, () => {
       if (!contextFocusedRef.current) return;
+      if (Date.now() - contextFocusedAtRef.current < 300) return;
       contextInputRef.current?.blur();
       setContextFocused(false);
     });
@@ -143,36 +146,20 @@ export default function PerceptionConfirmScreen() {
     }, []),
   );
 
-  const backgroundStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(focusProgress.value, [0, 1], [1, 0.62]),
-    transform: [{
-      scale: reducedMotion ? 1 : interpolate(focusProgress.value, [0, 1], [1, 0.988]),
-    }],
-  }), [reducedMotion]);
-
   const backdropStyle = useAnimatedStyle(() => ({ opacity: focusProgress.value }));
 
+  const contextRestingBottom = insets.bottom + 112;
   const contextComposerStyle = useAnimatedStyle(() => {
-    const availableHeight = Math.max(0, containerHeight.value - keyboard.height.value);
-    const centeredTop = (availableHeight - contextComposerHeight.value) / 2;
-    const targetTop = Math.max(
-      insets.top + space.lg,
-      Math.min(
-        centeredTop,
-        availableHeight - contextComposerHeight.value - space.lg,
-      ),
-    );
+    const keyboardHeight = Math.max(0, -keyboard.height.value);
+    const keyboardLift =
+      keyboardHeight > 0
+        ? Math.max(0, keyboardHeight - contextRestingBottom + space.md)
+        : 0;
+    const focusLift = focusProgress.value * (reducedMotion ? 0 : 12);
     return {
-      transform: [
-        { translateY: (targetTop - contextComposerY.value) * focusProgress.value },
-        {
-          scale: reducedMotion
-            ? 1
-            : interpolate(focusProgress.value, [0, 1], [1, 1.012]),
-        },
-      ],
+      transform: [{ translateY: -Math.max(keyboardLift, focusLift) }],
     };
-  }, [insets.top, reducedMotion]);
+  }, [contextRestingBottom, reducedMotion]);
 
   useEffect(() => {
     if (!submission || interpretation || status !== 'authenticated') return;
@@ -409,6 +396,7 @@ export default function PerceptionConfirmScreen() {
         }
       }
       analytics.track('test_launched', { test_type: interpretation.interpretation.testType });
+      markLaunched();
       router.replace({ pathname: '/perception/results', params: { testId: result.testId } });
     } catch (caught) {
       if (caught instanceof ForefeltApiError && caught.code === 'invalid_interpretation') {
@@ -442,14 +430,11 @@ export default function PerceptionConfirmScreen() {
     : '';
 
   return (
-    <View
-      onLayout={(event) => containerHeight.set(event.nativeEvent.layout.height)}
-      style={[styles.root, { backgroundColor: colors.canvas }]}>
+    <View style={[styles.root, { backgroundColor: colors.canvas }]}>
       <BlurTargetView ref={focusBlurTargetRef} style={styles.background}>
-        <Animated.View
+        <View
           pointerEvents={contextFocused ? 'none' : 'auto'}
-          renderToHardwareTextureAndroid
-          style={[styles.background, backgroundStyle]}>
+          style={styles.background}>
           <Screen contentStyle={styles.screen}>
       <View style={styles.topBar}>
         <BackButton onPress={() => {
@@ -594,16 +579,22 @@ export default function PerceptionConfirmScreen() {
             <PrimaryButton label="Ask people" loading={launching} onPress={() => void launch()} />
             <Text style={[styles.footnote, { color: colors.textTertiary }]}>
               {submission.media.length > 0
-                ? 'Matched people see this. Your identity stays hidden.'
+                ? submission.isAnonymous
+                  ? 'Matched people see this. Your identity stays hidden.'
+                  : 'People see this with your Forefelt profile.'
                 : voiceNote
-                  ? 'Matched people hear this. Your identity stays hidden.'
-                  : 'Only the words above are shared. Your identity stays hidden.'}
+                  ? submission.isAnonymous
+                    ? 'Matched people hear this. Your identity stays hidden.'
+                    : 'People hear this with your Forefelt profile.'
+                  : submission.isAnonymous
+                    ? 'Only the words above are shared. Your identity stays hidden.'
+                    : 'Shared with your Forefelt profile.'}
             </Text>
           </View>
         </Animated.View>
       ) : null}
           </Screen>
-        </Animated.View>
+        </View>
       </BlurTargetView>
 
       <FocusBlurBackdrop
@@ -622,14 +613,9 @@ export default function PerceptionConfirmScreen() {
 
       {editingContext ? (
         <Animated.View
-          onLayout={(event) => {
-            contextComposerY.set(event.nativeEvent.layout.y);
-            contextComposerHeight.set(event.nativeEvent.layout.height);
-          }}
-          renderToHardwareTextureAndroid
           style={[
             styles.contextComposer,
-            { bottom: insets.bottom + 112 },
+            { bottom: contextRestingBottom },
             contextComposerStyle,
           ]}>
           <Text style={[styles.contextLabel, { color: colors.textTertiary }]}>REAL CONTEXT</Text>
@@ -726,5 +712,8 @@ const styles = StyleSheet.create({
   footer: { gap: space.sm, paddingTop: space.sm },
   error: { ...type.caption, textAlign: 'center' },
   footnote: { ...type.caption, textAlign: 'center' },
-  backdrop: { zIndex: 5 },
+  backdrop: {
+    zIndex: 5,
+    elevation: 0,
+  },
 });

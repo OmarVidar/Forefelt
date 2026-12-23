@@ -3,14 +3,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
   FadeIn,
@@ -350,7 +349,7 @@ export default function EmailEntryScreen() {
   return (
     <Screen contentStyle={styles.screen}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         style={styles.keyboardAvoider}>
         <View style={styles.topBar}>
           <BackButton onPress={sent ? returnFromOtp : goBack} />

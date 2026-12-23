@@ -5,6 +5,7 @@ import {
   Alert,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -252,6 +253,64 @@ export default function CommunityScreen() {
     }
   }, []);
 
+  const handleSelectMode = useCallback((nextMode: FeedMode) => {
+    itemsRef.current = [];
+    setItems([]);
+    setHasMore(true);
+    setLoading(true);
+    setMode(nextMode);
+  }, []);
+
+  const handleSelectTopic = useCallback((nextTopic: AskTopicSlug | null) => {
+    itemsRef.current = [];
+    setItems([]);
+    setHasMore(true);
+    setLoading(true);
+    setSelectedTopic(nextTopic);
+  }, []);
+
+  const handleVotePress = useCallback(
+    (post: SocialFeedItem, optionId: string) => {
+      void handleVote(post, optionId);
+    },
+    [handleVote],
+  );
+
+  const handleToggleLikePress = useCallback(
+    (post: SocialFeedItem) => {
+      void handleToggleLike(post);
+    },
+    [handleToggleLike],
+  );
+
+  const handleCloseComments = useCallback(() => {
+    setActiveCommentPost(null);
+  }, []);
+
+  const handleCommentsCountChange = useCallback((testId: string, nextCount: number) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === testId ? { ...item, commentsCount: nextCount } : item,
+      ),
+    );
+  }, []);
+
+  const keyExtractor = useCallback((item: SocialFeedItem) => item.id, []);
+
+  const renderFeedItem = useCallback(
+    ({ item }: { item: SocialFeedItem }) => (
+      <FeedPostCard
+        item={item}
+        onOpenComments={setActiveCommentPost}
+        onOpenMenu={setMenuPost}
+        onToggleLike={handleToggleLikePress}
+        onVote={handleVotePress}
+        voting={votingIds.has(item.id)}
+      />
+    ),
+    [handleToggleLikePress, handleVotePress, votingIds],
+  );
+
   const selectedTopicTitle = useMemo(() => {
     if (!selectedTopic) return null;
     return ASK_TOPICS.find((t) => t.slug === selectedTopic)?.title ?? null;
@@ -261,7 +320,7 @@ export default function CommunityScreen() {
     () => (
       <View>
         <TopicCardsRow
-          onSelectTopic={setSelectedTopic}
+          onSelectTopic={handleSelectTopic}
           selectedTopic={selectedTopic}
           topics={topics}
         />
@@ -275,7 +334,7 @@ export default function CommunityScreen() {
               hitSlop={8}
               onPress={() => {
                 selectionHaptic();
-                setSelectedTopic(null);
+                handleSelectTopic(null);
               }}>
               <Text style={[styles.topicClearText, { color: colors.accent }]}>Show all</Text>
             </Pressable>
@@ -285,7 +344,7 @@ export default function CommunityScreen() {
         )}
       </View>
     ),
-    [colors.accent, colors.hairline, colors.text, colors.textSecondary, selectedTopic, selectedTopicTitle, topics],
+    [colors.accent, colors.hairline, colors.text, colors.textSecondary, handleSelectTopic, selectedTopic, selectedTopicTitle, topics],
   );
 
   if (status !== 'authenticated') {
@@ -324,9 +383,7 @@ export default function CommunityScreen() {
                   void loadFeed('refresh');
                   return;
                 }
-                setItems([]);
-                setLoading(true);
-                setMode(tabKey);
+                handleSelectMode(tabKey);
               }}
               style={styles.tabBtn}>
               <Text
@@ -356,7 +413,13 @@ export default function CommunityScreen() {
           { paddingBottom: (layout.tabBarHeight ?? 80) + insets.bottom + space.xl },
         ]}
         data={items}
-        keyExtractor={(item) => item.id}
+        extraData={votingIds}
+        initialNumToRender={6}
+        keyExtractor={keyExtractor}
+        maxToRenderPerBatch={6}
+        removeClippedSubviews={Platform.OS === 'android'}
+        updateCellsBatchingPeriod={40}
+        windowSize={7}
         ListEmptyComponent={
           loading ? (
             <View style={styles.stateBox}>
@@ -383,7 +446,7 @@ export default function CommunityScreen() {
                 label="Explore For you"
                 onPress={() => {
                   transitionHaptic();
-                  setMode('for_you');
+                  handleSelectMode('for_you');
                 }}
                 showArrow={false}
                 variant="secondary"
@@ -424,28 +487,13 @@ export default function CommunityScreen() {
             tintColor={colors.text}
           />
         }
-        renderItem={({ item }) => (
-          <FeedPostCard
-            item={item}
-            onOpenComments={setActiveCommentPost}
-            onOpenMenu={setMenuPost}
-            onToggleLike={(post) => void handleToggleLike(post)}
-            onVote={(post, optionId) => void handleVote(post, optionId)}
-            voting={votingIds.has(item.id)}
-          />
-        )}
+        renderItem={renderFeedItem}
         showsVerticalScrollIndicator={false}
       />
 
       <CommentsSheet
-        onClose={() => setActiveCommentPost(null)}
-        onCommentsCountChange={(testId, nextCount) => {
-          setItems((prev) =>
-            prev.map((item) =>
-              item.id === testId ? { ...item, commentsCount: nextCount } : item,
-            ),
-          );
-        }}
+        onClose={handleCloseComments}
+        onCommentsCountChange={handleCommentsCountChange}
         question={activeCommentPost?.question}
         testId={activeCommentPost?.id ?? null}
       />

@@ -25,7 +25,7 @@ export async function surfaceCommunityNotification(notification: CommunityNotifi
         : `${notification.actor.displayName} replied to you`,
       body: notification.messageBody.trim().slice(0, 140) || `Open #${notification.channelName}`,
       data: {
-        route: '/(tabs)/community',
+        route: '/inbox',
         channelId: notification.channelId,
         messageId: notification.messageId,
         kind: `community-${notification.kind}`,

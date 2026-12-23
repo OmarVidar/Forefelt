@@ -277,3 +277,61 @@ export async function saveDebriefEvidence(
   ].slice(-100);
   await write(ownerKey, { ...state, activeMission: null, realWorldReps });
 }
+
+export async function migrateGuestTrainingHistory(
+  guestOwner: LocalOwnerKey,
+  userOwner: LocalOwnerKey,
+): Promise<boolean> {
+  if (guestOwner === userOwner) return false;
+  const guestState = await read(guestOwner);
+  const hasGuestData = Boolean(
+    guestState.activeMission
+    || guestState.evidence.length > 0
+    || (guestState.rehearsals?.length ?? 0) > 0
+    || (guestState.realWorldReps?.length ?? 0) > 0,
+  );
+  if (!hasGuestData) return false;
+
+  const userState = await read(userOwner);
+  const activeMission =
+    guestState.activeMission && (
+      !userState.activeMission
+      || guestState.activeMission.savedAt > userState.activeMission.savedAt
+    )
+      ? guestState.activeMission
+      : userState.activeMission;
+
+  const rehearsalById = new Map<string, StoredRehearsalReport>();
+  for (const item of [...(guestState.rehearsals ?? []), ...(userState.rehearsals ?? [])]) {
+    rehearsalById.set(item.id, item);
+  }
+  const rehearsals = Array.from(rehearsalById.values())
+    .sort((a, b) => a.completedAt.localeCompare(b.completedAt))
+    .slice(-100);
+
+  const repById = new Map<string, StoredRealWorldRep>();
+  for (const item of [...(guestState.realWorldReps ?? []), ...(userState.realWorldReps ?? [])]) {
+    repById.set(item.id, item);
+  }
+  const realWorldReps = Array.from(repById.values())
+    .sort((a, b) => a.completedAt.localeCompare(b.completedAt))
+    .slice(-100);
+
+  const evidenceByKey = new Map<string, LegacyEvidence>();
+  for (const item of [...guestState.evidence, ...userState.evidence]) {
+    evidenceByKey.set(`${item.targetSkill}:${item.completedAt}`, item);
+  }
+  const evidence = Array.from(evidenceByKey.values())
+    .sort((a, b) => a.completedAt.localeCompare(b.completedAt))
+    .slice(-100);
+
+  await write(userOwner, {
+    version: 1,
+    activeMission,
+    evidence,
+    rehearsals,
+    realWorldReps,
+  });
+  await secureStorage.removeItem(key(guestOwner));
+  return true;
+}

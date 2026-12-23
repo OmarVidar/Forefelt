@@ -204,7 +204,10 @@ export function ActiveVoiceCallProvider({ children }: PropsWithChildren) {
       setError(null);
 
       const session = new GeminiLiveSession(provisioning, {
-        openingPrompt: buildRehearsalOpeningPrompt(userFirstNameRef.current),
+        openingPrompt: buildRehearsalOpeningPrompt(
+          userFirstNameRef.current,
+          nextMeta.counterpartName,
+        ),
         audioOptions: {
           initialRoute: 'speaker',
           cellphoneEffect: true,

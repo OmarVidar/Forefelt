@@ -451,8 +451,10 @@ export function CommunityProvider({ children }: PropsWithChildren) {
     unreadTotal,
   ]);
 
+  const totalUnread = unreadTotal + notificationUnread;
+
   return (
-    <CommunityUnreadContext.Provider value={unreadTotal}>
+    <CommunityUnreadContext.Provider value={totalUnread}>
       <CommunityContext.Provider value={value}>{children}</CommunityContext.Provider>
     </CommunityUnreadContext.Provider>
   );
