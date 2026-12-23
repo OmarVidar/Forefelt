@@ -1,23 +1,204 @@
 package expo.modules.forefeltspeech
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.util.Base64
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.util.concurrent.Executors
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.tanh
+
+internal class LiveAudioStartOptions : Record {
+  @Field
+  var initialRoute: String? = null
+
+  @Field
+  var cellphoneEffect: Boolean? = null
+
+  @Field
+  var proximitySensor: Boolean? = null
+}
+
+private class BiquadFilter {
+  private var b0 = 1.0
+  private var b1 = 0.0
+  private var b2 = 0.0
+  private var a1 = 0.0
+  private var a2 = 0.0
+  private var z1 = 0.0
+  private var z2 = 0.0
+
+  fun reset() {
+    z1 = 0.0
+    z2 = 0.0
+  }
+
+  fun configureHighPass(sampleRate: Double, cutoff: Double, q: Double) {
+    val clampedCutoff = min(max(cutoff, 20.0), sampleRate * 0.45)
+    val w0 = 2.0 * PI * clampedCutoff / sampleRate
+    val cosw = cos(w0)
+    val sinw = sin(w0)
+    val alpha = sinw / (2.0 * q)
+    val a0 = 1.0 + alpha
+
+    b0 = ((1.0 + cosw) * 0.5) / a0
+    b1 = -(1.0 + cosw) / a0
+    b2 = ((1.0 + cosw) * 0.5) / a0
+    a1 = (-2.0 * cosw) / a0
+    a2 = (1.0 - alpha) / a0
+  }
+
+  fun configureLowPass(sampleRate: Double, cutoff: Double, q: Double) {
+    val clampedCutoff = min(max(cutoff, 200.0), sampleRate * 0.42)
+    val w0 = 2.0 * PI * clampedCutoff / sampleRate
+    val cosw = cos(w0)
+    val sinw = sin(w0)
+    val alpha = sinw / (2.0 * q)
+    val a0 = 1.0 + alpha
+
+    b0 = ((1.0 - cosw) * 0.5) / a0
+    b1 = (1.0 - cosw) / a0
+    b2 = ((1.0 - cosw) * 0.5) / a0
+    a1 = (-2.0 * cosw) / a0
+    a2 = (1.0 - alpha) / a0
+  }
+
+  fun configurePeaking(sampleRate: Double, centerFreq: Double, q: Double, gainDb: Double) {
+    val clampedFreq = min(max(centerFreq, 200.0), sampleRate * 0.42)
+    val amp = 10.0.pow(gainDb / 40.0)
+    val w0 = 2.0 * PI * clampedFreq / sampleRate
+    val cosw = cos(w0)
+    val sinw = sin(w0)
+    val alpha = sinw / (2.0 * q)
+    val a0 = 1.0 + alpha / amp
+
+    b0 = (1.0 + alpha * amp) / a0
+    b1 = (-2.0 * cosw) / a0
+    b2 = (1.0 - alpha * amp) / a0
+    a1 = (-2.0 * cosw) / a0
+    a2 = (1.0 - alpha / amp) / a0
+  }
+
+  fun process(input: Double): Double {
+    val out = b0 * input + z1
+    z1 = b1 * input - a1 * out + z2
+    z2 = b2 * input - a2 * out
+    return out
+  }
+}
+
+private class CellphoneVoiceProcessor {
+  private val highPass = BiquadFilter()
+  private val lowPass1 = BiquadFilter()
+  private val lowPass2 = BiquadFilter()
+  private val presencePeak = BiquadFilter()
+
+  private var configuredSampleRate = 0.0
+  private var envelope = 0.0
+  private var attackCoeff = 0.99
+  private var releaseCoeff = 0.999
+
+  fun reset() {
+    highPass.reset()
+    lowPass1.reset()
+    lowPass2.reset()
+    presencePeak.reset()
+    envelope = 0.0
+  }
+
+  private fun ensureConfigured(sampleRate: Double) {
+    if (abs(sampleRate - configuredSampleRate) <= 1.0) return
+    configuredSampleRate = sampleRate
+    highPass.configureHighPass(sampleRate, 320.0, 0.7071)
+    lowPass1.configureLowPass(sampleRate, 3_350.0, 0.7071)
+    lowPass2.configureLowPass(sampleRate, 3_350.0, 0.7071)
+    presencePeak.configurePeaking(sampleRate, 1_650.0, 1.05, 2.8)
+    attackCoeff = exp(-1.0 / (0.004 * sampleRate))
+    releaseCoeff = exp(-1.0 / (0.080 * sampleRate))
+    reset()
+  }
+
+  fun processPcm16(pcmBytes: ByteArray, sampleRate: Double): ByteArray {
+    ensureConfigured(sampleRate)
+
+    val out = ByteArray(pcmBytes.size)
+    val sampleCount = pcmBytes.size / 2
+    val threshold = 0.16
+    val compExponent = (1.0 / 2.5) - 1.0
+    val makeupGain = 1.22
+    val drive = 1.15
+    val normTanh = tanh(drive)
+
+    for (index in 0 until sampleCount) {
+      val offset = index * 2
+      val lo = pcmBytes[offset].toInt() and 0xff
+      val hi = pcmBytes[offset + 1].toInt() shl 8
+      val signed = (hi or lo).toShort().toInt()
+      var x = signed / 32_768.0
+
+      x = highPass.process(x)
+      x = lowPass1.process(x)
+      x = lowPass2.process(x)
+      x = presencePeak.process(x)
+
+      val absX = abs(x)
+      envelope = if (absX > envelope) {
+        attackCoeff * envelope + (1.0 - attackCoeff) * absX
+      } else {
+        releaseCoeff * envelope + (1.0 - releaseCoeff) * absX
+      }
+
+      val gain = if (envelope > threshold) (envelope / threshold).pow(compExponent) else 1.0
+      val shaped = max(-0.96, min(0.96, tanh(x * gain * makeupGain * drive) / normTanh))
+      val intSample = (shaped * Short.MAX_VALUE.toDouble()).roundToInt()
+        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+
+      out[offset] = (intSample and 0xff).toByte()
+      out[offset + 1] = ((intSample ushr 8) and 0xff).toByte()
+    }
+
+    return out
+  }
+}
+
+private sealed class PlaybackCommand {
+  data class AudioChunk(val epoch: Int, val bytes: ByteArray, val sampleRate: Int) : PlaybackCommand()
+  data class FlushTurn(val epoch: Int) : PlaybackCommand()
+  object Reset : PlaybackCommand()
+  object Shutdown : PlaybackCommand()
+}
 
 class ForefeltSpeechModule : Module() {
   private val context: Context
@@ -28,21 +209,41 @@ class ForefeltSpeechModule : Module() {
   @Volatile
   private var liveMuted = false
 
+  @Volatile
+  private var liveSpeakerOn = true
+
+  @Volatile
+  private var liveResolvedRoute = "speaker"
+
+  @Volatile
+  private var liveCellphoneEffect = false
+
+  @Volatile
+  private var liveProximityEnabled = false
+
   private var audioRecord: AudioRecord? = null
   private var acousticEchoCanceler: AcousticEchoCanceler? = null
+  private var noiseSuppressor: NoiseSuppressor? = null
   private var captureThread: Thread? = null
 
-  private val playbackLock = Any()
-  private val playbackExecutor = Executors.newSingleThreadExecutor()
+  private val dspLock = Any()
+  private val cellphoneProcessor = CellphoneVoiceProcessor()
 
-  private var audioTrack: AudioTrack? = null
-  private var playbackSampleRate = 0
-  private var playbackStarted = false
-  private val pendingPlayback = mutableListOf<ByteArray>()
-  private var pendingPlaybackBytes = 0
+  private val playbackEpoch = AtomicInteger(0)
+  private val playbackQueue = LinkedBlockingQueue<PlaybackCommand>()
+  private val trackRefLock = Any()
+
+  @Volatile
+  private var activeAudioTrack: AudioTrack? = null
+  private var playbackWorkerThread: Thread? = null
 
   private var previousAudioMode: Int? = null
   private var previousSpeakerphoneOn: Boolean? = null
+  private var audioFocusRequest: AudioFocusRequest? = null
+  private var audioDeviceCallback: AudioDeviceCallback? = null
+
+  private val proximityLock = Any()
+  private var proximityWakeLock: PowerManager.WakeLock? = null
 
   override fun definition() = ModuleDefinition {
     Name("ForefeltSpeech")
@@ -52,7 +253,8 @@ class ForefeltSpeechModule : Module() {
       "onSpeechState",
       "onSpeechError",
       "onLiveAudioChunk",
-      "onLiveAudioState"
+      "onLiveAudioState",
+      "onLiveAudioRouteChange"
     )
 
     AsyncFunction("requestPermissionsAsync") {
@@ -95,9 +297,9 @@ class ForefeltSpeechModule : Module() {
       )
     }
 
-    AsyncFunction("startLiveAudioAsync") { promise: Promise ->
+    AsyncFunction("startLiveAudioAsync") { options: LiveAudioStartOptions?, promise: Promise ->
       try {
-        startLiveAudio()
+        startLiveAudio(options)
         promise.resolve(null)
       } catch (error: Throwable) {
         stopLiveAudioInternal(emitStopped = false)
@@ -121,6 +323,25 @@ class ForefeltSpeechModule : Module() {
       )
     }
 
+    AsyncFunction("setLiveSpeakerAsync") { enabled: Boolean ->
+      liveSpeakerOn = enabled
+      if (liveAudioActive.get()) {
+        applyCommunicationRoute(enabled)
+        updateProximityMonitoring()
+        emitCurrentRoute()
+      } else {
+        liveResolvedRoute = if (enabled) "speaker" else "earpiece"
+      }
+      liveSpeakerOn
+    }
+
+    AsyncFunction("setLiveCellphoneEffectAsync") { enabled: Boolean ->
+      liveCellphoneEffect = enabled
+      synchronized(dspLock) {
+        cellphoneProcessor.reset()
+      }
+    }
+
     AsyncFunction("playLiveAudioAsync") {
         data: String,
         sampleRate: Double,
@@ -142,6 +363,12 @@ class ForefeltSpeechModule : Module() {
       }
     }
 
+    AsyncFunction("flushLivePlaybackAsync") {
+      if (liveAudioActive.get()) {
+        playbackQueue.offer(PlaybackCommand.FlushTurn(playbackEpoch.get()))
+      }
+    }
+
     AsyncFunction("stopLivePlaybackAsync") {
       resetLivePlayback()
     }
@@ -152,7 +379,7 @@ class ForefeltSpeechModule : Module() {
 
     OnDestroy {
       stopLiveAudioInternal(emitStopped = false)
-      playbackExecutor.shutdownNow()
+      shutdownPlaybackWorker()
     }
   }
 
@@ -162,7 +389,7 @@ class ForefeltSpeechModule : Module() {
     ) == PackageManager.PERMISSION_GRANTED
   }
 
-  private fun startLiveAudio() {
+  private fun startLiveAudio(options: LiveAudioStartOptions?) {
     if (!hasMicrophonePermission()) {
       throw SecurityException(
         "Microphone permission is required."
@@ -170,6 +397,14 @@ class ForefeltSpeechModule : Module() {
     }
 
     stopLiveAudioInternal(emitStopped = false)
+
+    val initialRoute = options?.initialRoute ?: "speaker"
+    liveSpeakerOn = initialRoute == "speaker"
+    liveCellphoneEffect = options?.cellphoneEffect ?: false
+    liveProximityEnabled = options?.proximitySensor ?: false
+    synchronized(dspLock) {
+      cellphoneProcessor.reset()
+    }
 
     val minBufferBytes = AudioRecord.getMinBufferSize(
       CAPTURE_SAMPLE_RATE,
@@ -233,9 +468,23 @@ class ForefeltSpeechModule : Module() {
         null
       }
 
+    noiseSuppressor =
+      if (NoiseSuppressor.isAvailable()) {
+        NoiseSuppressor
+          .create(record.audioSessionId)
+          ?.also { suppressor ->
+            runCatching {
+              suppressor.enabled = true
+            }
+          }
+      } else {
+        null
+      }
+
     liveMuted = false
     audioRecord = record
 
+    ensurePlaybackWorkerStarted()
     resetLivePlayback()
 
     record.startRecording()
@@ -254,6 +503,8 @@ class ForefeltSpeechModule : Module() {
     }
 
     liveAudioActive.set(true)
+    updateProximityMonitoring()
+    emitCurrentRoute()
 
     val thread = Thread(
       {
@@ -367,264 +618,305 @@ class ForefeltSpeechModule : Module() {
       )
     }
 
-    val bytes =
+    val rawBytes =
       Base64.decode(
         encoded,
         Base64.DEFAULT
       )
 
     if (
-      bytes.size < PCM16_BYTES_PER_SAMPLE
-      || bytes.size % PCM16_BYTES_PER_SAMPLE != 0
+      rawBytes.size < PCM16_BYTES_PER_SAMPLE
+      || rawBytes.size % PCM16_BYTES_PER_SAMPLE != 0
     ) {
       throw IllegalArgumentException(
         "Realtime playback PCM is invalid."
       )
     }
 
-    synchronized(playbackLock) {
-      if (
-        playbackSampleRate != 0
-        && playbackSampleRate != roundedRate
-      ) {
-        resetLivePlaybackLocked()
+    val outputBytes =
+      if (liveCellphoneEffect) {
+        synchronized(dspLock) {
+          cellphoneProcessor.processPcm16(rawBytes, sampleRate)
+        }
+      } else {
+        rawBytes
       }
 
-      playbackSampleRate =
-        roundedRate
-
-      if (!playbackStarted) {
-        pendingPlayback.add(bytes)
-        pendingPlaybackBytes +=
-          bytes.size
-
-        val primeBytes =
-          (
-            roundedRate
-              * PCM16_BYTES_PER_SAMPLE
-              * PLAYBACK_PRIME_SECONDS
-          ).toInt()
-
-        if (
-          pendingPlaybackBytes
-          < primeBytes
-        ) {
-          return
-        }
-
-        val primedChunks =
-          pendingPlayback.toList()
-
-        pendingPlayback.clear()
-        pendingPlaybackBytes = 0
-
-        val track =
-          ensureAudioTrackLocked(
-            roundedRate
-          )
-
-        track.play()
-        playbackStarted = true
-
-        primedChunks.forEach { chunk ->
-          enqueuePlaybackWrite(
-            chunk,
-            roundedRate
-          )
-        }
-
-        return
-      }
-
-      ensureAudioTrackLocked(
-        roundedRate
+    ensurePlaybackWorkerStarted()
+    playbackQueue.offer(
+      PlaybackCommand.AudioChunk(
+        epoch = playbackEpoch.get(),
+        bytes = outputBytes,
+        sampleRate = roundedRate
       )
-
-      enqueuePlaybackWrite(
-        bytes,
-        roundedRate
-      )
-    }
+    )
   }
 
-  private fun ensureAudioTrackLocked(
-    sampleRate: Int
-  ): AudioTrack {
-    val existing =
-      audioTrack
-
-    if (
-      existing != null
-      && existing.state
-        == AudioTrack.STATE_INITIALIZED
-      && playbackSampleRate
-        == sampleRate
-    ) {
-      return existing
+  @Synchronized
+  private fun ensurePlaybackWorkerStarted() {
+    val existing = playbackWorkerThread
+    if (existing != null && existing.isAlive) {
+      return
     }
 
-    resetAudioTrackOnlyLocked()
+    val thread = Thread(
+      { playbackWorkerLoop() },
+      "ForefeltLiveAudioPlayback"
+    )
+    playbackWorkerThread = thread
+    thread.start()
+  }
 
-    val minBufferBytes =
-      AudioTrack.getMinBufferSize(
+  @Synchronized
+  private fun shutdownPlaybackWorker() {
+    playbackEpoch.incrementAndGet()
+    playbackQueue.clear()
+    playbackQueue.offer(PlaybackCommand.Shutdown)
+    playbackWorkerThread?.interrupt()
+    playbackWorkerThread = null
+  }
+
+  private fun playbackWorkerLoop() {
+    var currentSampleRate = 0
+    var playbackStarted = false
+    val pendingChunks = mutableListOf<ByteArray>()
+    var pendingBytes = 0
+    var framesWrittenForTurn = 0L
+    var headBaselineForTurn = 0L
+
+    fun releaseTrack() {
+      val track = synchronized(trackRefLock) {
+        val current = activeAudioTrack
+        activeAudioTrack = null
+        current
+      }
+      if (track != null) {
+        runCatching { track.pause() }
+        runCatching { track.flush() }
+        runCatching { track.stop() }
+        runCatching { track.release() }
+      }
+    }
+
+    fun resetState() {
+      pendingChunks.clear()
+      pendingBytes = 0
+      playbackStarted = false
+      currentSampleRate = 0
+      framesWrittenForTurn = 0L
+      headBaselineForTurn = 0L
+      releaseTrack()
+    }
+
+    fun ensureTrack(sampleRate: Int): AudioTrack? {
+      val existing = synchronized(trackRefLock) { activeAudioTrack }
+      if (
+        existing != null
+        && existing.state == AudioTrack.STATE_INITIALIZED
+        && currentSampleRate == sampleRate
+      ) {
+        return existing
+      }
+
+      releaseTrack()
+      currentSampleRate = sampleRate
+
+      val minBufferBytes = AudioTrack.getMinBufferSize(
         sampleRate,
         AudioFormat.CHANNEL_OUT_MONO,
         AudioFormat.ENCODING_PCM_16BIT
       )
+      if (minBufferBytes <= 0) return null
 
-    if (minBufferBytes <= 0) {
-      throw IllegalStateException(
-        "Android did not provide a usable playback buffer."
-      )
-    }
-
-    val trackBufferBytes =
-      max(
+      val trackBufferBytes = max(
         minBufferBytes * 2,
-        (
-          sampleRate
-            * PCM16_BYTES_PER_SAMPLE
-            * 0.5
-        ).toInt()
+        (sampleRate * PCM16_BYTES_PER_SAMPLE * 0.5).toInt()
       )
 
-    val track =
-      AudioTrack.Builder()
+      val track = AudioTrack.Builder()
         .setAudioAttributes(
           AudioAttributes.Builder()
-            .setUsage(
-              AudioAttributes.USAGE_VOICE_COMMUNICATION
-            )
-            .setContentType(
-              AudioAttributes.CONTENT_TYPE_SPEECH
-            )
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         )
         .setAudioFormat(
           AudioFormat.Builder()
-            .setEncoding(
-              AudioFormat.ENCODING_PCM_16BIT
-            )
-            .setSampleRate(
-              sampleRate
-            )
-            .setChannelMask(
-              AudioFormat.CHANNEL_OUT_MONO
-            )
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(sampleRate)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .build()
         )
-        .setTransferMode(
-          AudioTrack.MODE_STREAM
-        )
-        .setBufferSizeInBytes(
-          trackBufferBytes
-        )
+        .setTransferMode(AudioTrack.MODE_STREAM)
+        .setBufferSizeInBytes(trackBufferBytes)
         .build()
 
-    if (
-      track.state
-      != AudioTrack.STATE_INITIALIZED
-    ) {
-      track.release()
+      if (track.state != AudioTrack.STATE_INITIALIZED) {
+        track.release()
+        return null
+      }
 
-      throw IllegalStateException(
-        "Android speaker initialization failed."
-      )
+      synchronized(trackRefLock) {
+        activeAudioTrack = track
+      }
+      framesWrittenForTurn = 0L
+      headBaselineForTurn = 0L
+      return track
     }
 
-    audioTrack = track
+    fun writeChunk(track: AudioTrack, bytes: ByteArray, epoch: Int) {
+      var offset = 0
+      while (
+        offset < bytes.size
+        && liveAudioActive.get()
+        && playbackEpoch.get() == epoch
+      ) {
+        val written = try {
+          track.write(
+            bytes,
+            offset,
+            bytes.size - offset,
+            AudioTrack.WRITE_BLOCKING
+          )
+        } catch (_: Throwable) {
+          break
+        }
+        if (written <= 0) break
+        offset += written
+        framesWrittenForTurn += (written / PCM16_BYTES_PER_SAMPLE).toLong()
+      }
+    }
 
-    return track
-  }
+    fun startTrackAndDrainPrimed(sampleRate: Int, epoch: Int) {
+      val track = ensureTrack(sampleRate) ?: return
+      headBaselineForTurn = (track.playbackHeadPosition.toLong() and 0xffffffffL)
+      framesWrittenForTurn = 0L
+      if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+        track.play()
+      }
+      playbackStarted = true
+      emitEvent("onLiveAudioState", mapOf("state" to "speaking"))
 
-  private fun enqueuePlaybackWrite(
-    bytes: ByteArray,
-    sampleRate: Int
-  ) {
-    playbackExecutor.execute {
-      synchronized(playbackLock) {
-        if (
-          !liveAudioActive.get()
-          || !playbackStarted
-          || playbackSampleRate
-            != sampleRate
-        ) {
-          return@synchronized
+      val chunks = pendingChunks.toList()
+      pendingChunks.clear()
+      pendingBytes = 0
+      for (chunk in chunks) {
+        if (playbackEpoch.get() != epoch || !liveAudioActive.get()) break
+        writeChunk(track, chunk, epoch)
+      }
+    }
+
+    while (!Thread.currentThread().isInterrupted) {
+      val command = try {
+        playbackQueue.take()
+      } catch (_: InterruptedException) {
+        break
+      }
+
+      when (command) {
+        is PlaybackCommand.Shutdown -> {
+          resetState()
+          break
         }
 
-        val track =
-          audioTrack
-            ?: return@synchronized
+        is PlaybackCommand.Reset -> {
+          resetState()
+        }
 
-        var offset = 0
-
-        while (
-          offset < bytes.size
-          && liveAudioActive.get()
-          && playbackStarted
-          && playbackSampleRate
-            == sampleRate
-        ) {
-          val written =
-            try {
-              track.write(
-                bytes,
-                offset,
-                bytes.size - offset,
-                AudioTrack.WRITE_BLOCKING
-              )
-            } catch (_: Throwable) {
-              break
-            }
-
-          if (written <= 0) {
-            break
+        is PlaybackCommand.AudioChunk -> {
+          if (!liveAudioActive.get() || command.epoch != playbackEpoch.get()) {
+            continue
           }
 
-          offset += written
+          if (currentSampleRate != 0 && currentSampleRate != command.sampleRate) {
+            resetState()
+          }
+          currentSampleRate = command.sampleRate
+
+          if (!playbackStarted) {
+            pendingChunks.add(command.bytes)
+            pendingBytes += command.bytes.size
+
+            val primeBytes = (
+              command.sampleRate
+                * PCM16_BYTES_PER_SAMPLE
+                * PLAYBACK_PRIME_SECONDS
+              ).toInt()
+
+            if (pendingBytes >= primeBytes) {
+              startTrackAndDrainPrimed(command.sampleRate, command.epoch)
+            }
+          } else {
+            val track = ensureTrack(command.sampleRate) ?: continue
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+              track.play()
+            }
+            writeChunk(track, command.bytes, command.epoch)
+          }
+        }
+
+        is PlaybackCommand.FlushTurn -> {
+          if (!liveAudioActive.get() || command.epoch != playbackEpoch.get()) {
+            continue
+          }
+
+          if (!playbackStarted && pendingChunks.isNotEmpty() && currentSampleRate > 0) {
+            startTrackAndDrainPrimed(currentSampleRate, command.epoch)
+          }
+
+          val track = synchronized(trackRefLock) { activeAudioTrack }
+          if (playbackStarted && track != null && currentSampleRate > 0) {
+            val targetHead = headBaselineForTurn + framesWrittenForTurn
+            val drainStartMs = System.currentTimeMillis()
+            val maxDrainMs = max(600L, min(6_000L, (framesWrittenForTurn * 1000L) / currentSampleRate + 500L))
+
+            while (
+              liveAudioActive.get()
+              && playbackEpoch.get() == command.epoch
+              && playbackQueue.isEmpty()
+            ) {
+              val currentHead = (track.playbackHeadPosition.toLong() and 0xffffffffL)
+              if (currentHead + 120L >= targetHead) break
+              if (System.currentTimeMillis() - drainStartMs >= maxDrainMs) break
+              try {
+                Thread.sleep(25L)
+              } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+              }
+            }
+          }
+
+          if (liveAudioActive.get() && playbackEpoch.get() == command.epoch && playbackQueue.isEmpty()) {
+            playbackStarted = false
+            pendingChunks.clear()
+            pendingBytes = 0
+            framesWrittenForTurn = 0L
+            synchronized(trackRefLock) { activeAudioTrack }?.let { t ->
+              headBaselineForTurn = (t.playbackHeadPosition.toLong() and 0xffffffffL)
+            }
+            emitEvent("onLiveAudioState", mapOf("state" to "playback_idle"))
+          }
         }
       }
     }
+
+    resetState()
   }
 
   private fun resetLivePlayback() {
-    synchronized(playbackLock) {
-      resetLivePlaybackLocked()
+    playbackEpoch.incrementAndGet()
+    playbackQueue.clear()
+    synchronized(dspLock) {
+      cellphoneProcessor.reset()
     }
-  }
-
-  private fun resetLivePlaybackLocked() {
-    pendingPlayback.clear()
-    pendingPlaybackBytes = 0
-    playbackStarted = false
-    playbackSampleRate = 0
-
-    resetAudioTrackOnlyLocked()
-  }
-
-  private fun resetAudioTrackOnlyLocked() {
-    val track =
-      audioTrack
-
-    audioTrack = null
-
-    if (track != null) {
-      runCatching {
-        track.pause()
-      }
-
-      runCatching {
-        track.flush()
-      }
-
-      runCatching {
-        track.stop()
-      }
-
-      runCatching {
-        track.release()
+    synchronized(trackRefLock) {
+      activeAudioTrack?.let { track ->
+        runCatching { track.pause() }
+        runCatching { track.flush() }
       }
     }
+    playbackQueue.offer(PlaybackCommand.Reset)
   }
 
   private fun stopLiveAudioInternal(
@@ -632,25 +924,22 @@ class ForefeltSpeechModule : Module() {
   ) {
     liveAudioActive.set(false)
     liveMuted = false
+    liveProximityEnabled = false
+    liveCellphoneEffect = false
 
-    val record =
-      audioRecord
+    releaseProximityWakeLock()
 
+    val record = audioRecord
     audioRecord = null
 
-    runCatching {
-      record?.stop()
-    }
+    runCatching { record?.stop() }
+    runCatching { record?.release() }
 
-    runCatching {
-      record?.release()
-    }
-
-    runCatching {
-      acousticEchoCanceler?.release()
-    }
-
+    runCatching { acousticEchoCanceler?.release() }
     acousticEchoCanceler = null
+
+    runCatching { noiseSuppressor?.release() }
+    noiseSuppressor = null
 
     captureThread?.interrupt()
     captureThread = null
@@ -673,22 +962,169 @@ class ForefeltSpeechModule : Module() {
       ) as AudioManager
 
     if (previousAudioMode == null) {
-      previousAudioMode =
-        manager.mode
+      previousAudioMode = manager.mode
     }
 
     if (previousSpeakerphoneOn == null) {
       @Suppress("DEPRECATION")
-      previousSpeakerphoneOn =
-        manager.isSpeakerphoneOn
+      previousSpeakerphoneOn = manager.isSpeakerphoneOn
     }
 
-    manager.mode =
-      AudioManager.MODE_IN_COMMUNICATION
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        .setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        )
+        .build()
+      audioFocusRequest = focusRequest
+      runCatching { manager.requestAudioFocus(focusRequest) }
+    }
+
+    manager.mode = AudioManager.MODE_IN_COMMUNICATION
+    applyCommunicationRoute(liveSpeakerOn)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      unregisterAudioDeviceCallback(manager)
+      val callback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+          if (!liveAudioActive.get()) return
+          if (!liveSpeakerOn) {
+            applyCommunicationRoute(false)
+          }
+          updateProximityMonitoring()
+          emitCurrentRoute()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+          if (!liveAudioActive.get()) return
+          applyCommunicationRoute(liveSpeakerOn)
+          updateProximityMonitoring()
+          emitCurrentRoute()
+        }
+      }
+      audioDeviceCallback = callback
+      runCatching {
+        manager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+      }
+    }
+  }
+
+  private fun applyCommunicationRoute(speakerOn: Boolean) {
+    val manager =
+      context.getSystemService(
+        Context.AUDIO_SERVICE
+      ) as AudioManager
+
+    var resolved = if (speakerOn) "speaker" else "earpiece"
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val devices = manager.availableCommunicationDevices
+      val target = if (speakerOn) {
+        devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+      } else {
+        devices.firstOrNull {
+          it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+            || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+      }
+
+      if (target != null) {
+        resolved = when (target.type) {
+          AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+          AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+          AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth"
+          AudioDeviceInfo.TYPE_WIRED_HEADSET,
+          AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+          AudioDeviceInfo.TYPE_USB_HEADSET -> "headphones"
+          else -> "earpiece"
+        }
+        runCatching { manager.setCommunicationDevice(target) }
+      } else {
+        runCatching { manager.clearCommunicationDevice() }
+      }
+    }
+
+    liveResolvedRoute = resolved
 
     @Suppress("DEPRECATION")
-    run {
-      manager.isSpeakerphoneOn = true
+    runCatching {
+      manager.isSpeakerphoneOn = speakerOn
+    }
+  }
+
+  private fun currentRouteInfo(): Pair<Boolean, String> {
+    return Pair(liveSpeakerOn, liveResolvedRoute)
+  }
+
+  private fun emitCurrentRoute() {
+    val (speakerOn, route) = currentRouteInfo()
+    emitEvent(
+      "onLiveAudioRouteChange",
+      mapOf(
+        "speakerOn" to speakerOn,
+        "route" to route
+      )
+    )
+  }
+
+  @SuppressLint("WakelockTimeout")
+  private fun updateProximityMonitoring() {
+    val (_, route) = currentRouteInfo()
+    val shouldMonitor =
+      liveAudioActive.get() && liveProximityEnabled && !liveSpeakerOn && route == "earpiece"
+
+    synchronized(proximityLock) {
+      if (shouldMonitor) {
+        val existing = proximityWakeLock
+        if (existing != null && existing.isHeld) {
+          return
+        }
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        if (powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+          runCatching {
+            val wakeLock = powerManager.newWakeLock(
+              PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,
+              "Forefelt:VoiceCallProximity"
+            )
+            wakeLock.setReferenceCounted(false)
+            wakeLock.acquire(30 * 60 * 1000L)
+            proximityWakeLock = wakeLock
+          }
+        }
+      } else {
+        releaseProximityWakeLockLocked()
+      }
+    }
+  }
+
+  private fun releaseProximityWakeLock() {
+    synchronized(proximityLock) {
+      releaseProximityWakeLockLocked()
+    }
+  }
+
+  private fun releaseProximityWakeLockLocked() {
+    proximityWakeLock?.let { lock ->
+      runCatching {
+        if (lock.isHeld) {
+          lock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
+        }
+      }
+    }
+    proximityWakeLock = null
+  }
+
+  private fun unregisterAudioDeviceCallback(manager: AudioManager) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      audioDeviceCallback?.let { callback ->
+        runCatching { manager.unregisterAudioDeviceCallback(callback) }
+      }
+      audioDeviceCallback = null
     }
   }
 
@@ -698,17 +1134,26 @@ class ForefeltSpeechModule : Module() {
         Context.AUDIO_SERVICE
       ) as AudioManager
 
+    unregisterAudioDeviceCallback(manager)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      runCatching { manager.clearCommunicationDevice() }
+    }
+
     previousAudioMode?.let {
-      runCatching {
-        manager.mode = it
-      }
+      runCatching { manager.mode = it }
     }
 
     previousSpeakerphoneOn?.let {
       @Suppress("DEPRECATION")
-      runCatching {
-        manager.isSpeakerphoneOn = it
+      runCatching { manager.isSpeakerphoneOn = it }
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      audioFocusRequest?.let { req ->
+        runCatching { manager.abandonAudioFocusRequest(req) }
       }
+      audioFocusRequest = null
     }
 
     previousAudioMode = null
@@ -726,16 +1171,9 @@ class ForefeltSpeechModule : Module() {
   }
 
   companion object {
-    private const val CAPTURE_SAMPLE_RATE =
-      16_000
-
-    private const val CAPTURE_FRAME_SAMPLES =
-      640
-
-    private const val PCM16_BYTES_PER_SAMPLE =
-      2
-
-    private const val PLAYBACK_PRIME_SECONDS =
-      0.12
+    private const val CAPTURE_SAMPLE_RATE = 16_000
+    private const val CAPTURE_FRAME_SAMPLES = 640
+    private const val PCM16_BYTES_PER_SAMPLE = 2
+    private const val PLAYBACK_PRIME_SECONDS = 0.12
   }
 }

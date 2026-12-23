@@ -1,11 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import type { LiveAudioRoute } from '../../../../modules/forefelt-speech';
+import { useUserProfileState } from '@/features/auth/user-profile-provider';
 import { useRehearsal } from '@/features/rehearsal/rehearsal-provider';
 import { GeminiLiveSession } from '@/features/rehearsal/services/gemini-live';
 import type { RehearsalTurn } from '@/features/rehearsal/model';
 import type { RehearsalMode } from '@/features/visual-rehearsal/types';
 import { analytics } from '@/services/analytics';
+
+function extractFirstName(displayName: string | null | undefined): string | null {
+  const cleaned = displayName?.trim();
+  if (!cleaned) return null;
+  const firstWord = cleaned.split(/\s+/u)[0]?.trim() ?? '';
+  return firstWord.length > 0 ? firstWord : null;
+}
+
+// Tell the AI to lock in and speak first with the user name so the call never starts with dead air
+function buildRehearsalOpeningPrompt(userFirstName: string | null): string {
+  if (userFirstName) {
+    return [
+      'Begin the rehearsal right now in character.',
+      'Speak first immediately without waiting.',
+      `Open the conversation with one short, natural line that addresses ${userFirstName} by name and fits the situation.`,
+      'Stay fully in character and do not mention the simulation.',
+    ].join(' ');
+  }
+
+  return [
+    'Begin the rehearsal right now in character.',
+    'Speak first immediately without waiting.',
+    'Open the conversation with one short, natural line that fits the situation.',
+    'Stay fully in character and do not invent a name for the human.',
+  ].join(' ');
+}
 
 export type LiveSessionState =
   | 'connecting'
@@ -34,13 +62,23 @@ export function useLiveRehearsalSession({
   onStateChange?: (state: LiveSessionState) => void;
   onTurnsObserved?: (turns: RehearsalTurn[]) => void;
 }) {
+  const isVoiceCall = mode === 'voice';
   const { takeLiveToken, setTurns } = useRehearsal();
+  const { state: userProfileState } = useUserProfileState();
+  const userFirstNameRef = useRef<string | null>(
+    extractFirstName(userProfileState.displayName),
+  );
   const [provisioning] = useState(() => takeLiveToken());
   const [stageTrace, setStageTrace] = useState('Initializing');
   const [sessionState, setSessionState] = useState<LiveSessionState>(
     provisioning ? 'connecting' : 'ended',
   );
   const [muted, setMuted] = useState(false);
+  const [speakerOn, setSpeakerOn] = useState(!isVoiceCall);
+  const [audioRoute, setAudioRoute] = useState<LiveAudioRoute>(
+    isVoiceCall ? 'earpiece' : 'speaker',
+  );
+  const [actorAudioLevel, setActorAudioLevel] = useState(0);
   const [ending, setEnding] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
@@ -76,21 +114,47 @@ export function useLiveRehearsalSession({
   ]);
 
   useEffect(() => {
+    userFirstNameRef.current = extractFirstName(userProfileState.displayName);
+  }, [userProfileState.displayName]);
+
+  useEffect(() => {
     if (!provisioning || !enabled) return;
 
     const session = new GeminiLiveSession(provisioning, {
+      openingPrompt: buildRehearsalOpeningPrompt(userFirstNameRef.current),
+      audioOptions: isVoiceCall
+        ? {
+            initialRoute: 'earpiece',
+            cellphoneEffect: true,
+            proximitySensor: true,
+          }
+        : {
+            initialRoute: 'speaker',
+            cellphoneEffect: false,
+            proximitySensor: false,
+          },
       onState: (state) => {
         setSessionState(state);
+        if (state !== 'speaking') {
+          setActorAudioLevel(0);
+        }
         visualCallbacks.current.onStateChange?.(state);
       },
       onTurns: (nextTurns) => {
         setTurns(nextTurns);
         visualCallbacks.current.onTurnsObserved?.(nextTurns);
       },
-      onActorAudioLevel: (level) => visualCallbacks.current.onActorAudioLevel?.(level),
+      onActorAudioLevel: (level) => {
+        setActorAudioLevel(level);
+        visualCallbacks.current.onActorAudioLevel?.(level);
+      },
       onActorAudioChunk: (audio) => visualCallbacks.current.onActorAudioChunk?.(audio) ?? false,
       onActorInterrupted: () => visualCallbacks.current.onActorInterrupted?.(),
       onActorTurnComplete: () => visualCallbacks.current.onActorTurnComplete?.(),
+      onAudioRouteChange: (info) => {
+        setSpeakerOn(info.speakerOn);
+        setAudioRoute(info.route);
+      },
       onError: setError,
       onStageTrace: setStageTrace,
     });
@@ -111,7 +175,7 @@ export function useLiveRehearsalSession({
       sessionRef.current = null;
       void session.end();
     };
-  }, [enabled, mode, provisioning, setTurns]);
+  }, [enabled, isVoiceCall, mode, provisioning, setTurns]);
 
   useEffect(() => {
     if (sessionState === 'connecting' || sessionState === 'ended') return;
@@ -138,6 +202,22 @@ export function useLiveRehearsalSession({
     });
   }, [muted]);
 
+  const toggleSpeaker = useCallback(async () => {
+    const next = !speakerOn;
+    setSpeakerOn(next);
+    setAudioRoute(next ? 'speaker' : 'earpiece');
+    try {
+      const actual = await sessionRef.current?.setSpeaker(next);
+      if (typeof actual === 'boolean') {
+        setSpeakerOn(actual);
+      }
+    } catch {
+      setSpeakerOn(!next);
+      setAudioRoute(!next ? 'speaker' : 'earpiece');
+      setError('Speaker could not be changed.');
+    }
+  }, [speakerOn]);
+
   const end = useCallback(async () => {
     if (ending) return null;
     setEnding(true);
@@ -148,10 +228,12 @@ export function useLiveRehearsalSession({
     return completedTurns ?? null;
   }, [ending, mode, seconds, setTurns]);
 
-  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 
   return {
+    actorAudioLevel,
     appState,
+    audioRoute,
     end,
     ending,
     error,
@@ -159,8 +241,10 @@ export function useLiveRehearsalSession({
     provisioningAvailable: Boolean(provisioning),
     seconds,
     sessionState,
+    speakerOn,
     stageTrace,
     time,
     toggleMute,
+    toggleSpeaker,
   };
 }

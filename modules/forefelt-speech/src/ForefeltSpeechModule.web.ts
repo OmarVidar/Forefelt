@@ -1,6 +1,10 @@
 import { NativeModule } from 'expo';
 
-import type { ForefeltSpeechEvents, SpeechPermissionResult } from './ForefeltSpeech.types';
+import type {
+  ForefeltSpeechEvents,
+  LiveAudioStartOptions,
+  SpeechPermissionResult,
+} from './ForefeltSpeech.types';
 
 class ForefeltSpeechWebModule extends NativeModule<ForefeltSpeechEvents> {
   async requestPermissionsAsync(): Promise<SpeechPermissionResult> {
@@ -19,13 +23,21 @@ class ForefeltSpeechWebModule extends NativeModule<ForefeltSpeechEvents> {
 
   async cancelAsync(): Promise<void> {}
 
-  async startLiveAudioAsync(): Promise<void> {
-    throw new Error('Realtime rehearsal audio is available in the iOS app.');
+  async startLiveAudioAsync(_options?: LiveAudioStartOptions): Promise<void> {
+    throw new Error('Realtime rehearsal audio is available in the mobile app.');
   }
 
   async setLiveMutedAsync(): Promise<void> {}
 
+  async setLiveSpeakerAsync(enabled: boolean): Promise<boolean> {
+    return enabled;
+  }
+
+  async setLiveCellphoneEffectAsync(): Promise<void> {}
+
   async playLiveAudioAsync(): Promise<void> {}
+
+  async flushLivePlaybackAsync(): Promise<void> {}
 
   async stopLivePlaybackAsync(): Promise<void> {}
 
