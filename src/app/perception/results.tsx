@@ -1,110 +1,170 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  AppState,
+  Keyboard,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../modules/forefelt-speech';
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
-import { layout, opacity, radius, space, type } from '@/design/tokens';
+import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { useEntrySession } from '@/features/auth/entry-session-provider';
 import {
   AskActionSheet,
   type AskActionSheetTarget,
 } from '@/features/perception/components/ask-action-sheet';
-import { HumanSignalState } from '@/features/perception/components/human-signal-state';
 import { VoiceNotePlayer } from '@/features/perception/components/voice-note-player';
-import { SocialPhotoPair } from '@/features/social/components/social-photo-pair';
 import type {
+  LocalPerceptionVoiceNote,
   MyAskStatusAction,
   PerceptionResponseNote,
   PerceptionResult,
   PerceptionVoiceNote,
 } from '@/features/perception/model';
 import {
-  askStatusLabel,
   deleteMyAsk,
   setMyAskStatus,
 } from '@/features/perception/my-asks-service';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
-import { audienceDisplayName, resultOptionDisplayName } from '@/features/perception/presentation';
-import { buildPerceptionRehearsalHandoff } from '@/features/perception/rehearsal-handoff';
-import { perceptionSignal } from '@/features/perception/result-signal';
 import {
+  resultOptionDisplayName,
+  verbatimAskText,
+} from '@/features/perception/presentation';
+import {
+  deleteLocalVoiceNote,
   fetchAskVoiceNote,
   fetchPerceptionResultNotes,
   isVoiceNoteFallbackText,
 } from '@/features/perception/voice-note-service';
-import { useSituationDraft } from '@/features/situation/situation-draft-provider';
+import { CommentRow } from '@/features/social/components/comment-row';
+import {
+  CommentComposerBar,
+  type CommentComposerBarHandle,
+} from '@/features/social/components/comments-sheet';
+import { SocialPhotoPair } from '@/features/social/components/social-photo-pair';
+import { TakersAvatarStack } from '@/features/social/components/takers-avatar-stack';
+import type { SocialAskDetail, SocialComment } from '@/features/social/model';
+import {
+  addAskComment,
+  fetchAskComments,
+  fetchAskSocialDetail,
+  toggleAskLike,
+  toggleCommentLike,
+} from '@/features/social/social-service';
 import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
-import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
 import { forefeltApi } from '@/services/forefelt-api';
 
 export default function PerceptionResultsScreen() {
-  const { colors } = useForefeltTheme();
+  const { colors, isDark } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
+  const keyboard = useReanimatedKeyboardAnimation();
+  const { user } = useEntrySession();
+  const currentUserId = user?.id ?? null;
   const { testId } = useLocalSearchParams<{ testId?: string }>();
   const { begin } = usePerceptionDraft();
-  const { setText: setSituationText } = useSituationDraft();
+
   const [result, setResult] = useState<PerceptionResult | null>(null);
-  const [parentResult, setParentResult] = useState<PerceptionResult | null>(null);
+  const [socialDetail, setSocialDetail] = useState<SocialAskDetail | null>(null);
   const [askVoiceNote, setAskVoiceNote] = useState<PerceptionVoiceNote | null>(null);
-  const [notes, setNotes] = useState<PerceptionResponseNote[]>([]);
+  const [comments, setComments] = useState<SocialComment[]>([]);
+  const [legacyNotes, setLegacyNotes] = useState<PerceptionResponseNote[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [outcomeOpen, setOutcomeOpen] = useState(false);
-  const [savingOutcome, setSavingOutcome] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<MyAskStatusAction | 'delete' | null>(null);
   const [screenFocused, setScreenFocused] = useState(true);
+  const [commentText, setCommentText] = useState('');
+  const [commentVoice, setCommentVoice] = useState<LocalPerceptionVoiceNote | null>(null);
+  const [replyTo, setReplyTo] = useState<SocialComment | null>(null);
+  const [sendingComment, setSendingComment] = useState(false);
+
   const previousSampleSize = useRef<number | null>(null);
+  const likingPostRef = useRef(false);
+  const likingCommentIdsRef = useRef(new Set<string>());
+  const composerRef = useRef<CommentComposerBarHandle>(null);
 
-  const load = useCallback(async (quiet = false, showRefresh = false) => {
-    if (!testId) {
-      setError('That ask could not be found.');
-      setLoading(false);
-      return;
-    }
-    if (!quiet) {
-      setLoading(true);
-      setError(null);
-    }
-    if (showRefresh) setRefreshing(true);
-    try {
-      const [value, fetchedAskVoice, fetchedNotes] = await Promise.all([
-        forefeltApi.perceptionResults(testId),
-        fetchAskVoiceNote(testId),
-        fetchPerceptionResultNotes(testId),
-      ]);
-      setResult(value);
-      setAskVoiceNote(fetchedAskVoice);
-      setNotes(fetchedNotes);
-      if (!quiet) {
-        setParentResult(
-          value.parentTestId
-            ? await forefeltApi.perceptionResults(value.parentTestId).catch(() => null)
-            : null,
-        );
-      }
-      if (!quiet) analytics.track('result_viewed', { sample_size: value.sampleSize, status: value.status });
-    } catch {
-      if (!quiet) setError('Couldn’t load these results. Try again.');
-    } finally {
-      if (!quiet) setLoading(false);
-      if (showRefresh) setRefreshing(false);
-    }
-  }, [testId]);
-
-  useFocusEffect(useCallback(() => {
-    setScreenFocused(true);
-    void load();
-    return () => {
-      setScreenFocused(false);
-      void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+  const restingBottom = Math.max(insets.bottom, 12);
+  const keyboardOffsetStyle = useAnimatedStyle(() => ({
+    paddingBottom: Math.max(0, -keyboard.height.value),
+  }));
+  const dockSafePaddingStyle = useAnimatedStyle(() => {
+    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
+    return {
+      paddingBottom: 8 + Math.max(0, restingBottom - 8) * (1 - progress),
     };
-  }, [load]));
+  }, [restingBottom]);
+
+  const load = useCallback(
+    async (quiet = false, showRefresh = false) => {
+      if (!testId) {
+        setError('That ask could not be found.');
+        setLoading(false);
+        return;
+      }
+      if (!quiet) {
+        setLoading(true);
+        setError(null);
+      }
+      if (showRefresh) setRefreshing(true);
+      try {
+        const [value, fetchedSocial, fetchedAskVoice, fetchedComments, fetchedNotes] =
+          await Promise.all([
+            forefeltApi.perceptionResults(testId),
+            fetchAskSocialDetail(testId),
+            fetchAskVoiceNote(testId),
+            fetchAskComments(testId, 60),
+            fetchPerceptionResultNotes(testId),
+          ]);
+        setResult(value);
+        if (fetchedSocial) setSocialDetail(fetchedSocial);
+        setAskVoiceNote(fetchedAskVoice);
+        setComments(fetchedComments);
+        setLegacyNotes(fetchedNotes);
+        if (!quiet) {
+          analytics.track('result_viewed', {
+            sample_size: value.sampleSize,
+            status: value.status,
+          });
+        }
+      } catch {
+        if (!quiet) setError('Couldn’t load this ask. Try again.');
+      } finally {
+        if (!quiet) setLoading(false);
+        if (showRefresh) setRefreshing(false);
+      }
+    },
+    [testId],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      setScreenFocused(true);
+      void load();
+      return () => {
+        setScreenFocused(false);
+        composerRef.current?.cancelActiveRecording();
+        void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+      };
+    }, [load]),
+  );
 
   const isCollecting = result?.status === 'collecting';
   useEffect(() => {
@@ -122,8 +182,6 @@ export default function PerceptionResultsScreen() {
     else if (previous !== null && previous < 3 && result.sampleSize >= 3) transitionHaptic();
     previousSampleSize.current = result.sampleSize;
   }, [result]);
-
-  const signal = useMemo(() => result ? perceptionSignal(result) : null, [result]);
 
   const revise = () => {
     if (!result) return;
@@ -145,11 +203,11 @@ export default function PerceptionResultsScreen() {
     setError(null);
     try {
       const updated = await setMyAskStatus(result.id, action);
-      setResult((current) => (
+      setResult((current) =>
         current
           ? { ...current, status: updated.status, completedAt: updated.completedAt }
-          : current
-      ));
+          : current,
+      );
       confirmationHaptic();
       setActionsOpen(false);
     } catch (caught) {
@@ -181,70 +239,236 @@ export default function PerceptionResultsScreen() {
     }
   };
 
+  const handleTogglePostLike = useCallback(async () => {
+    if (!result || likingPostRef.current) return;
+    likingPostRef.current = true;
+    const prevLiked = socialDetail?.likedByMe ?? false;
+    const prevCount = socialDetail?.likesCount ?? 0;
+
+    setSocialDetail((prev) =>
+      prev
+        ? {
+            ...prev,
+            likedByMe: !prevLiked,
+            likesCount: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
+          }
+        : prev,
+    );
+
+    try {
+      const updated = await toggleAskLike(result.id);
+      setSocialDetail((prev) =>
+        prev ? { ...prev, likedByMe: updated.liked, likesCount: updated.likesCount } : prev,
+      );
+    } catch {
+      setSocialDetail((prev) =>
+        prev ? { ...prev, likedByMe: prevLiked, likesCount: prevCount } : prev,
+      );
+    } finally {
+      likingPostRef.current = false;
+    }
+  }, [result, socialDetail]);
+
+  const handleToggleCommentLike = useCallback(async (target: SocialComment) => {
+    if (!target.canLike || likingCommentIdsRef.current.has(target.id)) return;
+    likingCommentIdsRef.current.add(target.id);
+    const prevLiked = target.likedByMe;
+    const prevCount = target.likesCount;
+
+    setComments((prev) =>
+      prev.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              likedByMe: !prevLiked,
+              likesCount: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
+            }
+          : item,
+      ),
+    );
+
+    try {
+      const updated = await toggleCommentLike(target.id);
+      setComments((prev) =>
+        prev.map((item) =>
+          item.id === target.id
+            ? { ...item, likedByMe: updated.liked, likesCount: updated.likesCount }
+            : item,
+        ),
+      );
+    } catch {
+      setComments((prev) =>
+        prev.map((item) =>
+          item.id === target.id
+            ? { ...item, likedByMe: prevLiked, likesCount: prevCount }
+            : item,
+        ),
+      );
+    } finally {
+      likingCommentIdsRef.current.delete(target.id);
+    }
+  }, []);
+
+  const handleCommentMore = useCallback(
+    (comment: SocialComment) => {
+      const actions: Parameters<typeof Alert.alert>[2] = [
+        {
+          text: `Reply to ${comment.author.displayName}`,
+          onPress: () => {
+            setReplyTo(comment);
+            composerRef.current?.focus();
+          },
+        },
+      ];
+      if (comment.canLike) {
+        actions.push({
+          text: comment.likedByMe ? 'Unlike comment' : 'Like comment',
+          onPress: () => void handleToggleCommentLike(comment),
+        });
+      }
+      actions.push({ text: 'Cancel', style: 'cancel' });
+      Alert.alert(comment.author.displayName, comment.body ?? 'Voice comment', actions);
+    },
+    [handleToggleCommentLike],
+  );
+
+  const handleSubmitComment = useCallback(async () => {
+    if (!result || !currentUserId || sendingComment) return;
+    const cleanText = commentText.trim();
+    const attachedVoice = commentVoice;
+    if (!cleanText && !attachedVoice) return;
+    Keyboard.dismiss();
+    setSendingComment(true);
+    setError(null);
+    try {
+      const added = await addAskComment({
+        userId: currentUserId,
+        testId: result.id,
+        body: cleanText || null,
+        parentCommentId: replyTo?.id ?? null,
+        voiceNote: attachedVoice,
+      });
+      if (attachedVoice) deleteLocalVoiceNote(attachedVoice.uri);
+      setCommentText('');
+      setCommentVoice(null);
+      setReplyTo(null);
+      setComments((prev) => [...prev, added.comment]);
+      setSocialDetail((prev) =>
+        prev ? { ...prev, commentsCount: added.commentsCount } : prev,
+      );
+      confirmationHaptic();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Comment couldn’t post.');
+    } finally {
+      setSendingComment(false);
+    }
+  }, [commentText, commentVoice, currentUserId, replyTo, result, sendingComment]);
+
+  const askHeadline = useMemo(() => {
+    if (!result) return '';
+    return (
+      verbatimAskText({
+        contentA: result.contentA,
+        question: result.question,
+        mediaCount: result.media.length,
+        hasVoiceNote: Boolean(askVoiceNote?.url),
+        voiceOnlyLabel: 'Voice note',
+      }) ?? 'My ask'
+    );
+  }, [askVoiceNote?.url, result]);
+
+  const handleShare = useCallback(async () => {
+    selectionHaptic();
+    try {
+      await Share.share({
+        message: askHeadline ? `Help me decide on Forefelt: ${askHeadline}` : 'Help me decide on Forefelt.',
+      });
+    } catch {
+      // Ignore user-cancelled share sheet.
+    }
+  }, [askHeadline]);
+
+  const mergedComments = useMemo<SocialComment[]>(() => {
+    const existingIds = new Set(comments.map((c) => c.id));
+    const convertedNotes: SocialComment[] = legacyNotes
+      .filter((note) => !existingIds.has(note.id) && (note.noteText || note.url))
+      .map((note) => ({
+        id: note.id,
+        testId: result?.id ?? '',
+        parentCommentId: null,
+        body: note.noteText,
+        objectPath: note.objectPath,
+        mimeType: note.mimeType,
+        byteSize: note.byteSize,
+        durationMs: note.durationMs,
+        waveform: note.waveform,
+        likesCount: 0,
+        likedByMe: false,
+        canLike: false,
+        createdAt: note.createdAt,
+        author: {
+          userId: null,
+          displayName: 'Member',
+          username: null,
+          avatarUrl: null,
+          isAnonymous: true,
+          isMe: false,
+          isFollowing: false,
+        },
+        url: note.url,
+      }));
+    return [...comments, ...convertedNotes];
+  }, [comments, legacyNotes, result?.id]);
+
   const sheetTarget = useMemo<AskActionSheetTarget | null>(() => {
     if (!result || !actionsOpen) return null;
     return {
       id: result.id,
-      question: result.question,
+      question: askHeadline || 'My ask',
       displayContext: result.displayContext,
       status: result.status,
       sampleSize: result.sampleSize,
       targetResponseCount: result.targetResponseCount,
-      notesCount: notes.length,
+      notesCount: mergedComments.length,
       hasVoiceNote: Boolean(askVoiceNote?.url),
       thumbnailUrl: result.media[0]?.url,
     };
-  }, [actionsOpen, askVoiceNote, notes.length, result]);
-
-  const rehearse = () => {
-    if (!result || !signal) return;
-    transitionHaptic();
-    setSituationText(buildPerceptionRehearsalHandoff(result));
-    analytics.track('rehearsal_started_from_result', { sample_size: result.sampleSize });
-    router.push('/situation/review');
-  };
-
-  const saveOutcome = async (outcome: 'better_than_expected' | 'about_as_expected' | 'worse_than_expected') => {
-    if (!result || savingOutcome) return;
-    setSavingOutcome(true);
-    try {
-      await forefeltApi.recordPerceptionOutcome(result.id, outcome);
-      setResult({ ...result, outcome });
-      setOutcomeOpen(false);
-      analytics.track('real_world_action_completed', { outcome });
-    } catch {
-      setError('Couldn’t save what happened. Try again.');
-    } finally {
-      setSavingOutcome(false);
-    }
-  };
+  }, [actionsOpen, askHeadline, askVoiceNote, mergedComments.length, result]);
 
   if (loading && !result) {
     return (
-      <Screen contentStyle={styles.screen}>
-        <BackButton onPress={() => router.back()} />
-        <View style={styles.center}><Text style={[styles.stateTitle, { color: colors.text }]}>Reading the signal</Text></View>
+      <Screen edges={['top', 'left', 'right']}>
+        <View style={styles.topBar}>
+          <BackButton onPress={() => router.back()} />
+          <Text style={[styles.topTitle, { color: colors.text }]}>My ask</Text>
+          <View style={styles.topRightSpacer} />
+        </View>
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.textSecondary} />
+        </View>
       </Screen>
     );
   }
 
   if (!result) {
     return (
-      <Screen contentStyle={styles.screen}>
-        <BackButton onPress={() => router.back()} />
+      <Screen edges={['top', 'left', 'right']}>
+        <View style={styles.topBar}>
+          <BackButton onPress={() => router.back()} />
+          <Text style={[styles.topTitle, { color: colors.text }]}>My ask</Text>
+          <View style={styles.topRightSpacer} />
+        </View>
         <View style={styles.center}>
-          <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load this result.</Text>
+          <Text style={[styles.stateTitle, { color: colors.text }]}>Couldn’t load this ask.</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>{error}</Text>
-          <Button label="Try again" onPress={() => void load()} variant="secondary" showArrow={false} />
+          <Button label="Try again" onPress={() => void load()} showArrow={false} variant="secondary" />
         </View>
       </Screen>
     );
   }
 
-  const mediaQuestion = /^photo [ab]$/iu.test(result.contentA.trim())
-    ? null
-    : result.contentA;
-  const hasAnySignal = result.sampleSize > 0 || notes.length > 0;
+  const takesCount = socialDetail?.takesCount ?? result.sampleSize;
+  const likedByMe = socialDetail?.likedByMe ?? false;
   const hideFallbackAskedCard = Boolean(
     askVoiceNote?.url
     && result.media.length === 0
@@ -254,256 +478,245 @@ export default function PerceptionResultsScreen() {
 
   return (
     <Screen edges={['top', 'left', 'right']}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        contentInsetAdjustmentBehavior="never"
-        refreshControl={(
-          <RefreshControl
-            onRefresh={() => void load(true, true)}
-            refreshing={refreshing}
-            tintColor={colors.text}
-          />
-        )}
-        showsVerticalScrollIndicator={false}>
+      <Animated.View style={[styles.flex, keyboardOffsetStyle]}>
         <View style={styles.topBar}>
           <BackButton onPress={() => router.back()} />
-          <View style={styles.topBarRight}>
+          <Text style={[styles.topTitle, { color: colors.text }]}>My ask</Text>
+          <Pressable
+            accessibilityLabel="Manage this ask"
+            accessibilityRole="button"
+            onPress={() => {
+              selectionHaptic();
+              setActionsOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.moreButton,
+              {
+                backgroundColor: isDark ? '#181817' : colors.surface,
+                borderColor: isDark ? 'rgba(255,255,255,0.10)' : colors.border,
+              },
+              pressed && styles.pressed,
+            ]}>
+            <ForefeltIcon color={colors.text} name={icons.more} size={18} />
+          </Pressable>
+        </View>
+
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          contentInsetAdjustmentBehavior="never"
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              onRefresh={() => void load(true, true)}
+              refreshing={refreshing}
+              tintColor={colors.text}
+            />
+          }
+          showsVerticalScrollIndicator={false}>
+          {result.status === 'cancelled' ? (
             <View
               style={[
-                styles.statusBadge,
-                {
-                  backgroundColor: result.status === 'collecting' ? colors.inverse : colors.surface,
-                  borderColor: result.status === 'collecting' ? colors.inverse : colors.border,
-                },
-              ]}>
-              <Text
-                style={[
-                  styles.statusBadgeText,
-                  {
-                    color: result.status === 'collecting'
-                      ? colors.inverseText
-                      : colors.textSecondary,
-                  },
-                ]}>
-                {askStatusLabel(result.status)}
-              </Text>
-            </View>
-            <Pressable
-              accessibilityLabel="Manage this ask"
-              accessibilityRole="button"
-              onPress={() => {
-                selectionHaptic();
-                setActionsOpen(true);
-              }}
-              style={({ pressed }) => [
-                styles.moreButton,
+                styles.pausedBanner,
                 { backgroundColor: colors.surface, borderColor: colors.border },
-                pressed && styles.pressed,
               ]}>
-              <ForefeltIcon color={colors.text} name={icons.more} size={18} />
-            </Pressable>
-          </View>
-        </View>
-
-        {result.status === 'cancelled' ? (
-          <View
-            style={[
-              styles.pausedBanner,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={styles.pausedBannerCopy}>
-              <Text style={[styles.pausedBannerTitle, { color: colors.text }]}>
-                Collecting is paused
-              </Text>
-              <Text style={[styles.pausedBannerBody, { color: colors.textSecondary }]}>
-                This ask is hidden from the queue until you resume it.
-              </Text>
-            </View>
-            {result.sampleSize < result.targetResponseCount ? (
-              <Pressable
-                accessibilityRole="button"
-                disabled={busyAction !== null}
-                onPress={() => {
-                  selectionHaptic();
-                  void handleChangeStatus('resume');
-                }}
-                style={({ pressed }) => [
-                  styles.resumePill,
-                  { backgroundColor: colors.inverse },
-                  pressed && styles.pressed,
-                ]}>
-                <Text style={[styles.resumePillLabel, { color: colors.inverseText }]}>Resume</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : null}
-
-        <Reveal style={styles.hero}>
-          <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>
-            {hasAnySignal ? 'HERE’S THE READ.' : 'OUT THERE'}
-          </Text>
-          <Text style={[styles.headline, { color: colors.text }]}>{signal?.headline}</Text>
-          <Text accessibilityLiveRegion="polite" style={[styles.sample, { color: colors.textSecondary }]}>{signal?.detail}</Text>
-          <Text style={[styles.audience, { color: colors.textTertiary }]}>With {audienceDisplayName(result.audience)}</Text>
-          {result.media.length > 0 && mediaQuestion ? (
-            <Text style={[styles.decisionQuestion, { color: colors.text }]}>{mediaQuestion}</Text>
-          ) : null}
-        </Reveal>
-
-        {result.media.length > 0 ? (
-          <View style={styles.mediaResult}>
-            <SocialPhotoPair
-              disabled
-              items={result.media.map((item) => ({
-                id: item.id,
-                objectPath: '',
-                option: item.option,
-                width: item.width,
-                height: item.height,
-                url: item.url,
-              }))}
-              results={result.options}
-              resultsRevealed={result.sampleSize > 0 && result.media.length === 2}
-              variant="judge"
-            />
-          </View>
-        ) : null}
-
-        {!hasAnySignal ? (
-          <View style={styles.waitingSignal}>
-            <HumanSignalState variant="waiting" />
-            <Text style={[styles.waitingTrust, { color: colors.textSecondary }]}>Results change only when a real person answers.</Text>
-          </View>
-        ) : result.sampleSize > 0 && (result.media.length !== 2 || result.testType !== 'ab_choice') ? (
-          <View style={[styles.breakdown, { borderTopColor: colors.hairline }]}>
-            {result.options.map((option) => (
-              <View key={option.id} style={styles.resultRow}>
-                <Text style={[styles.optionLabel, { color: colors.text }]}>
-                  {resultOptionDisplayName(result, option)}
+              <View style={styles.pausedBannerCopy}>
+                <Text style={[styles.pausedBannerTitle, { color: colors.text }]}>
+                  Collecting is paused
                 </Text>
-                <Text style={[styles.optionValue, { color: colors.textSecondary }]}>
-                  {option.percentage}% · {option.count} {option.count === 1 ? 'person' : 'people'}
+                <Text style={[styles.pausedBannerBody, { color: colors.textSecondary }]}>
+                  Hidden from people until you resume.
                 </Text>
               </View>
-            ))}
-          </View>
-        ) : null}
-
-        {notes.length > 0 ? (
-          <View style={[styles.notesSection, { borderTopColor: colors.hairline }]}>
-            <View style={styles.notesHeader}>
-              <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>WHAT PEOPLE SAID</Text>
-              <Text style={[styles.notesCount, { color: colors.textTertiary }]}>
-                {notes.length} {notes.length === 1 ? 'take' : 'takes'}
-              </Text>
+              {result.sampleSize < result.targetResponseCount ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busyAction !== null}
+                  onPress={() => {
+                    selectionHaptic();
+                    void handleChangeStatus('resume');
+                  }}
+                  style={({ pressed }) => [
+                    styles.resumePill,
+                    { backgroundColor: colors.inverse },
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={[styles.resumePillLabel, { color: colors.inverseText }]}>Resume</Text>
+                </Pressable>
+              ) : null}
             </View>
-            <View style={styles.notesList}>
-              {notes.map((note) => {
-                const matchedOption = note.optionId
-                  ? result.options.find((item) => item.id === note.optionId)
-                  : undefined;
-                const optionBadge = matchedOption
-                  ? resultOptionDisplayName(result, matchedOption)
-                  : null;
-                return (
-                  <View
-                    key={note.id}
-                    style={[
-                      styles.noteCard,
-                      { borderColor: colors.border, backgroundColor: colors.surface },
-                    ]}>
-                    {optionBadge ? (
-                      <View
-                        style={[
-                          styles.noteOptionBadge,
-                          { backgroundColor: colors.canvas, borderColor: colors.border },
-                        ]}>
-                        <Text style={[styles.noteOptionLabel, { color: colors.textSecondary }]}>
-                          {optionBadge}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {note.noteText ? (
-                      <Text selectable style={[styles.noteText, { color: colors.text }]}>
-                        {note.noteText}
-                      </Text>
-                    ) : null}
-                    {note.url ? (
-                      <VoiceNotePlayer
-                        durationMs={note.durationMs ?? 0}
-                        id={`result-note-${note.id}`}
-                        uri={note.url}
-                        variant="compact"
-                        waveform={note.waveform}
-                      />
-                    ) : null}
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-        ) : null}
-
-        {parentResult ? (
-          <View style={[styles.comparison, { borderTopColor: colors.hairline, borderBottomColor: colors.hairline }]}>
-            <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>VERSION SHIFT</Text>
-            <VersionSignal label={`Version ${parentResult.versionNumber}`} result={parentResult} />
-            <VersionSignal label={`Version ${result.versionNumber}`} result={result} />
-          </View>
-        ) : null}
-
-        {askVoiceNote?.url ? (
-          <View style={styles.askVoiceCardWrap}>
-            <VoiceNotePlayer
-              durationMs={askVoiceNote.durationMs}
-              eyebrow="YOUR VOICE NOTE"
-              id={`result-ask-${askVoiceNote.id}`}
-              uri={askVoiceNote.url}
-              variant="card"
-              waveform={askVoiceNote.waveform}
-            />
-          </View>
-        ) : null}
-
-        {result.media.length === 0 && !hideFallbackAskedCard ? (
-          <View style={[styles.contentCard, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-            <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>{result.testType === 'ab_choice' ? 'THIS' : 'YOU ASKED'}</Text>
-            <Text style={[styles.content, { color: colors.text }]}>{result.contentA}</Text>
-            {result.contentB ? (
-              <>
-                <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
-                <Text style={[styles.cardLabel, { color: colors.textTertiary }]}>THAT</Text>
-                <Text style={[styles.content, { color: colors.text }]}>{result.contentB}</Text>
-              </>
-            ) : null}
-          </View>
-        ) : null}
-
-        {error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
-
-        <View style={styles.actions}>
-          {result.sampleSize === 0 ? (
-            <Button label="Keep using Forefelt" onPress={() => router.replace('/(tabs)')} variant="quiet" showArrow={false} />
-          ) : (
-            <>
-              {result.sampleSize >= 3 ? <Button label="Practice what happens next" onPress={rehearse} /> : null}
-              <Button label="Try another version" onPress={revise} variant="secondary" showArrow={false} />
-            </>
-          )}
-          {result.sampleSize >= 3 && result.outcome ? (
-            <Text style={[styles.savedOutcome, { color: colors.textSecondary }]}>What happened is saved.</Text>
-          ) : result.sampleSize >= 3 && outcomeOpen ? (
-            <View style={styles.outcomes}>
-              <Text style={[styles.outcomeTitle, { color: colors.text }]}>How did it actually go?</Text>
-              <Button disabled={savingOutcome} label="Better than expected" onPress={() => void saveOutcome('better_than_expected')} variant="secondary" showArrow={false} />
-              <Button disabled={savingOutcome} label="About as expected" onPress={() => void saveOutcome('about_as_expected')} variant="secondary" showArrow={false} />
-              <Button disabled={savingOutcome} label="Worse than expected" onPress={() => void saveOutcome('worse_than_expected')} variant="secondary" showArrow={false} />
-            </View>
-          ) : result.sampleSize >= 3 ? (
-            <Button label="I went with it" onPress={() => setOutcomeOpen(true)} variant="quiet" showArrow={false} />
           ) : null}
-        </View>
-      </ScrollView>
+
+          {askHeadline && !(result.media.length === 0 && result.contentB) ? (
+            <Text selectable style={[styles.question, { color: colors.text }]}>
+              {askHeadline}
+            </Text>
+          ) : null}
+
+          {result.media.length > 0 ? (
+            <View style={styles.mediaWrap}>
+              <SocialPhotoPair
+                disabled
+                items={result.media.map((item) => ({
+                  id: item.id,
+                  objectPath: '',
+                  option: item.option,
+                  width: item.width,
+                  height: item.height,
+                  url: item.url,
+                }))}
+                results={result.options}
+                resultsRevealed={result.media.length === 2}
+                variant="results"
+              />
+            </View>
+          ) : null}
+
+          {askVoiceNote?.url ? (
+            <View style={styles.voiceWrap}>
+              <VoiceNotePlayer
+                durationMs={askVoiceNote.durationMs}
+                id={`result-ask-${askVoiceNote.id}`}
+                uri={askVoiceNote.url}
+                variant="card"
+                waveform={askVoiceNote.waveform}
+              />
+            </View>
+          ) : null}
+
+          {result.media.length === 0 && !hideFallbackAskedCard && result.contentB ? (
+            <View
+              style={[
+                styles.contentCard,
+                { borderColor: colors.border, backgroundColor: colors.elevated },
+              ]}>
+              <Text style={[styles.content, { color: colors.text }]}>{result.contentA}</Text>
+              <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
+              <Text style={[styles.content, { color: colors.text }]}>{result.contentB}</Text>
+            </View>
+          ) : null}
+
+          {result.media.length < 2 && result.options.length > 0 ? (
+            <View style={styles.optionBreakdown}>
+              {result.options.map((option) => (
+                <View
+                  key={option.id}
+                  style={[
+                    styles.optionBarRow,
+                    {
+                      backgroundColor: colors.elevated,
+                      borderColor: colors.border,
+                    },
+                  ]}>
+                  <Text style={[styles.optionLabel, { color: colors.text }]}>
+                    {resultOptionDisplayName(result, option)}
+                  </Text>
+                  <Text style={[styles.optionValue, { color: colors.textSecondary }]}>
+                    {option.percentage}% · {option.count} {option.count === 1 ? 'take' : 'takes'}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          <View style={[styles.engagementRow, { borderBottomColor: colors.hairline }]}>
+            <TakersAvatarStack
+              avatarSize={30}
+              takers={socialDetail?.recentTakers ?? []}
+              takesCount={takesCount}
+            />
+
+            <View style={styles.engagementActions}>
+              <Pressable
+                accessibilityLabel="Add a comment"
+                accessibilityRole="button"
+                hitSlop={10}
+                onPress={() => {
+                  selectionHaptic();
+                  composerRef.current?.focus();
+                }}
+                style={({ pressed }) => [styles.actionIconBtn, pressed && styles.pressed]}>
+                <ForefeltIcon color={colors.text} name={icons.comment} size={21} />
+              </Pressable>
+
+              <Pressable
+                accessibilityLabel={likedByMe ? 'Unlike ask' : 'Like ask'}
+                accessibilityRole="button"
+                hitSlop={10}
+                onPress={() => {
+                  selectionHaptic();
+                  void handleTogglePostLike();
+                }}
+                style={({ pressed }) => [styles.actionIconBtn, pressed && styles.pressed]}>
+                <ForefeltIcon
+                  color={likedByMe ? colors.accent : colors.text}
+                  name={likedByMe ? icons.heartFilled : icons.heart}
+                  size={21}
+                />
+              </Pressable>
+
+              <Pressable
+                accessibilityLabel="Share ask"
+                accessibilityRole="button"
+                hitSlop={10}
+                onPress={() => void handleShare()}
+                style={({ pressed }) => [styles.actionIconBtn, pressed && styles.pressed]}>
+                <ForefeltIcon color={colors.text} name={icons.share} size={21} />
+              </Pressable>
+            </View>
+          </View>
+
+          {error ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
+              {error}
+            </Text>
+          ) : null}
+
+          <View style={styles.commentsSection}>
+            <Text style={[styles.commentsHeading, { color: colors.textSecondary }]}>Comments</Text>
+
+            {mergedComments.length > 0 ? (
+              mergedComments.map((comment) => (
+                <CommentRow
+                  key={comment.id}
+                  comment={comment}
+                  isReply={Boolean(comment.parentCommentId)}
+                  onMore={handleCommentMore}
+                  variant="results"
+                />
+              ))
+            ) : (
+              <Text style={[styles.emptyComments, { color: colors.textTertiary }]}>
+                {result.status === 'collecting' && takesCount === 0
+                  ? 'Finding the right people. Takes and comments will appear here as they come in.'
+                  : 'No comments yet. Leave a note below if you want to add context.'}
+              </Text>
+            )}
+          </View>
+        </ScrollView>
+
+        <Animated.View
+          style={[
+            styles.composerDock,
+            {
+              backgroundColor: colors.canvas,
+              borderTopColor: colors.hairline,
+            },
+            dockSafePaddingStyle,
+          ]}>
+          <CommentComposerBar
+            ref={composerRef}
+            disabled={sendingComment}
+            onCancelReply={() => setReplyTo(null)}
+            onChangeText={setCommentText}
+            onChangeVoiceNote={setCommentVoice}
+            onSubmit={() => void handleSubmitComment()}
+            replyTo={replyTo}
+            sending={sendingComment}
+            value={commentText}
+            voiceNote={commentVoice}
+          />
+        </Animated.View>
+      </Animated.View>
 
       <AskActionSheet
         ask={sheetTarget}
@@ -522,58 +735,41 @@ export default function PerceptionResultsScreen() {
   );
 }
 
-function VersionSignal({ label, result }: { label: string; result: PerceptionResult }) {
-  const { colors } = useForefeltTheme();
-  const signal = perceptionSignal(result);
-  return (
-    <View style={styles.versionSignal}>
-      <Text style={[styles.versionLabel, { color: colors.textSecondary }]}>{label}</Text>
-      <Text style={[styles.versionRead, { color: colors.text }]}>{signal.headline}</Text>
-      <Text style={[styles.versionSample, { color: colors.textTertiary }]}>{result.sampleSize} real {result.sampleSize === 1 ? 'response' : 'responses'}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  screen: { paddingHorizontal: layout.gutter, paddingTop: space.sm, paddingBottom: space.md },
-  scrollContent: { paddingHorizontal: layout.gutter, paddingBottom: space['5xl'] },
+  flex: { flex: 1 },
   topBar: {
-    paddingTop: space.sm,
+    minHeight: 52,
+    paddingHorizontal: layout.gutter,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  topBarRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.xs,
+  topTitle: {
+    fontFamily: fonts.semibold,
+    fontSize: 17.5,
+    lineHeight: 22,
+    letterSpacing: -0.25,
   },
-  statusBadge: {
-    height: 32,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: space.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statusBadgeText: {
-    ...type.eyebrow,
-    fontSize: 10,
-    lineHeight: 13,
-    letterSpacing: 1.1,
+  topRightSpacer: {
+    width: 38,
   },
   moreButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  scrollContent: {
+    paddingHorizontal: layout.gutter,
+    paddingTop: 10,
+    paddingBottom: space['2xl'],
+    gap: 14,
+  },
   pausedBanner: {
-    marginTop: space.lg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     padding: space.md,
     flexDirection: 'row',
     alignItems: 'center',
@@ -595,7 +791,7 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   resumePill: {
-    height: 36,
+    height: 34,
     borderRadius: radius.pill,
     paddingHorizontal: space.md,
     alignItems: 'center',
@@ -603,76 +799,115 @@ const styles = StyleSheet.create({
   },
   resumePillLabel: {
     ...type.caption,
-    fontWeight: '600',
+    fontFamily: fonts.semibold,
   },
-  pressed: { opacity: opacity.pressed },
-  hero: { paddingTop: space['2xl'], paddingBottom: space['2xl'] },
-  eyebrow: { ...type.eyebrow, marginBottom: space.md },
-  headline: { ...type.display, fontSize: 45, lineHeight: 49, maxWidth: 540 },
-  sample: { ...type.body, marginTop: space.md },
-  audience: { ...type.caption, marginTop: space.xs },
-  decisionQuestion: { ...type.bodyStrong, fontSize: 19, lineHeight: 25, marginTop: space.lg },
-  breakdown: { gap: space.md, marginBottom: space['3xl'], borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space.xl },
-  mediaResult: { marginBottom: space.xl },
-  waitingSignal: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg, marginBottom: space['2xl'] },
-  waitingTrust: { ...type.caption, textAlign: 'center', maxWidth: 290 },
-  comparison: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: space.xl, marginBottom: space['4xl'], gap: space.lg },
-  versionSignal: { gap: space.xxs },
-  versionLabel: { ...type.caption },
-  versionRead: { ...type.bodyStrong },
-  versionSample: { ...type.caption },
-  resultRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md },
-  optionLabel: { ...type.bodyStrong, flex: 1 },
-  optionValue: { ...type.caption },
-  contentCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: space.xl },
-  askVoiceCardWrap: { marginBottom: space.md },
-  notesSection: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: space.xl,
-    marginBottom: space['3xl'],
-    gap: space.md,
+  question: {
+    fontFamily: fonts.bold,
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: -0.45,
   },
-  notesHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  mediaWrap: {
+    marginTop: 2,
   },
-  notesCount: {
-    ...type.caption,
+  voiceWrap: {
+    marginTop: 2,
   },
-  notesList: {
-    gap: space.sm,
-  },
-  noteCard: {
+  contentCard: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     padding: space.md,
     gap: space.sm,
   },
-  noteOptionBadge: {
-    alignSelf: 'flex-start',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.pill,
-    paddingHorizontal: space.sm,
-    paddingVertical: 4,
-  },
-  noteOptionLabel: {
-    ...type.eyebrow,
-    fontSize: 10,
-    lineHeight: 13,
-  },
-  noteText: {
+  content: {
     ...type.body,
   },
-  cardLabel: { ...type.eyebrow, marginBottom: space.sm },
-  content: { ...type.body },
-  divider: { height: StyleSheet.hairlineWidth, marginVertical: space.xl },
-  actions: { gap: space.sm, marginTop: space['3xl'] },
-  outcomes: { gap: space.sm, marginTop: space.lg },
-  outcomeTitle: { ...type.bodyStrong, textAlign: 'center', marginBottom: space.sm },
-  savedOutcome: { ...type.caption, textAlign: 'center', marginTop: space.md },
-  error: { ...type.caption, textAlign: 'center', marginTop: space.md },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.lg },
-  stateTitle: { ...type.title, textAlign: 'center' },
-  body: { ...type.body, textAlign: 'center' },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  optionBreakdown: {
+    gap: 8,
+  },
+  optionBarRow: {
+    minHeight: 46,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  optionLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 14.5,
+    flex: 1,
+  },
+  optionValue: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  engagementRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 2,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  engagementActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+  },
+  actionIconBtn: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  commentsSection: {
+    paddingTop: 2,
+  },
+  commentsHeading: {
+    fontFamily: fonts.semibold,
+    fontSize: 15,
+    lineHeight: 20,
+    marginBottom: 4,
+  },
+  emptyComments: {
+    ...type.caption,
+    fontSize: 13.5,
+    lineHeight: 20,
+    paddingVertical: 14,
+  },
+  composerDock: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: layout.gutter,
+    paddingTop: 10,
+  },
+  error: {
+    ...type.caption,
+    textAlign: 'center',
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.md,
+    paddingHorizontal: layout.gutter,
+  },
+  stateTitle: {
+    ...type.title,
+    fontSize: 22,
+    textAlign: 'center',
+  },
+  body: {
+    ...type.body,
+    textAlign: 'center',
+  },
+  pressed: {
+    opacity: opacity.pressed,
+  },
 });

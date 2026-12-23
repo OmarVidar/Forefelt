@@ -8,6 +8,13 @@ import { fonts, opacity, palette, space } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { selectionHaptic } from '@/lib/haptics';
 
+export const FOREFELT_TAB_BAR_CONTENT_HEIGHT = 64;
+
+export function getForefeltTabBarHeight(bottomInset: number): number {
+  const bottomPadding = Math.max(bottomInset, Platform.OS === 'ios' ? 10 : 8);
+  return FOREFELT_TAB_BAR_CONTENT_HEIGHT + bottomPadding;
+}
+
 export type ForefeltTabBarProps = Parameters<
   NonNullable<ComponentProps<typeof Tabs>['tabBar']>
 >[0];
@@ -193,7 +200,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'space-around',
     paddingHorizontal: space.xs,
-    minHeight: 58,
+    height: 58,
   },
   tabItem: {
     flex: 1,

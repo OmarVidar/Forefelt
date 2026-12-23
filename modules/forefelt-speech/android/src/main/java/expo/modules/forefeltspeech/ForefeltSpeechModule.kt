@@ -1609,12 +1609,16 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
     }
     synchronized(voiceNoteLock) {
       val existing = voiceNotePlayer
-      if (existing != null && voiceNotePlayingId == id && voiceNotePlayingUri == uri && voiceNotePlayerPrepared) {
-        if (!existing.isPlaying) {
-          existing.start()
-          startVoiceNoteProgressLoopLocked()
-          emitVoiceNotePlaybackSnapshotLocked(playing = true, finished = false)
+      if (existing != null && voiceNotePlayingId == id && voiceNotePlayingUri == uri) {
+        if (voiceNotePlayerPrepared) {
+          if (!existing.isPlaying) {
+            existing.start()
+            startVoiceNoteProgressLoopLocked()
+            emitVoiceNotePlaybackSnapshotLocked(playing = true, finished = false)
+          }
         }
+        // If still preparing this exact voice note, let onPrepared finish instead of
+        // tearing down and restarting the player on a rapid second tap.
         return
       }
     }
@@ -1628,7 +1632,6 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
           .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
           .build()
       )
-      setDataSource(uri)
       setOnPreparedListener { ready ->
         synchronized(voiceNoteLock) {
           if (voiceNotePlayer !== ready) {
@@ -1670,13 +1673,36 @@ class ForefeltSpeechModule : Module(), LiveCallNotificationCallbacks {
       }
     }
 
+    try {
+      if (uri.startsWith("file://")) {
+        val localFile = File(android.net.Uri.parse(uri).path ?: uri.removePrefix("file://"))
+        if (localFile.exists() && localFile.canRead()) {
+          java.io.FileInputStream(localFile).use { fis ->
+            player.setDataSource(fis.fd)
+          }
+        } else {
+          player.setDataSource(uri)
+        }
+      } else {
+        player.setDataSource(uri)
+      }
+    } catch (error: Throwable) {
+      runCatching { player.release() }
+      throw error
+    }
+
     synchronized(voiceNoteLock) {
       voiceNotePlayer = player
       voiceNotePlayingId = id
       voiceNotePlayingUri = uri
       voiceNotePlayerPrepared = false
     }
-    player.prepareAsync()
+    try {
+      player.prepareAsync()
+    } catch (error: Throwable) {
+      stopVoiceNotePlaybackInternal(emitIdle = true)
+      throw error
+    }
   }
 
   private fun pauseVoiceNotePlayback() {

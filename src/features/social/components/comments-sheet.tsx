@@ -15,30 +15,27 @@ import {
   FlatList,
   Keyboard,
   Linking,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   FadeIn,
   FadeOut,
-  SlideInDown,
-  SlideOutDown,
   cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../../modules/forefelt-speech';
+import { BottomSheetOverlay } from '@/components/core/bottom-sheet-overlay';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
-import { fonts, layout, motion, opacity, radius, space, type } from '@/design/tokens';
+import { fonts, layout, motion, opacity, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
@@ -58,7 +55,6 @@ import {
   fetchAskComments,
   toggleCommentLike,
 } from '@/features/social/social-service';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
 
 const RECORDING_CRIMSON = '#C93B32';
@@ -427,24 +423,10 @@ export const CommentsSheet = memo(function CommentsSheet({
   onClose,
   onCommentsCountChange,
 }: SheetProps) {
-  const { colors, isDark } = useForefeltTheme();
-  const insets = useSafeAreaInsets();
-  const keyboard = useReanimatedKeyboardAnimation();
-  const restingBottom = Math.max(insets.bottom, 10);
-  // Drive modal bottom padding directly from the IME inset instead of KeyboardAvoidingView:
-  // inside a translucent full-screen Modal on Android, KeyboardAvoidingView subtracts the
-  // non-edge-to-edge window height and adds ~70-90dp of phantom gap above the keyboard.
-  const modalKeyboardStyle = useAnimatedStyle(() => ({
-    paddingBottom: Math.max(0, -keyboard.height.value),
-  }));
-  const sheetInsetStyle = useAnimatedStyle(() => {
-    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
-    return {
-      paddingBottom: restingBottom * (1 - progress),
-    };
-  }, [restingBottom]);
-  const reducedMotion = useReducedMotion();
+  const { colors } = useForefeltTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const { user } = useEntrySession();
+  const sheetHeight = Math.round(Math.max(360, Math.min(windowHeight * 0.72, 620)));
   const [comments, setComments] = useState<SocialComment[]>([]);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
@@ -594,111 +576,81 @@ export const CommentsSheet = memo(function CommentsSheet({
 
   if (!testId) return null;
 
+  const sheetHeader = (
+    <View style={[styles.sheetHeader, { borderBottomColor: colors.hairline }]}>
+      <View style={styles.sheetHeaderCopy}>
+        <Text style={[styles.sheetTitle, { color: colors.text }]}>Comments</Text>
+        {question ? (
+          <Text numberOfLines={1} style={[styles.sheetSub, { color: colors.textSecondary }]}>
+            {question}
+          </Text>
+        ) : null}
+      </View>
+      <Pressable
+        accessibilityLabel="Close comments"
+        accessibilityRole="button"
+        hitSlop={8}
+        onPress={handleClose}
+        style={styles.closeBtn}>
+        <ForefeltIcon color={colors.textSecondary} name={icons.close} size={18} />
+      </Pressable>
+    </View>
+  );
+
   return (
-    <Modal
-      animationType="none"
-      hardwareAccelerated
-      navigationBarTranslucent
-      onRequestClose={handleClose}
-      statusBarTranslucent
-      transparent
+    <BottomSheetOverlay
+      backdropOpacity={0.56}
+      backgroundColor={colors.canvas}
+      header={sheetHeader}
+      keyboardAware
+      onClose={handleClose}
+      portalName="comments-sheet"
+      sheetStyle={[styles.sheet, { height: sheetHeight }]}
       visible>
-      <Animated.View style={[styles.modalRoot, modalKeyboardStyle]}>
-        <Animated.View
-          entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
-          exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
-          style={styles.backdrop}>
-          <Pressable onPress={handleClose} style={StyleSheet.absoluteFill} />
-        </Animated.View>
+      {loading ? (
+        <View style={styles.emptyState}>
+          <ActivityIndicator color={colors.textSecondary} />
+        </View>
+      ) : orderedComments.length === 0 ? (
+        <View style={styles.emptyState}>
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>No comments yet</Text>
+          <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+            Leave a written take or a quick voice reply.
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          contentContainerStyle={styles.listContent}
+          data={orderedComments}
+          initialNumToRender={12}
+          keyExtractor={(item) => item.id}
+          keyboardShouldPersistTaps="handled"
+          maxToRenderPerBatch={8}
+          renderItem={renderComment}
+          showsVerticalScrollIndicator={false}
+          style={styles.list}
+          windowSize={7}
+        />
+      )}
 
-        <Animated.View
-          entering={
-            reducedMotion
-              ? undefined
-              : SlideInDown.springify().damping(24).stiffness(280).mass(0.84)
-          }
-          exiting={reducedMotion ? undefined : SlideOutDown.duration(motion.duration.fast)}
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.canvas,
-              borderColor: isDark ? 'rgba(255,255,255,0.12)' : colors.border,
-            },
-            sheetInsetStyle,
-          ]}>
-          <View style={styles.grabberWrap}>
-            <View
-              style={[
-                styles.grabber,
-                { backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)' },
-              ]}
-            />
-          </View>
+      {error ? (
+        <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
+      ) : null}
 
-          <View style={[styles.sheetHeader, { borderBottomColor: colors.hairline }]}>
-            <View style={styles.sheetHeaderCopy}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Comments</Text>
-              {question ? (
-                <Text numberOfLines={1} style={[styles.sheetSub, { color: colors.textSecondary }]}>
-                  {question}
-                </Text>
-              ) : null}
-            </View>
-            <Pressable
-              accessibilityLabel="Close comments"
-              accessibilityRole="button"
-              hitSlop={8}
-              onPress={handleClose}
-              style={styles.closeBtn}>
-              <ForefeltIcon color={colors.textSecondary} name={icons.close} size={18} />
-            </Pressable>
-          </View>
-
-          {loading ? (
-            <View style={styles.emptyState}>
-              <ActivityIndicator color={colors.textSecondary} />
-            </View>
-          ) : orderedComments.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>No comments yet</Text>
-              <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-                Leave a written take or a quick voice reply.
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              contentContainerStyle={styles.listContent}
-              data={orderedComments}
-              initialNumToRender={12}
-              keyExtractor={(item) => item.id}
-              keyboardShouldPersistTaps="handled"
-              maxToRenderPerBatch={8}
-              renderItem={renderComment}
-              showsVerticalScrollIndicator={false}
-              windowSize={7}
-            />
-          )}
-
-          {error ? (
-            <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
-          ) : null}
-
-          <View style={[styles.composerDock, { borderTopColor: colors.hairline }]}>
-            <CommentComposerBar
-              ref={composerRef}
-              onCancelReply={() => setReplyTo(null)}
-              onChangeText={setText}
-              onChangeVoiceNote={setVoiceNote}
-              onSubmit={() => void handleSend()}
-              replyTo={replyTo}
-              sending={sending}
-              value={text}
-              voiceNote={voiceNote}
-            />
-          </View>
-        </Animated.View>
-      </Animated.View>
-    </Modal>
+      <View style={[styles.composerDock, { borderTopColor: colors.hairline }]}>
+        <CommentComposerBar
+          ref={composerRef}
+          onCancelReply={() => setReplyTo(null)}
+          onChangeText={setText}
+          onChangeVoiceNote={setVoiceNote}
+          onSubmit={() => void handleSend()}
+          replyTo={replyTo}
+          sending={sending}
+          value={text}
+          voiceNote={voiceNote}
+        />
+      </View>
+    </BottomSheetOverlay>
   );
 });
 
@@ -801,35 +753,11 @@ const styles = StyleSheet.create({
     borderRadius: 1,
     opacity: 0.85,
   },
-  modalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.56)',
-  },
   sheet: {
-    maxHeight: '86%',
-    minHeight: '46%',
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderRightWidth: StyleSheet.hairlineWidth,
+    maxHeight: '100%',
   },
-  grabberWrap: {
-    alignItems: 'center',
-    paddingVertical: 10,
-  },
-  grabber: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
+  list: {
+    flex: 1,
   },
   sheetHeader: {
     flexDirection: 'row',

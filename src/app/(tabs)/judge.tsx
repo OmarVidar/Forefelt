@@ -1,10 +1,9 @@
 import { BlurTargetView } from 'expo-blur';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -15,10 +14,6 @@ import {
 } from 'react-native';
 import Animated, {
   Easing,
-  FadeIn,
-  FadeOut,
-  SlideInDown,
-  SlideOutDown,
   cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
@@ -28,16 +23,19 @@ import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../modules/forefelt-speech';
+import { BottomSheetOverlay } from '@/components/core/bottom-sheet-overlay';
 import { Button } from '@/components/core/button';
 import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
 import { ForefeltHeader } from '@/components/core/forefelt-header';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
+import { getForefeltTabBarHeight } from '@/components/core/forefelt-tab-bar';
 import { Screen } from '@/components/core/screen';
-import { fonts, layout, motion, opacity, radius, space, type } from '@/design/tokens';
+import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { useUserProfileState } from '@/features/auth/user-profile-provider';
 import { HumanSignalState } from '@/features/perception/components/human-signal-state';
 import { VoiceNotePlayer } from '@/features/perception/components/voice-note-player';
 import type {
@@ -59,18 +57,23 @@ import {
   type CommentComposerBarHandle,
 } from '@/features/social/components/comments-sheet';
 import { SocialPhotoPair } from '@/features/social/components/social-photo-pair';
-import type {
-  SocialAskDetail,
-  SocialComment,
-  SocialMediaItem,
+import { TakersAvatarStack } from '@/features/social/components/takers-avatar-stack';
+import {
+  ASK_TOPICS,
+  type SocialAskDetail,
+  type SocialComment,
+  type SocialMediaItem,
 } from '@/features/social/model';
 import {
   addAskComment,
   castSocialTake,
+  clearPendingJudgeFeedItem,
   fetchAskComments,
   fetchAskSocialDetail,
   formatCompactCount,
-  formatShortRelativeTime,
+  formatCompactRelativeTime,
+  judgeTestFromSocialDetail,
+  peekPendingJudgeFeedItem,
   toggleAskLike,
   toggleCommentLike,
   toggleFollowUser,
@@ -89,6 +92,16 @@ export default function JudgeScreen() {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const { status, providers, user } = useEntrySession();
+  const { state: profileState } = useUserProfileState();
+  const myProfile = profileState.status === 'ready' ? profileState.profile : null;
+  const currentUserId = user?.id ?? null;
+  const myDisplayName = myProfile?.displayName ?? 'You';
+  const myAvatarUrl = myProfile?.avatarUrl ?? null;
+  const { testId: requestedTestId, openTs } = useLocalSearchParams<{
+    testId?: string;
+    openTs?: string;
+  }>();
+
   const [test, setTest] = useState<JudgeTest | null>(null);
   const [socialDetail, setSocialDetail] = useState<SocialAskDetail | null>(null);
   const [askVoiceNote, setAskVoiceNote] = useState<PerceptionVoiceNote | null>(null);
@@ -112,6 +125,7 @@ export default function JudgeScreen() {
   const requestSequence = useRef(0);
   const exposedAt = useRef(0);
   const hasResolvedQueue = useRef(false);
+  const handledDeepLinkKeyRef = useRef<string | null>(null);
   const loadStateRef = useRef<LoadState>('loading');
   const votingLockRef = useRef(false);
   const likingPostRef = useRef(false);
@@ -125,8 +139,9 @@ export default function JudgeScreen() {
   const screenFocused = useSharedValue(true);
   const focusProgress = useSharedValue(0);
 
-  const tabBarClearance = (layout.tabBarHeight ?? 80) + Math.max(insets.bottom, 6);
-  const composerRestingBottom = tabBarClearance + 4;
+  // Sit flush directly above ForefeltTabBar with zero gap.
+  const tabBarHeight = getForefeltTabBarHeight(insets.bottom);
+  const composerRestingBottom = tabBarHeight;
 
   useEffect(() => {
     commentVoiceRef.current = commentVoice;
@@ -192,10 +207,9 @@ export default function JudgeScreen() {
       return { transform: [{ translateY: 0 }] };
     }
     const keyboardHeight = Math.max(0, -keyboard.height.value);
-    const keyboardLift = Math.max(0, keyboardHeight + 12 - composerRestingBottom);
-    const focusLift = 8 * focusProgress.value;
+    const keyboardLift = Math.max(0, keyboardHeight - composerRestingBottom);
     return {
-      transform: [{ translateY: -Math.max(keyboardLift, focusLift) }],
+      transform: [{ translateY: -keyboardLift }],
     };
   }, [composerRestingBottom]);
 
@@ -206,14 +220,115 @@ export default function JudgeScreen() {
       fetchAskComments(targetTestId, 20),
     ]);
     if (seq !== requestSequence.current) return;
-    setSocialDetail(detail);
+    if (detail) setSocialDetail(detail);
     setAskVoiceNote(voice);
     setComments(list);
-    if (detail?.myOptionId) {
-      setVotedOptionId(detail.myOptionId);
+    if (detail?.myOptionId || detail?.resultsRevealed) {
+      if (detail.myOptionId) setVotedOptionId(detail.myOptionId);
       setRevealedResults(detail.results);
     }
   }, []);
+
+  const loadSpecificAsk = useCallback(
+    async (targetTestId: string, showRefresh = false) => {
+      if (status !== 'authenticated') return;
+      const seq = ++requestSequence.current;
+      setError(null);
+      setEarnedCredit(false);
+      exposedAt.current = Date.now();
+
+      const pending = peekPendingJudgeFeedItem(targetTestId);
+      if (pending) {
+        clearPendingJudgeFeedItem(targetTestId);
+        hasResolvedQueue.current = true;
+        setTest({
+          id: pending.id,
+          testType: pending.testType,
+          contentType: pending.contentType,
+          contentA: pending.contentA,
+          contentB: pending.contentB,
+          displayContext: pending.displayContext,
+          question: pending.question,
+          responseOptions: pending.responseOptions,
+          versionNumber: 1,
+          media: pending.media
+            .filter((m) => Boolean(m.url))
+            .map((m) => ({
+              id: m.id,
+              kind: 'image' as const,
+              option: m.option,
+              mimeType: 'image/jpeg',
+              byteSize: 0,
+              width: m.width,
+              height: m.height,
+              url: m.url as string,
+            })),
+        });
+        setSocialDetail({
+          id: pending.id,
+          topic: pending.topic,
+          createdAt: pending.createdAt,
+          status: pending.status,
+          isAnonymous: pending.isAnonymous,
+          author: pending.author,
+          takesCount: pending.takesCount,
+          targetResponseCount: pending.targetResponseCount,
+          recentTakers: pending.recentTakers,
+          commentsCount: pending.commentsCount,
+          likesCount: pending.likesCount,
+          likedByMe: pending.likedByMe,
+          myOptionId: pending.myOptionId,
+          resultsRevealed: pending.resultsRevealed,
+          results: pending.results,
+        });
+        setAskVoiceNote(pending.voiceNote);
+        setVotedOptionId(pending.myOptionId);
+        setRevealedResults(pending.resultsRevealed ? pending.results : []);
+        setComments([]);
+        setLoadState('ready');
+        if (showRefresh) setRefreshing(true);
+        try {
+          await hydrateTestSocial(targetTestId, seq);
+        } finally {
+          if (seq === requestSequence.current) setRefreshing(false);
+        }
+        return;
+      }
+
+      if (showRefresh) setRefreshing(true);
+      else setLoadState('loading');
+
+      try {
+        const [detail, voice, list] = await Promise.all([
+          fetchAskSocialDetail(targetTestId),
+          fetchAskVoiceNote(targetTestId),
+          fetchAskComments(targetTestId, 20),
+        ]);
+        if (seq !== requestSequence.current) return;
+        const hydratedTest = detail ? judgeTestFromSocialDetail(detail) : null;
+        if (!detail || !hydratedTest) {
+          setLoadState('error');
+          setError('Couldn’t open that ask right now.');
+          return;
+        }
+        hasResolvedQueue.current = true;
+        setTest(hydratedTest);
+        setSocialDetail(detail);
+        setAskVoiceNote(voice);
+        setComments(list);
+        setVotedOptionId(detail.myOptionId);
+        setRevealedResults(detail.resultsRevealed ? detail.results : []);
+        setLoadState('ready');
+      } catch {
+        if (seq !== requestSequence.current) return;
+        setLoadState('error');
+        setError('Couldn’t open that ask. Try again.');
+      } finally {
+        if (seq === requestSequence.current) setRefreshing(false);
+      }
+    },
+    [hydrateTestSocial, status],
+  );
 
   const loadNext = useCallback(
     async (mode: LoadMode = 'initial') => {
@@ -259,13 +374,21 @@ export default function JudgeScreen() {
     [hydrateTestSocial, status],
   );
 
+  // Open a specific Community post when navigated here with testId param.
+  useEffect(() => {
+    if (status !== 'authenticated' || !requestedTestId) return;
+    const key = `${requestedTestId}:${openTs ?? ''}`;
+    if (handledDeepLinkKeyRef.current === key) return;
+    handledDeepLinkKeyRef.current = key;
+    resetDraft();
+    void loadSpecificAsk(requestedTestId);
+  }, [loadSpecificAsk, openTs, requestedTestId, resetDraft, status]);
+
   useFocusEffect(
     useCallback(() => {
       screenFocused.set(true);
       analytics.track('judge_opened');
-      if (status === 'authenticated') {
-        // Don't clobber an ask the user is actively viewing, but re-check when
-        // empty or errored so newly posted asks appear upon returning to Judge.
+      if (status === 'authenticated' && !requestedTestId) {
         if (!hasResolvedQueue.current) {
           void loadNext('initial');
         } else if (loadStateRef.current === 'empty' || loadStateRef.current === 'error') {
@@ -278,12 +401,14 @@ export default function JudgeScreen() {
         dismissComposerFocus();
         void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
       };
-    }, [dismissComposerFocus, loadNext, screenFocused, status]),
+    }, [dismissComposerFocus, loadNext, requestedTestId, screenFocused, status]),
   );
+
+  const isOwnAsk = Boolean(socialDetail?.author.isMe);
 
   const castVote = useCallback(
     async (optionId: string) => {
-      if (!test || votingLockRef.current || votedOptionId) return;
+      if (!test || votingLockRef.current || votedOptionId || isOwnAsk) return;
       votingLockRef.current = true;
       setSubmittingVote(true);
       setError(null);
@@ -300,17 +425,28 @@ export default function JudgeScreen() {
         setEarnedCredit(Boolean(outcome.accepted && !outcome.duplicate));
         setRevealedResults(outcome.results);
         setAttentionBalance(outcome.attentionBalance);
-        setSocialDetail((prev) =>
-          prev
-            ? {
-                ...prev,
-                takesCount: outcome.takesCount,
-                myOptionId: outcome.myOptionId ?? optionId,
-                resultsRevealed: true,
-                results: outcome.results,
-              }
-            : prev,
-        );
+        setSocialDetail((prev) => {
+          if (!prev) return prev;
+          const nextTakers =
+            currentUserId && !prev.recentTakers.some((t) => t.userId === currentUserId)
+              ? [
+                  {
+                    userId: currentUserId,
+                    displayName: myDisplayName,
+                    avatarUrl: myAvatarUrl,
+                  },
+                  ...prev.recentTakers,
+                ].slice(0, 3)
+              : prev.recentTakers;
+          return {
+            ...prev,
+            takesCount: outcome.takesCount,
+            recentTakers: nextTakers,
+            myOptionId: outcome.myOptionId ?? optionId,
+            resultsRevealed: true,
+            results: outcome.results,
+          };
+        });
         confirmationHaptic();
         analytics.track('response_submitted', { test_type: test.testType });
       } catch (caught) {
@@ -325,14 +461,26 @@ export default function JudgeScreen() {
         setSubmittingVote(false);
       }
     },
-    [dismissComposerFocus, test, votedOptionId],
+    [
+      currentUserId,
+      dismissComposerFocus,
+      isOwnAsk,
+      myAvatarUrl,
+      myDisplayName,
+      test,
+      votedOptionId,
+    ],
   );
 
   const advanceNext = useCallback(() => {
     transitionHaptic();
     resetDraft();
+    if (requestedTestId) {
+      handledDeepLinkKeyRef.current = null;
+      router.setParams({ testId: undefined, openTs: undefined });
+    }
     void loadNext('advance');
-  }, [loadNext, resetDraft]);
+  }, [loadNext, requestedTestId, resetDraft]);
 
   const handleTogglePostLike = useCallback(async () => {
     if (!test || likingPostRef.current) return;
@@ -404,8 +552,6 @@ export default function JudgeScreen() {
     }
   }, []);
 
-  const currentUserId = user?.id ?? null;
-
   const handleSubmitComment = useCallback(async () => {
     if (!test || !currentUserId || sendingComment) return;
     const cleanText = commentText.trim();
@@ -444,12 +590,18 @@ export default function JudgeScreen() {
     setMenuOpen(false);
     resetDraft();
     try {
-      await forefeltApi.skipPerceptionTest(test.id);
+      if (!isOwnAsk) {
+        await forefeltApi.skipPerceptionTest(test.id);
+      }
+      if (requestedTestId) {
+        handledDeepLinkKeyRef.current = null;
+        router.setParams({ testId: undefined, openTs: undefined });
+      }
       await loadNext('advance');
     } catch {
       setError('Couldn’t skip this one.');
     }
-  }, [loadNext, resetDraft, test]);
+  }, [isOwnAsk, loadNext, requestedTestId, resetDraft, test]);
 
   const handleReport = useCallback(async () => {
     if (!test) return;
@@ -457,11 +609,15 @@ export default function JudgeScreen() {
     resetDraft();
     try {
       await forefeltApi.reportPerceptionTest(test.id, 'other');
+      if (requestedTestId) {
+        handledDeepLinkKeyRef.current = null;
+        router.setParams({ testId: undefined, openTs: undefined });
+      }
       await loadNext('advance');
     } catch {
       setError('Couldn’t submit report.');
     }
-  }, [loadNext, resetDraft, test]);
+  }, [loadNext, requestedTestId, resetDraft, test]);
 
   const handleToggleFollowAuthor = useCallback(async () => {
     const authorId = socialDetail?.author.userId;
@@ -478,11 +634,6 @@ export default function JudgeScreen() {
     }
   }, [socialDetail]);
 
-  const handleReplyComment = useCallback((target: SocialComment) => {
-    setReplyTo(target);
-    composerRef.current?.focus();
-  }, []);
-
   const handleToggleCommentLikePress = useCallback(
     (target: SocialComment) => {
       void handleToggleCommentLike(target);
@@ -490,10 +641,18 @@ export default function JudgeScreen() {
     [handleToggleCommentLike],
   );
 
-  const visibleQuestion = test ? judgeQuestion(test) : '';
+  const visibleQuestion = test ? judgeQuestion(test, Boolean(askVoiceNote?.url)) : '';
   const showComposer = loadState === 'ready' && Boolean(test);
   const author = socialDetail?.author ?? null;
   const canOpenAuthor = Boolean(author?.userId && !author.isAnonymous);
+  const resultsAreShown = Boolean(votedOptionId || socialDetail?.resultsRevealed);
+  const canVote = !submittingVote && !votedOptionId && !author?.isMe;
+  const topicTitle = socialDetail?.topic
+    ? ASK_TOPICS.find((t) => t.slug === socialDetail.topic)?.title ?? null
+    : null;
+  const timeText = socialDetail?.createdAt ? formatCompactRelativeTime(socialDetail.createdAt) : '';
+  const authorSubtitle = [timeText, topicTitle].filter(Boolean).join(' · ');
+
   const hideFallbackText = Boolean(
     askVoiceNote?.url
     && test
@@ -511,19 +670,19 @@ export default function JudgeScreen() {
         url: m.url,
       }))
     : [];
-  const previewComments = comments.slice(-3);
+  const previewComments = comments.slice(-2);
   const takesCount = socialDetail?.takesCount ?? 0;
   const commentsCount = socialDetail?.commentsCount ?? comments.length;
   const likesCount = socialDetail?.likesCount ?? 0;
   const likedByMe = socialDetail?.likedByMe ?? false;
   const scrollBottomPadding = showComposer
-    ? composerRestingBottom + (commentVoice ? 128 : 82)
-    : tabBarClearance + space.xl;
+    ? composerRestingBottom + (commentVoice ? 124 : 76)
+    : tabBarHeight + space.xl;
 
   if (status !== 'authenticated') {
     return (
       <Screen edges={['top', 'left', 'right']}>
-        <ForefeltHeader showAvatar={false} showInbox={false} title="Judge" />
+        <ForefeltHeader showAvatar={false} showBottomHairline showInbox={false} title="Judge" />
         <View style={styles.center}>
           <Text style={[styles.stateTitle, { color: colors.text }]}>Your take matters.</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>
@@ -544,7 +703,7 @@ export default function JudgeScreen() {
           pointerEvents={composerFocused ? 'none' : 'auto'}
           style={styles.background}>
           <Screen edges={['top', 'left', 'right']}>
-            <ForefeltHeader title="Judge" />
+            <ForefeltHeader showBottomHairline title="Judge" />
 
             <ScrollView
               alwaysBounceVertical
@@ -556,7 +715,11 @@ export default function JudgeScreen() {
               keyboardShouldPersistTaps="handled"
               refreshControl={
                 <RefreshControl
-                  onRefresh={() => void loadNext('refresh')}
+                  onRefresh={() =>
+                    requestedTestId && test?.id === requestedTestId
+                      ? void loadSpecificAsk(requestedTestId, true)
+                      : void loadNext('refresh')
+                  }
                   refreshing={refreshing}
                   tintColor={colors.text}
                 />
@@ -621,7 +784,11 @@ export default function JudgeScreen() {
                   <Text style={[styles.body, { color: colors.textSecondary }]}>{error}</Text>
                   <Button
                     label="Try again"
-                    onPress={() => void loadNext('initial')}
+                    onPress={() =>
+                      requestedTestId
+                        ? void loadSpecificAsk(requestedTestId)
+                        : void loadNext('initial')
+                    }
                     showArrow={false}
                     variant="secondary"
                   />
@@ -634,28 +801,29 @@ export default function JudgeScreen() {
                       onPress={() => {
                         if (!canOpenAuthor || !author?.userId) return;
                         selectionHaptic();
-                        router.push({
-                          pathname: '/profile/[userId]' as never,
-                          params: { userId: author.userId },
-                        });
+                        if (author.isMe) {
+                          router.push('/(tabs)/you');
+                        } else {
+                          router.push({
+                            pathname: '/profile/[userId]' as never,
+                            params: { userId: author.userId },
+                          });
+                        }
                       }}
                       style={styles.authorIdentity}>
                       <ProfileAvatar
                         avatarUrl={author?.avatarUrl}
                         displayName={author?.displayName ?? 'Someone'}
-                        size={36}
+                        size={38}
                       />
-                      <View style={styles.authorMeta}>
+                      <View style={styles.authorMetaStack}>
                         <Text numberOfLines={1} style={[styles.authorName, { color: colors.text }]}>
                           {author?.displayName ?? 'Someone'}
                         </Text>
-                        {socialDetail?.createdAt ? (
-                          <>
-                            <Text style={[styles.dot, { color: colors.textTertiary }]}>·</Text>
-                            <Text style={[styles.time, { color: colors.textSecondary }]}>
-                              {formatShortRelativeTime(socialDetail.createdAt)}
-                            </Text>
-                          </>
+                        {authorSubtitle ? (
+                          <Text numberOfLines={1} style={[styles.authorSub, { color: colors.textSecondary }]}>
+                            {authorSubtitle}
+                          </Text>
                         ) : null}
                       </View>
                     </Pressable>
@@ -669,11 +837,15 @@ export default function JudgeScreen() {
                         setMenuOpen(true);
                       }}
                       style={({ pressed }) => [styles.moreBtn, pressed && styles.pressed]}>
-                      <ForefeltIcon color={colors.textSecondary} name={icons.more} size={18} />
+                      <ForefeltIcon color={colors.textSecondary} name={icons.moreVertical} size={19} />
                     </Pressable>
                   </View>
 
-                  <Text style={[styles.question, { color: colors.text }]}>{visibleQuestion}</Text>
+                  {visibleQuestion && !(photoItems.length === 0 && test.contentB) ? (
+                    <Text selectable style={[styles.question, { color: colors.text }]}>
+                      {visibleQuestion}
+                    </Text>
+                  ) : null}
 
                   {askVoiceNote?.url ? (
                     <VoiceNotePlayer
@@ -687,15 +859,15 @@ export default function JudgeScreen() {
 
                   {photoItems.length > 0 ? (
                     <SocialPhotoPair
-                      disabled={submittingVote}
+                      disabled={!canVote}
                       items={photoItems}
                       onSelectOption={(optionId) => void castVote(optionId)}
                       results={revealedResults}
-                      resultsRevealed={Boolean(votedOptionId)}
+                      resultsRevealed={resultsAreShown}
                       selectedOptionId={votedOptionId}
                       variant="judge"
                     />
-                  ) : !hideFallbackText ? (
+                  ) : !hideFallbackText && test.contentB ? (
                     <View
                       style={[
                         styles.textCard,
@@ -704,14 +876,10 @@ export default function JudgeScreen() {
                       <Text selectable style={[styles.textCardBody, { color: colors.text }]}>
                         {test.contentA}
                       </Text>
-                      {test.contentB ? (
-                        <>
-                          <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
-                          <Text selectable style={[styles.textCardBody, { color: colors.text }]}>
-                            {test.contentB}
-                          </Text>
-                        </>
-                      ) : null}
+                      <View style={[styles.divider, { backgroundColor: colors.hairline }]} />
+                      <Text selectable style={[styles.textCardBody, { color: colors.text }]}>
+                        {test.contentB}
+                      </Text>
                     </View>
                   ) : null}
 
@@ -719,15 +887,17 @@ export default function JudgeScreen() {
                     <View style={styles.textOptions}>
                       {test.responseOptions.map((option) => {
                         const selected = votedOptionId?.toLowerCase() === option.id.toLowerCase();
-                        const matched = revealedResults.find(
-                          (r) => r.id.toLowerCase() === option.id.toLowerCase(),
-                        );
+                        const matched = resultsAreShown
+                          ? revealedResults.find(
+                              (r) => r.id.toLowerCase() === option.id.toLowerCase(),
+                            )
+                          : undefined;
                         return (
                           <Pressable
                             key={option.id}
                             accessibilityRole="button"
                             accessibilityState={{ selected }}
-                            disabled={submittingVote || Boolean(votedOptionId)}
+                            disabled={!canVote}
                             onPress={() => void castVote(option.id)}
                             style={({ pressed }) => [
                               styles.optionRow,
@@ -735,7 +905,7 @@ export default function JudgeScreen() {
                                 backgroundColor: selected ? colors.accentSoft : colors.elevated,
                                 borderColor: selected ? colors.accent : colors.border,
                               },
-                              pressed && !votedOptionId && styles.pressed,
+                              pressed && canVote && styles.pressed,
                             ]}>
                             <Text style={[styles.optionLabel, { color: colors.text }]}>
                               {option.label}
@@ -751,13 +921,12 @@ export default function JudgeScreen() {
                     </View>
                   ) : null}
 
-                  <View style={[styles.engagementRow, { borderBottomColor: colors.hairline }]}>
-                    <View style={styles.metricCluster}>
-                      <ForefeltIcon color={colors.textSecondary} name={icons.people} size={17} />
-                      <Text style={[styles.metricText, { color: colors.textSecondary }]}>
-                        {formatCompactCount(takesCount)} {takesCount === 1 ? 'take' : 'takes'}
-                      </Text>
-                    </View>
+                  <View style={styles.engagementRow}>
+                    <TakersAvatarStack
+                      avatarSize={26}
+                      takers={socialDetail?.recentTakers ?? []}
+                      takesCount={takesCount}
+                    />
 
                     <View style={styles.engagementRight}>
                       <Pressable
@@ -769,11 +938,13 @@ export default function JudgeScreen() {
                           setCommentsSheetOpen(true);
                         }}
                         style={({ pressed }) => [styles.metricCluster, pressed && styles.pressed]}>
-                        <ForefeltIcon color={colors.textSecondary} name={icons.comment} size={17} />
+                        <ForefeltIcon color={colors.textSecondary} name={icons.comment} size={18} />
                         <Text style={[styles.metricText, { color: colors.textSecondary }]}>
                           {formatCompactCount(commentsCount)}
                         </Text>
                       </Pressable>
+
+                      <View style={[styles.metricDivider, { backgroundColor: colors.hairline }]} />
 
                       <Pressable
                         accessibilityLabel={likedByMe ? 'Unlike ask' : 'Like ask'}
@@ -788,7 +959,7 @@ export default function JudgeScreen() {
                         <ForefeltIcon
                           color={likedByMe ? colors.accent : colors.textSecondary}
                           name={likedByMe ? icons.heartFilled : icons.heart}
-                          size={17}
+                          size={18}
                         />
                         <Text
                           style={[
@@ -801,57 +972,55 @@ export default function JudgeScreen() {
                     </View>
                   </View>
 
-                  {votedOptionId ? (
-                    <Animated.View
-                      entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
-                      style={styles.nextBar}>
-                      <Text style={[styles.earnedHint, { color: colors.textSecondary }]}>
-                        {earnedCredit ? 'Take saved · +1 credit' : 'Take saved'}
-                      </Text>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={advanceNext}
-                        style={({ pressed }) => [
-                          styles.nextPill,
-                          { backgroundColor: colors.inverse },
-                          pressed && styles.pressed,
-                        ]}>
-                        <Text style={[styles.nextPillLabel, { color: colors.inverseText }]}>
-                          Next ask
-                        </Text>
-                        <ForefeltIcon color={colors.inverseText} name={icons.arrowRight} size={14} />
-                      </Pressable>
-                    </Animated.View>
-                  ) : null}
-
                   {error ? (
                     <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
                   ) : null}
 
-                  <View style={styles.commentsBlock}>
-                    {previewComments.map((comment) => (
-                      <CommentRow
-                        key={comment.id}
-                        comment={comment}
-                        isReply={Boolean(comment.parentCommentId)}
-                        onReply={handleReplyComment}
-                        onToggleLike={handleToggleCommentLikePress}
-                      />
-                    ))}
+                  {previewComments.length > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        selectionHaptic();
+                        setCommentsSheetOpen(true);
+                      }}
+                      style={styles.commentsBlock}>
+                      {previewComments.map((comment) => (
+                        <CommentRow
+                          key={comment.id}
+                          comment={comment}
+                          onToggleLike={handleToggleCommentLikePress}
+                          variant="preview"
+                        />
+                      ))}
 
-                    {comments.length > 3 ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => {
-                          selectionHaptic();
-                          setCommentsSheetOpen(true);
-                        }}
-                        style={styles.viewAllComments}>
-                        <Text style={[styles.viewAllLabel, { color: colors.textSecondary }]}>
+                      {commentsCount > previewComments.length ? (
+                        <Text style={[styles.viewAllLabel, { color: colors.textTertiary }]}>
                           View all {commentsCount} comments
                         </Text>
-                      </Pressable>
-                    ) : null}
+                      ) : null}
+                    </Pressable>
+                  ) : null}
+
+                  <View style={[styles.nextRow, { borderTopColor: colors.hairline }]}>
+                    {earnedCredit ? (
+                      <Text style={[styles.earnedHint, { color: colors.textTertiary }]}>
+                        +1 credit
+                      </Text>
+                    ) : (
+                      <View />
+                    )}
+
+                    <Pressable
+                      accessibilityLabel="Next ask"
+                      accessibilityRole="button"
+                      hitSlop={10}
+                      onPress={advanceNext}
+                      style={({ pressed }) => [styles.nextLink, pressed && styles.pressed]}>
+                      <Text style={[styles.nextLinkLabel, { color: colors.accent }]}>
+                        Next ask
+                      </Text>
+                      <ForefeltIcon color={colors.accent} name={icons.arrowRight} size={15} />
+                    </Pressable>
                   </View>
                 </View>
               ) : null}
@@ -919,88 +1088,96 @@ export default function JudgeScreen() {
         testId={commentsSheetOpen && test ? test.id : null}
       />
 
-      {menuOpen && test ? (
-        <Modal
-          animationType="none"
-          hardwareAccelerated
-          navigationBarTranslucent
-          onRequestClose={() => setMenuOpen(false)}
-          statusBarTranslucent
-          transparent
-          visible>
-          <View style={styles.menuModalRoot}>
-            <Animated.View
-              entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
-              exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
-              style={styles.menuBackdrop}>
-              <Pressable onPress={() => setMenuOpen(false)} style={StyleSheet.absoluteFill} />
-            </Animated.View>
+      <BottomSheetOverlay
+        backdropOpacity={0.52}
+        backgroundColor={colors.elevated}
+        onClose={() => setMenuOpen(false)}
+        portalName="judge-post-menu"
+        sheetStyle={styles.menuSheet}
+        visible={Boolean(menuOpen && test)}>
+        {author?.isMe && test ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              const id = test.id;
+              setMenuOpen(false);
+              router.push({ pathname: '/perception/results', params: { testId: id } });
+            }}
+            style={({ pressed }) => [
+              styles.menuRow,
+              { borderBottomColor: colors.hairline },
+              pressed && styles.pressed,
+            ]}>
+            <ForefeltIcon color={colors.text} name={icons.history} size={18} />
+            <Text style={[styles.menuRowText, { color: colors.text }]}>
+              Manage my ask
+            </Text>
+          </Pressable>
+        ) : null}
 
-            <Animated.View
-              entering={
-                reducedMotion
-                  ? undefined
-                  : SlideInDown.springify().damping(24).stiffness(280).mass(0.84)
-              }
-              exiting={reducedMotion ? undefined : SlideOutDown.duration(motion.duration.fast)}
-              style={[
-                styles.menuSheet,
-                {
-                  backgroundColor: colors.elevated,
-                  borderColor: isDark ? 'rgba(255,255,255,0.12)' : colors.border,
-                  paddingBottom: Math.max(insets.bottom, 12) + 8,
-                },
+        {canOpenAuthor && author?.userId && !author.isMe ? (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void handleToggleFollowAuthor()}
+              style={({ pressed }) => [
+                styles.menuRow,
+                { borderBottomColor: colors.hairline },
+                pressed && styles.pressed,
               ]}>
-              <View style={styles.grabberWrap}>
-                <View
-                  style={[
-                    styles.grabber,
-                    { backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)' },
-                  ]}
-                />
-              </View>
+              <ForefeltIcon color={colors.text} name={icons.person} size={18} />
+              <Text style={[styles.menuRowText, { color: colors.text }]}>
+                {author.isFollowing
+                  ? `Unfollow ${author.displayName}`
+                  : `Follow ${author.displayName}`}
+              </Text>
+            </Pressable>
 
-              {canOpenAuthor && author?.userId ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void handleToggleFollowAuthor()}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    { borderBottomColor: colors.hairline },
-                    pressed && styles.pressed,
-                  ]}>
-                  <ForefeltIcon color={colors.text} name={icons.person} size={18} />
-                  <Text style={[styles.menuRowText, { color: colors.text }]}>
-                    {author.isFollowing
-                      ? `Unfollow ${author.displayName}`
-                      : `Follow ${author.displayName}`}
-                  </Text>
-                </Pressable>
-              ) : null}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                const targetId = author.userId;
+                setMenuOpen(false);
+                if (targetId) {
+                  router.push({
+                    pathname: '/profile/[userId]' as never,
+                    params: { userId: targetId },
+                  });
+                }
+              }}
+              style={({ pressed }) => [
+                styles.menuRow,
+                { borderBottomColor: colors.hairline },
+                pressed && styles.pressed,
+              ]}>
+              <ForefeltIcon color={colors.text} name={icons.chevronRight} size={16} />
+              <Text style={[styles.menuRowText, { color: colors.text }]}>View profile</Text>
+            </Pressable>
+          </>
+        ) : null}
 
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void handleSkip()}
-                style={({ pressed }) => [
-                  styles.menuRow,
-                  { borderBottomColor: colors.hairline },
-                  pressed && styles.pressed,
-                ]}>
-                <ForefeltIcon color={colors.text} name={icons.arrowRight} size={18} />
-                <Text style={[styles.menuRowText, { color: colors.text }]}>Skip this ask</Text>
-              </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void handleSkip()}
+          style={({ pressed }) => [
+            styles.menuRow,
+            { borderBottomColor: colors.hairline },
+            pressed && styles.pressed,
+          ]}>
+          <ForefeltIcon color={colors.text} name={icons.arrowRight} size={18} />
+          <Text style={[styles.menuRowText, { color: colors.text }]}>Skip this ask</Text>
+        </Pressable>
 
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void handleReport()}
-                style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}>
-                <ForefeltIcon color={colors.danger} name={icons.privacy} size={18} />
-                <Text style={[styles.menuRowText, { color: colors.danger }]}>Report ask</Text>
-              </Pressable>
-            </Animated.View>
-          </View>
-        </Modal>
-      ) : null}
+        {!author?.isMe ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void handleReport()}
+            style={({ pressed }) => [styles.menuRow, styles.menuRowLast, pressed && styles.pressed]}>
+            <ForefeltIcon color={colors.danger} name={icons.privacy} size={18} />
+            <Text style={[styles.menuRowText, { color: colors.danger }]}>Report ask</Text>
+          </Pressable>
+        ) : null}
+      </BottomSheetOverlay>
     </View>
   );
 }
@@ -1013,7 +1190,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter,
   },
   stage: {
-    paddingTop: 6,
+    paddingTop: 12,
     gap: 12,
   },
   authorRow: {
@@ -1026,38 +1203,35 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 11,
   },
-  authorMeta: {
+  authorMetaStack: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    gap: 1,
   },
   authorName: {
     fontFamily: fonts.semibold,
-    fontSize: 15,
+    fontSize: 15.5,
     lineHeight: 19,
     letterSpacing: -0.15,
-    flexShrink: 1,
   },
-  dot: {
-    fontSize: 13,
-  },
-  time: {
+  authorSub: {
     fontFamily: fonts.regular,
     fontSize: 13,
     lineHeight: 17,
   },
   moreBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
   question: {
-    ...type.question,
+    fontFamily: fonts.bold,
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: -0.45,
   },
   textCard: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -1099,60 +1273,66 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingTop: 4,
+    paddingBottom: 2,
   },
   engagementRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 18,
+    gap: 14,
   },
   metricCluster: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
+  metricDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 14,
+  },
   metricText: {
     fontFamily: fonts.medium,
-    fontSize: 13.5,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 18,
     fontVariant: ['tabular-nums'],
-  },
-  nextBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 4,
-  },
-  earnedHint: {
-    fontFamily: fonts.medium,
-    fontSize: 13,
-  },
-  nextPill: {
-    height: 36,
-    borderRadius: radius.pill,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  nextPillLabel: {
-    fontFamily: fonts.semibold,
-    fontSize: 13.5,
   },
   errorText: {
     ...type.caption,
     textAlign: 'center',
   },
   commentsBlock: {
-    marginTop: -4,
-  },
-  viewAllComments: {
-    paddingVertical: 12,
+    paddingTop: 2,
   },
   viewAllLabel: {
     fontFamily: fonts.medium,
-    fontSize: 13,
+    fontSize: 12.5,
+    paddingTop: 4,
+    paddingLeft: 44,
+  },
+  nextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 12,
+    paddingBottom: 4,
+    marginTop: 4,
+  },
+  earnedHint: {
+    fontFamily: fonts.medium,
+    fontSize: 12.5,
+  },
+  nextLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
+  },
+  nextLinkLabel: {
+    fontFamily: fonts.semibold,
+    fontSize: 15,
+    lineHeight: 19,
+    letterSpacing: -0.15,
   },
   backdrop: {
     zIndex: 1,
@@ -1163,8 +1343,8 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: layout.gutter,
-    paddingTop: 8,
-    paddingBottom: 6,
+    paddingTop: 10,
+    paddingBottom: 10,
     zIndex: 2,
     backgroundColor: 'transparent',
   },
@@ -1196,34 +1376,8 @@ const styles = StyleSheet.create({
     gap: space.sm,
     marginTop: space.sm,
   },
-  menuModalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  menuBackdrop: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(0,0,0,0.52)',
-  },
   menuSheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderRightWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: layout.gutter,
-  },
-  grabberWrap: {
-    alignItems: 'center',
-    paddingVertical: 10,
-  },
-  grabber: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
   },
   menuRow: {
     flexDirection: 'row',
@@ -1231,6 +1385,9 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  menuRowLast: {
+    borderBottomWidth: 0,
   },
   menuRowText: {
     ...type.bodyStrong,

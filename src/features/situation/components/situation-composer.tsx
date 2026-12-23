@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
+import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useSpeechTranscription } from '@/features/situation/hooks/use-speech-transcription';
@@ -65,6 +66,7 @@ function ListeningPresence() {
 export const SituationComposer = forwardRef<SituationComposerHandle, SituationComposerProps>(
   function SituationComposer({ value, onChangeText, onSubmit, onFocusChange }, forwardedRef) {
     const { colors, isDark } = useForefeltTheme();
+    const [focused, setFocused] = useState(false);
     const transcriptionPrefix = useRef('');
     const inputRef = useRef<TextInput>(null);
     useImperativeHandle(
@@ -120,9 +122,41 @@ export const SituationComposer = forwardRef<SituationComposerHandle, SituationCo
 
     return (
       <View style={styles.root}>
-        <View
+        <ForefeltMaterial
           accessibilityLabel="Practice writing area"
-          style={[styles.writingSurface, { borderBottomColor: colors.hairline }]}>
+          materialStyle="regular"
+          style={[
+            styles.writingSurface,
+            {
+              borderColor: focused
+                ? colors.accent
+                : isDark
+                  ? 'rgba(255, 255, 255, 0.14)'
+                  : colors.border,
+            },
+          ]}>
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(28, 28, 28, 0.72)'
+                  : 'rgba(255, 255, 255, 0.74)',
+              },
+            ]}
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              styles.glassSheen,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(255, 255, 255, 0.045)'
+                  : 'rgba(255, 255, 255, 0.42)',
+              },
+            ]}
+          />
           <TextInput
             ref={inputRef}
             accessibilityLabel="Describe what you are walking into"
@@ -133,9 +167,15 @@ export const SituationComposer = forwardRef<SituationComposerHandle, SituationCo
             keyboardAppearance={isDark ? 'dark' : 'light'}
             maxLength={1200}
             multiline
-            onBlur={() => onFocusChange?.(false)}
+            onBlur={() => {
+              setFocused(false);
+              onFocusChange?.(false);
+            }}
             onChangeText={onChangeText}
-            onFocus={() => onFocusChange?.(true)}
+            onFocus={() => {
+              setFocused(true);
+              onFocusChange?.(true);
+            }}
             onSubmitEditing={submitSituation}
             placeholder="Describe what’s about to happen…"
             placeholderTextColor={colors.textTertiary}
@@ -206,7 +246,7 @@ export const SituationComposer = forwardRef<SituationComposerHandle, SituationCo
               ) : null}
             </View>
           </View>
-        </View>
+        </ForefeltMaterial>
 
         <Pressable
           accessibilityLabel="Start practice"
@@ -248,10 +288,21 @@ const styles = StyleSheet.create({
     gap: space.md,
   },
   writingSurface: {
-    paddingTop: space.xs,
+    minHeight: 132,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: space.lg,
+    paddingTop: space.lg,
     paddingBottom: space.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: space.sm,
+    overflow: 'hidden',
+  },
+  glassSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '44%',
   },
   input: {
     fontFamily: fonts.regular,

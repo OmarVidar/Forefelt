@@ -54,15 +54,17 @@ import type {
 } from '@/features/perception/model';
 import { fetchMyAsksSummary } from '@/features/perception/my-asks-service';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import { publishPerceptionAsk } from '@/features/perception/publish-ask';
 import {
   VOICE_NOTE_ONLY_FALLBACK,
   localVoiceNoteExists,
 } from '@/features/perception/voice-note-service';
 import { ASK_TOPICS, type AskTopicSlug } from '@/features/social/model';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { selectionHaptic, transitionHaptic } from '@/lib/haptics';
+import { goLiveHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
 import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
+import { ForefeltApiError } from '@/services/forefelt-http';
 
 type ApertureIntent =
   | { type: 'open-camera' }
@@ -75,8 +77,8 @@ export default function HomeScreen() {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 380 || height < 720;
-  const { status } = useEntrySession();
-  const { begin, launchCount } = usePerceptionDraft();
+  const { status, user } = useEntrySession();
+  const { markLaunched, launchCount } = usePerceptionDraft();
   const [contentA, setContentA] = useState('');
   const [media, setMedia] = useState<LocalPerceptionMedia[]>([]);
   const [voiceNote, setVoiceNote] = useState<LocalPerceptionVoiceNote | null>(null);
@@ -87,6 +89,7 @@ export default function HomeScreen() {
   const [apertureActive, setApertureActive] = useState(false);
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [screenActive, setScreenActive] = useState(true);
   const composerRef = useRef<PerceptionComposerHandle>(null);
   const focusBlurTargetRef = useRef<View>(null);
@@ -189,35 +192,71 @@ export default function HomeScreen() {
     }, [handleComposerFocusChange, screenFocused, status]),
   );
 
-  const submit = () => {
-    if (navigationPendingRef.current) return;
+  const submit = async () => {
+    if (navigationPendingRef.current || submitting) return;
     const first = contentA.trim();
     const effectiveFirst = first
-      || (media.length === 2 ? 'Which one?' : voiceNote ? VOICE_NOTE_ONLY_FALLBACK : '');
+      || (voiceNote ? VOICE_NOTE_ONLY_FALLBACK : media.length === 2 ? 'Which one?' : '');
     if (!effectiveFirst) return;
     if (status !== 'authenticated') {
       navigationPendingRef.current = true;
       router.push('/(tabs)/you');
       return;
     }
+
+    Keyboard.dismiss();
+    composerRef.current?.blur();
+    handleComposerFocusChange(false);
     void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
     analytics.track('perception_submission_started', {
       test_type: media.length === 2 ? 'ab_choice' : 'single_perception',
       content_type: media.length > 0 ? 'image' : voiceNote ? 'voice_note' : 'text',
     });
-    begin({
-      contentA: effectiveFirst,
-      contentB: null,
-      contextOverride: null,
-      parentTestId: null,
-      media: applyStableMediaOptions(media),
-      voiceNote,
-      topic: selectedTopic,
-      isAnonymous,
-    });
-    handleComposerFocusChange(false);
+
     navigationPendingRef.current = true;
-    requestAnimationFrame(() => router.push('/perception/confirm'));
+    setSubmitting(true);
+    goLiveHaptic();
+
+    try {
+      const { testId } = await publishPerceptionAsk({
+        contentA: effectiveFirst,
+        contentB: null,
+        contextOverride: null,
+        parentTestId: null,
+        media,
+        voiceNote,
+        topic: selectedTopic,
+        isAnonymous,
+        userId: user?.id ?? null,
+      });
+
+      setContentA('');
+      setMedia([]);
+      setVoiceNote(null);
+      setSelectedTopic(null);
+      setIsAnonymous(false);
+      markLaunched();
+      router.push({ pathname: '/perception/results', params: { testId } });
+    } catch (caught) {
+      navigationPendingRef.current = false;
+      if (caught instanceof ForefeltApiError && caught.code === 'adult_profile_required') {
+        Alert.alert(
+          'One thing before you ask people',
+          'Human Exchange is for adults. Add your name, age, and gender once, then post your ask.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Finish profile', onPress: () => router.push('/auth/profile') },
+          ],
+        );
+      } else {
+        const message = caught instanceof Error && caught.message
+          ? caught.message
+          : 'Couldn’t post this ask. Nothing was spent.';
+        Alert.alert('Couldn’t post your ask', message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const showPermissionDenied = (kind: 'camera' | 'photos', canAskAgain: boolean) => {
@@ -461,74 +500,6 @@ export default function HomeScreen() {
                 </Reveal>
               ) : null}
 
-              <View style={styles.metaControls}>
-                <Pressable
-                  accessibilityLabel={
-                    isAnonymous ? 'Audience: Anonymous' : 'Audience: Public profile'
-                  }
-                  accessibilityRole="button"
-                  onPress={() => {
-                    selectionHaptic();
-                    setIsAnonymous((prev) => !prev);
-                  }}
-                  style={({ pressed }) => [
-                    styles.privacyPill,
-                    {
-                      backgroundColor: isAnonymous ? colors.accentSoft : colors.elevated,
-                      borderColor: isAnonymous ? colors.accent : colors.border,
-                    },
-                    pressed && styles.pressed,
-                  ]}>
-                  <ForefeltIcon
-                    color={isAnonymous ? colors.accent : colors.textSecondary}
-                    name={isAnonymous ? icons.eyeOff : icons.globe}
-                    size={13}
-                  />
-                  <Text
-                    style={[
-                      styles.metaChipLabel,
-                      { color: isAnonymous ? colors.text : colors.textSecondary },
-                    ]}>
-                    {isAnonymous ? 'Anonymous' : 'Public'}
-                  </Text>
-                </Pressable>
-
-                <ScrollView
-                  contentContainerStyle={styles.topicRail}
-                  horizontal
-                  showsHorizontalScrollIndicator={false}>
-                  {ASK_TOPICS.map((topic) => {
-                    const active = selectedTopic === topic.slug;
-                    return (
-                      <Pressable
-                        key={topic.slug}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
-                        onPress={() => {
-                          selectionHaptic();
-                          setSelectedTopic(active ? null : topic.slug);
-                        }}
-                        style={({ pressed }) => [
-                          styles.topicPill,
-                          {
-                            backgroundColor: active ? colors.inverse : colors.elevated,
-                            borderColor: active ? colors.inverse : colors.border,
-                          },
-                          pressed && styles.pressed,
-                        ]}>
-                        <Text
-                          style={[
-                            styles.metaChipLabel,
-                            { color: active ? colors.inverseText : colors.textSecondary },
-                          ]}>
-                          {topic.title}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-
               {mediaMode ? (
                 <Animated.View
                   entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}
@@ -595,6 +566,113 @@ export default function HomeScreen() {
                   </Pressable>
                 </Pressable>
               )}
+
+              <View
+                style={[
+                  styles.topicSection,
+                  {
+                    backgroundColor: isDark ? '#111110' : colors.surface,
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : colors.border,
+                  },
+                ]}>
+                <View style={styles.topicSectionHeader}>
+                  <View style={styles.topicLabelGroup}>
+                    <Text style={[styles.topicEyebrow, { color: colors.textTertiary }]}>
+                      TOPIC
+                    </Text>
+                    {selectedTopic ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        hitSlop={8}
+                        onPress={() => {
+                          selectionHaptic();
+                          setSelectedTopic(null);
+                        }}>
+                        <Text style={[styles.topicClear, { color: colors.accent }]}>Clear</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <Pressable
+                    accessibilityLabel={
+                      isAnonymous ? 'Audience: Anonymous' : 'Audience: Public profile'
+                    }
+                    accessibilityRole="button"
+                    onPress={() => {
+                      selectionHaptic();
+                      setIsAnonymous((prev) => !prev);
+                    }}
+                    style={({ pressed }) => [
+                      styles.privacyPill,
+                      {
+                        backgroundColor: isAnonymous
+                          ? colors.accentSoft
+                          : isDark
+                            ? 'rgba(255,255,255,0.04)'
+                            : colors.canvas,
+                        borderColor: isAnonymous ? colors.accent : colors.border,
+                      },
+                      pressed && styles.pressed,
+                    ]}>
+                    <ForefeltIcon
+                      color={isAnonymous ? colors.accent : colors.textSecondary}
+                      name={isAnonymous ? icons.eyeOff : icons.globe}
+                      size={13}
+                    />
+                    <Text
+                      style={[
+                        styles.privacyLabel,
+                        { color: isAnonymous ? colors.text : colors.textSecondary },
+                      ]}>
+                      {isAnonymous ? 'Anonymous' : 'Public'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.topicGrid}>
+                  {ASK_TOPICS.map((topic) => {
+                    const active = selectedTopic === topic.slug;
+                    return (
+                      <Pressable
+                        key={topic.slug}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => {
+                          selectionHaptic();
+                          setSelectedTopic(active ? null : topic.slug);
+                        }}
+                        style={({ pressed }) => [
+                          styles.topicTile,
+                          {
+                            backgroundColor: active
+                              ? colors.accentSoft
+                              : isDark
+                                ? '#181817'
+                                : colors.elevated,
+                            borderColor: active
+                              ? colors.accent
+                              : isDark
+                                ? 'rgba(255,255,255,0.08)'
+                                : colors.border,
+                          },
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.topicTileLabel,
+                            {
+                              color: active ? colors.text : colors.textSecondary,
+                              fontFamily: active ? fonts.semibold : fonts.medium,
+                            },
+                          ]}>
+                          {topic.title}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
             </ScrollView>
           </Screen>
         </View>
@@ -626,7 +704,8 @@ export default function HomeScreen() {
           onChangeA={setContentA}
           onChangeVoiceNote={setVoiceNote}
           onFocusChange={handleComposerFocusChange}
-          onSubmit={submit}
+          onSubmit={() => void submit()}
+          submitting={submitting}
           voiceNote={voiceNote}
         />
       </Animated.View>
@@ -716,13 +795,36 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     maxWidth: 340,
   },
-  metaControls: {
+  topicSection: {
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    gap: 12,
+    marginTop: 2,
+  },
+  topicSectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  topicLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  topicEyebrow: {
+    ...type.eyebrow,
+    fontSize: 10.5,
+    letterSpacing: 1.2,
+  },
+  topicClear: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    lineHeight: 15,
   },
   privacyPill: {
-    height: 32,
+    height: 30,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 11,
@@ -730,22 +832,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
   },
-  topicRail: {
-    gap: 6,
-    paddingRight: space.md,
+  privacyLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    lineHeight: 15,
   },
-  topicPill: {
-    height: 32,
-    borderRadius: radius.pill,
+  topicGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  topicTile: {
+    flexGrow: 1,
+    flexBasis: '30%',
+    height: 38,
+    borderRadius: 11,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  metaChipLabel: {
-    fontFamily: fonts.medium,
-    fontSize: 12.5,
+  topicTileLabel: {
+    fontSize: 13,
     lineHeight: 16,
+    letterSpacing: -0.1,
   },
   mediaStage: {
     gap: space.xs,

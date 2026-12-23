@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -12,18 +11,20 @@ import {
   Text,
   View,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ForefeltSpeech from '../../../modules/forefelt-speech';
+import { BottomSheetOverlay } from '@/components/core/bottom-sheet-overlay';
 import { Button } from '@/components/core/button';
 import { ForefeltHeader } from '@/components/core/forefelt-header';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
-import { fonts, layout, motion, opacity, radius, space, type } from '@/design/tokens';
+import { fonts, layout, opacity, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { AuthOptions } from '@/features/auth/components/auth-options';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
+import { useUserProfileState } from '@/features/auth/user-profile-provider';
+import { verbatimAskText } from '@/features/perception/presentation';
 import { CommentsSheet } from '@/features/social/components/comments-sheet';
 import { FeedPostCard } from '@/features/social/components/feed-post-card';
 import { TopicCardsRow } from '@/features/social/components/topic-cards-row';
@@ -37,10 +38,10 @@ import {
   castSocialTake,
   fetchSocialFeed,
   fetchTopicSummaries,
+  setPendingJudgeFeedItem,
   toggleAskLike,
   toggleFollowUser,
 } from '@/features/social/social-service';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/haptics';
 import { forefeltApi } from '@/services/forefelt-api';
 
@@ -50,8 +51,12 @@ const PAGE_SIZE = 18;
 export default function CommunityScreen() {
   const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
-  const reducedMotion = useReducedMotion();
-  const { status, providers } = useEntrySession();
+  const { status, providers, user } = useEntrySession();
+  const { state: profileState } = useUserProfileState();
+  const myProfile = profileState.status === 'ready' ? profileState.profile : null;
+  const currentUserId = user?.id ?? null;
+  const myDisplayName = myProfile?.displayName ?? 'You';
+  const myAvatarUrl = myProfile?.avatarUrl ?? null;
   const [mode, setMode] = useState<FeedMode>('for_you');
   const [selectedTopic, setSelectedTopic] = useState<AskTopicSlug | null>(null);
   const [topics, setTopics] = useState<TopicSummary[]>([]);
@@ -148,17 +153,28 @@ export default function CommunityScreen() {
       const outcome = await castSocialTake({ testId: post.id, optionId });
       confirmationHaptic();
       setItems((prev) =>
-        prev.map((item) =>
-          item.id === post.id
-            ? {
-                ...item,
-                myOptionId: outcome.myOptionId ?? optionId,
-                takesCount: outcome.takesCount,
-                resultsRevealed: true,
-                results: outcome.results,
-              }
-            : item,
-        ),
+        prev.map((item) => {
+          if (item.id !== post.id) return item;
+          const nextTakers =
+            currentUserId && !item.recentTakers.some((t) => t.userId === currentUserId)
+              ? [
+                  {
+                    userId: currentUserId,
+                    displayName: myDisplayName,
+                    avatarUrl: myAvatarUrl,
+                  },
+                  ...item.recentTakers,
+                ].slice(0, 3)
+              : item.recentTakers;
+          return {
+            ...item,
+            myOptionId: outcome.myOptionId ?? optionId,
+            takesCount: outcome.takesCount,
+            recentTakers: nextTakers,
+            resultsRevealed: true,
+            results: outcome.results,
+          };
+        }),
       );
       if (outcome.accepted) {
         setTopics((prev) =>
@@ -178,7 +194,7 @@ export default function CommunityScreen() {
       votingIdsRef.current.delete(post.id);
       setVotingIds(new Set(votingIdsRef.current));
     }
-  }, []);
+  }, [currentUserId, myAvatarUrl, myDisplayName]);
 
   const handleToggleLike = useCallback(async (post: SocialFeedItem) => {
     if (likingIdsRef.current.has(post.id)) return;
@@ -283,6 +299,15 @@ export default function CommunityScreen() {
     [handleToggleLike],
   );
 
+  const handleOpenPost = useCallback((post: SocialFeedItem) => {
+    void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+    setPendingJudgeFeedItem(post);
+    router.push({
+      pathname: '/(tabs)/judge',
+      params: { testId: post.id, openTs: String(Date.now()) },
+    });
+  }, []);
+
   const handleCloseComments = useCallback(() => {
     setActiveCommentPost(null);
   }, []);
@@ -303,12 +328,13 @@ export default function CommunityScreen() {
         item={item}
         onOpenComments={setActiveCommentPost}
         onOpenMenu={setMenuPost}
+        onOpenPost={handleOpenPost}
         onToggleLike={handleToggleLikePress}
         onVote={handleVotePress}
         voting={votingIds.has(item.id)}
       />
     ),
-    [handleToggleLikePress, handleVotePress, votingIds],
+    [handleOpenPost, handleToggleLikePress, handleVotePress, votingIds],
   );
 
   const selectedTopicTitle = useMemo(() => {
@@ -364,47 +390,51 @@ export default function CommunityScreen() {
     );
   }
 
-  return (
-    <Screen edges={['top', 'left', 'right']}>
-      <ForefeltHeader wordmark />
+  const headerSurface = isDark ? '#121211' : '#EFECE5';
 
-      <View style={[styles.tabRow, { borderBottomColor: colors.hairline }]}>
-        {(['for_you', 'following'] as const).map((tabKey) => {
-          const active = mode === tabKey;
-          const label = tabKey === 'for_you' ? 'For you' : 'Following';
-          return (
-            <Pressable
-              key={tabKey}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              onPress={() => {
-                selectionHaptic();
-                if (active) {
-                  void loadFeed('refresh');
-                  return;
-                }
-                handleSelectMode(tabKey);
-              }}
-              style={styles.tabBtn}>
-              <Text
-                style={[
-                  styles.tabLabel,
-                  {
-                    color: active ? colors.text : colors.textTertiary,
-                    fontFamily: active ? fonts.semibold : fonts.medium,
-                  },
-                ]}>
-                {label}
-              </Text>
-              <View
-                style={[
-                  styles.tabIndicator,
-                  { backgroundColor: active ? colors.accent : 'transparent' },
-                ]}
-              />
-            </Pressable>
-          );
-        })}
+  return (
+    <Screen edges={['left', 'right']}>
+      <View style={[styles.headerSurface, { backgroundColor: headerSurface, paddingTop: insets.top }]}>
+        <ForefeltHeader wordmark />
+
+        <View style={[styles.tabRow, { borderBottomColor: colors.hairline }]}>
+          {(['for_you', 'following'] as const).map((tabKey) => {
+            const active = mode === tabKey;
+            const label = tabKey === 'for_you' ? 'For you' : 'Following';
+            return (
+              <Pressable
+                key={tabKey}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  selectionHaptic();
+                  if (active) {
+                    void loadFeed('refresh');
+                    return;
+                  }
+                  handleSelectMode(tabKey);
+                }}
+                style={styles.tabBtn}>
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    {
+                      color: active ? colors.text : colors.textTertiary,
+                      fontFamily: active ? fonts.semibold : fonts.medium,
+                    },
+                  ]}>
+                  {label}
+                </Text>
+                <View
+                  style={[
+                    styles.tabIndicator,
+                    { backgroundColor: active ? colors.accent : 'transparent' },
+                  ]}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
 
       <FlatList
@@ -416,6 +446,7 @@ export default function CommunityScreen() {
         extraData={votingIds}
         initialNumToRender={6}
         keyExtractor={keyExtractor}
+        keyboardShouldPersistTaps="handled"
         maxToRenderPerBatch={6}
         removeClippedSubviews={Platform.OS === 'android'}
         updateCellsBatchingPeriod={40}
@@ -494,128 +525,104 @@ export default function CommunityScreen() {
       <CommentsSheet
         onClose={handleCloseComments}
         onCommentsCountChange={handleCommentsCountChange}
-        question={activeCommentPost?.question}
+        question={
+          activeCommentPost
+            ? verbatimAskText({
+                contentA: activeCommentPost.contentA,
+                question: activeCommentPost.question,
+                mediaCount: activeCommentPost.media.length,
+                hasVoiceNote: Boolean(activeCommentPost.voiceNote?.url),
+                voiceOnlyLabel: 'Voice note',
+              }) ?? undefined
+            : undefined
+        }
         testId={activeCommentPost?.id ?? null}
       />
 
-      {menuPost ? (
-        <Modal
-          animationType="none"
-          hardwareAccelerated
-          navigationBarTranslucent
-          onRequestClose={() => setMenuPost(null)}
-          statusBarTranslucent
-          transparent
-          visible>
-          <View style={styles.menuModalRoot}>
-            <Animated.View
-              entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
-              exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
-              style={styles.menuBackdrop}>
-              <Pressable onPress={() => setMenuPost(null)} style={StyleSheet.absoluteFill} />
-            </Animated.View>
+      <BottomSheetOverlay
+        backdropOpacity={0.52}
+        backgroundColor={colors.elevated}
+        onClose={() => setMenuPost(null)}
+        portalName="community-post-menu"
+        sheetStyle={styles.menuSheet}
+        visible={Boolean(menuPost)}>
+        {menuPost?.author.isMe ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              const id = menuPost.id;
+              setMenuPost(null);
+              router.push({ pathname: '/perception/results', params: { testId: id } });
+            }}
+            style={({ pressed }) => [
+              styles.menuRow,
+              { borderBottomColor: colors.hairline },
+              pressed && styles.pressed,
+            ]}>
+            <ForefeltIcon color={colors.text} name={icons.history} size={18} />
+            <Text style={[styles.menuRowText, { color: colors.text }]}>View full results & controls</Text>
+          </Pressable>
+        ) : null}
 
-            <Animated.View
-              entering={
-                reducedMotion
-                  ? undefined
-                  : SlideInDown.springify().damping(24).stiffness(280).mass(0.84)
-              }
-              exiting={reducedMotion ? undefined : SlideOutDown.duration(motion.duration.fast)}
-              style={[
-                styles.menuSheet,
-                {
-                  backgroundColor: colors.elevated,
-                  borderColor: isDark ? 'rgba(255,255,255,0.12)' : colors.border,
-                  paddingBottom: Math.max(insets.bottom, 12) + 8,
-                },
+        {menuPost && !menuPost.author.isMe && !menuPost.author.isAnonymous && menuPost.author.userId ? (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void handleFollowFromMenu(menuPost)}
+              style={({ pressed }) => [
+                styles.menuRow,
+                { borderBottomColor: colors.hairline },
+                pressed && styles.pressed,
               ]}>
-              <View style={styles.grabberWrap}>
-                <View
-                  style={[
-                    styles.grabber,
-                    { backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)' },
-                  ]}
-                />
-              </View>
+              <ForefeltIcon color={colors.text} name={icons.person} size={18} />
+              <Text style={[styles.menuRowText, { color: colors.text }]}>
+                {menuPost.author.isFollowing
+                  ? `Unfollow ${menuPost.author.displayName}`
+                  : `Follow ${menuPost.author.displayName}`}
+              </Text>
+            </Pressable>
 
-              {menuPost.author.isMe ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    const id = menuPost.id;
-                    setMenuPost(null);
-                    router.push({ pathname: '/perception/results', params: { testId: id } });
-                  }}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    { borderBottomColor: colors.hairline },
-                    pressed && styles.pressed,
-                  ]}>
-                  <ForefeltIcon color={colors.text} name={icons.history} size={18} />
-                  <Text style={[styles.menuRowText, { color: colors.text }]}>View full results & controls</Text>
-                </Pressable>
-              ) : null}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                const targetId = menuPost.author.userId;
+                setMenuPost(null);
+                if (targetId) {
+                  router.push({
+                    pathname: '/profile/[userId]' as never,
+                    params: { userId: targetId },
+                  });
+                }
+              }}
+              style={({ pressed }) => [
+                styles.menuRow,
+                { borderBottomColor: colors.hairline },
+                pressed && styles.pressed,
+              ]}>
+              <ForefeltIcon color={colors.text} name={icons.chevronRight} size={16} />
+              <Text style={[styles.menuRowText, { color: colors.text }]}>View profile</Text>
+            </Pressable>
+          </>
+        ) : null}
 
-              {!menuPost.author.isMe && !menuPost.author.isAnonymous && menuPost.author.userId ? (
-                <>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void handleFollowFromMenu(menuPost)}
-                    style={({ pressed }) => [
-                      styles.menuRow,
-                      { borderBottomColor: colors.hairline },
-                      pressed && styles.pressed,
-                    ]}>
-                    <ForefeltIcon color={colors.text} name={icons.person} size={18} />
-                    <Text style={[styles.menuRowText, { color: colors.text }]}>
-                      {menuPost.author.isFollowing
-                        ? `Unfollow ${menuPost.author.displayName}`
-                        : `Follow ${menuPost.author.displayName}`}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => {
-                      const targetId = menuPost.author.userId;
-                      setMenuPost(null);
-                      if (targetId) {
-                        router.push({
-                          pathname: '/profile/[userId]' as never,
-                          params: { userId: targetId },
-                        });
-                      }
-                    }}
-                    style={({ pressed }) => [
-                      styles.menuRow,
-                      { borderBottomColor: colors.hairline },
-                      pressed && styles.pressed,
-                    ]}>
-                    <ForefeltIcon color={colors.text} name={icons.chevronRight} size={16} />
-                    <Text style={[styles.menuRowText, { color: colors.text }]}>View profile</Text>
-                  </Pressable>
-                </>
-              ) : null}
-
-              {!menuPost.author.isMe ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void handleReportFromMenu(menuPost)}
-                  style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}>
-                  <ForefeltIcon color={colors.danger} name={icons.privacy} size={18} />
-                  <Text style={[styles.menuRowText, { color: colors.danger }]}>Report ask</Text>
-                </Pressable>
-              ) : null}
-            </Animated.View>
-          </View>
-        </Modal>
-      ) : null}
+        {menuPost && !menuPost.author.isMe ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void handleReportFromMenu(menuPost)}
+            style={({ pressed }) => [styles.menuRow, styles.menuRowLast, pressed && styles.pressed]}>
+            <ForefeltIcon color={colors.danger} name={icons.privacy} size={18} />
+            <Text style={[styles.menuRowText, { color: colors.danger }]}>Report ask</Text>
+          </Pressable>
+        ) : null}
+      </BottomSheetOverlay>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  headerSurface: {
+    width: '100%',
+  },
   tabRow: {
     flexDirection: 'row',
     paddingHorizontal: layout.gutter,
@@ -700,34 +707,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     maxWidth: 340,
   },
-  menuModalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  menuBackdrop: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(0,0,0,0.52)',
-  },
   menuSheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderRightWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: layout.gutter,
-  },
-  grabberWrap: {
-    alignItems: 'center',
-    paddingVertical: 10,
-  },
-  grabber: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
   },
   menuRow: {
     flexDirection: 'row',
@@ -735,6 +716,9 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  menuRowLast: {
+    borderBottomWidth: 0,
   },
   menuRowText: {
     ...type.bodyStrong,

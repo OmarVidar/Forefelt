@@ -1,35 +1,77 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 import { BackButton } from '@/components/core/back-button';
 import { Button } from '@/components/core/button';
 import { Screen } from '@/components/core/screen';
-import { radius, layout, space, type } from '@/design/tokens';
+import { layout, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import { publishPerceptionAsk } from '@/features/perception/publish-ask';
+import { goLiveHaptic } from '@/lib/haptics';
+import { ForefeltApiError } from '@/services/forefelt-http';
 
 export default function PerceptionReviseScreen() {
   const { colors, isDark } = useForefeltTheme();
-  const { submission, begin } = usePerceptionDraft();
+  const { user } = useEntrySession();
+  const { submission, markLaunched } = usePerceptionDraft();
   const [contentA, setContentA] = useState(submission?.contentA ?? '');
   const [contentB, setContentB] = useState(submission?.contentB ?? '');
+  const [submitting, setSubmitting] = useState(false);
   const hasSecondVersion = Boolean(submission?.contentB?.trim());
   const first = contentA.trim();
   const second = hasSecondVersion ? contentB.trim() : '';
-  const canSubmit = Boolean(submission && first && (!hasSecondVersion || second));
+  const canSubmit = Boolean(submission && first && (!hasSecondVersion || second) && !submitting);
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSubmit || !submission) return;
     Keyboard.dismiss();
-    begin({
-      contentA: first,
-      contentB: second || null,
-      contextOverride: submission.contextOverride,
-      parentTestId: submission.parentTestId,
-      media: [],
-    });
-    router.replace('/perception/confirm');
+    setSubmitting(true);
+    goLiveHaptic();
+    try {
+      const { testId } = await publishPerceptionAsk({
+        contentA: first,
+        contentB: second || null,
+        contextOverride: submission.contextOverride,
+        parentTestId: submission.parentTestId,
+        media: [],
+        voiceNote: null,
+        topic: submission.topic ?? null,
+        isAnonymous: Boolean(submission.isAnonymous),
+        userId: user?.id ?? null,
+      });
+      markLaunched();
+      router.replace({ pathname: '/perception/results', params: { testId } });
+    } catch (caught) {
+      if (caught instanceof ForefeltApiError && caught.code === 'adult_profile_required') {
+        Alert.alert(
+          'Finish your profile',
+          'Add your name, age, and gender once, then post your ask.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Finish profile', onPress: () => router.push('/auth/profile') },
+          ],
+        );
+      } else {
+        const message = caught instanceof Error && caught.message
+          ? caught.message
+          : 'Couldn’t post this version. Nothing was spent.';
+        Alert.alert('Couldn’t post your ask', message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -47,12 +89,13 @@ export default function PerceptionReviseScreen() {
             <TextInput
               accessibilityLabel={hasSecondVersion ? 'This version' : 'New version'}
               autoCapitalize="sentences"
+              editable={!submitting}
               enablesReturnKeyAutomatically
               keyboardAppearance={isDark ? 'dark' : 'light'}
               maxLength={2000}
               multiline
               onChangeText={setContentA}
-              onSubmitEditing={submit}
+              onSubmitEditing={() => void submit()}
               placeholder={hasSecondVersion ? 'This version' : 'What should people judge?'}
               placeholderTextColor={colors.textTertiary}
               returnKeyType="send"
@@ -68,12 +111,13 @@ export default function PerceptionReviseScreen() {
                 <TextInput
                   accessibilityLabel="That version"
                   autoCapitalize="sentences"
+                  editable={!submitting}
                   enablesReturnKeyAutomatically
                   keyboardAppearance={isDark ? 'dark' : 'light'}
                   maxLength={2000}
                   multiline
                   onChangeText={setContentB}
-                  onSubmitEditing={submit}
+                  onSubmitEditing={() => void submit()}
                   placeholder="That version"
                   placeholderTextColor={colors.textTertiary}
                   returnKeyType="send"
@@ -86,7 +130,7 @@ export default function PerceptionReviseScreen() {
               </View>
             ) : null}
           </View>
-          <Button disabled={!canSubmit} label="Ask people" onPress={submit} />
+          <Button disabled={!canSubmit} label="Ask people" loading={submitting} onPress={() => void submit()} />
         </View>
       </KeyboardAvoidingView>
     </Screen>

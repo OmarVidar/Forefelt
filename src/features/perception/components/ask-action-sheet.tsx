@@ -2,15 +2,14 @@ import { Image } from 'expo-image';
 import { memo, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { BottomSheetOverlay } from '@/components/core/bottom-sheet-overlay';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
@@ -55,8 +54,7 @@ export const AskActionSheet = memo(function AskActionSheet({
   onRevise,
   onDelete,
 }: Props) {
-  const { colors, isDark } = useForefeltTheme();
-  const insets = useSafeAreaInsets();
+  const { colors } = useForefeltTheme();
   const reducedMotion = useReducedMotion();
   const [confirmDeleteAskId, setConfirmDeleteAskId] = useState<string | null>(null);
 
@@ -80,58 +78,15 @@ export const AskActionSheet = memo(function AskActionSheet({
   };
 
   return (
-    <Modal
-      animationType="none"
-      hardwareAccelerated
-      navigationBarTranslucent
-      onRequestClose={dismiss}
-      statusBarTranslucent
-      transparent
+    <BottomSheetOverlay
+      backdropOpacity={0.48}
+      backgroundColor={colors.elevated}
+      disabled={busy}
+      onClose={dismiss}
+      portalName="ask-action-sheet"
+      sheetStyle={styles.sheet}
       visible>
-      <View style={styles.modalRoot}>
-        <Animated.View
-          entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
-          exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
-          style={styles.backdrop}>
-          <Pressable
-            accessibilityLabel="Close ask actions"
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={dismiss}
-            style={StyleSheet.absoluteFill}
-          />
-        </Animated.View>
-
-        <Animated.View
-          entering={
-            reducedMotion
-              ? undefined
-              : SlideInDown.springify().damping(24).stiffness(280).mass(0.82)
-          }
-          exiting={reducedMotion ? undefined : SlideOutDown.duration(motion.duration.fast)}
-          renderToHardwareTextureAndroid
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.elevated,
-              borderColor: isDark ? 'rgba(255,255,255,0.12)' : colors.border,
-              paddingBottom: Math.max(insets.bottom, space.md) + space.sm,
-            },
-          ]}>
-          <View style={styles.grabberWrap}>
-            <View
-              style={[
-                styles.grabber,
-                {
-                  backgroundColor: isDark
-                    ? 'rgba(255,255,255,0.22)'
-                    : 'rgba(0,0,0,0.16)',
-                },
-              ]}
-            />
-          </View>
-
-          <View style={[styles.previewRow, { borderBottomColor: colors.hairline }]}>
+      <View style={[styles.previewRow, { borderBottomColor: colors.hairline }]}>
             {ask.thumbnailUrl ? (
               <Image
                 contentFit="cover"
@@ -306,9 +261,7 @@ export const AskActionSheet = memo(function AskActionSheet({
               <Text style={[styles.cancelLabel, { color: colors.text }]}>Cancel</Text>
             </Pressable>
           ) : null}
-        </Animated.View>
-      </View>
-    </Modal>
+    </BottomSheetOverlay>
   );
 });
 
@@ -368,36 +321,9 @@ function SheetRow({
 }
 
 const styles = StyleSheet.create({
-  modalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.44)',
-  },
   sheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderRightWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: space.lg,
-    paddingTop: space.xs,
     gap: space.md,
-  },
-  grabberWrap: {
-    alignItems: 'center',
-    paddingVertical: space.xs,
-  },
-  grabber: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
   },
   previewRow: {
     flexDirection: 'row',

@@ -7,8 +7,10 @@ import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { VoiceNotePlayer } from '@/features/perception/components/voice-note-player';
+import { verbatimAskText } from '@/features/perception/presentation';
 import { isVoiceNoteFallbackText } from '@/features/perception/voice-note-service';
 import { SocialPhotoPair } from '@/features/social/components/social-photo-pair';
+import { TakersAvatarStack } from '@/features/social/components/takers-avatar-stack';
 import type { SocialFeedItem } from '@/features/social/model';
 import {
   formatCompactCount,
@@ -19,28 +21,27 @@ import { selectionHaptic } from '@/lib/haptics';
 type Props = {
   item: SocialFeedItem;
   voting?: boolean;
+  onOpenPost: (item: SocialFeedItem) => void;
   onVote: (item: SocialFeedItem, optionId: string) => void;
   onToggleLike: (item: SocialFeedItem) => void;
   onOpenComments: (item: SocialFeedItem) => void;
   onOpenMenu: (item: SocialFeedItem) => void;
 };
 
-function feedQuestion(item: SocialFeedItem): string {
-  const rawA = item.contentA.trim();
-  if (
-    item.media.length > 0
-    && rawA
-    && !/^photo [ab]$/iu.test(rawA)
-    && !isVoiceNoteFallbackText(rawA)
-  ) {
-    return rawA;
-  }
-  return item.question || rawA;
+function feedQuestion(item: SocialFeedItem): string | null {
+  return verbatimAskText({
+    contentA: item.contentA,
+    question: item.question,
+    mediaCount: item.media.length,
+    hasVoiceNote: Boolean(item.voiceNote?.url),
+    voiceOnlyLabel: null,
+  });
 }
 
 export const FeedPostCard = memo(function FeedPostCard({
   item,
   voting = false,
+  onOpenPost,
   onVote,
   onToggleLike,
   onOpenComments,
@@ -76,12 +77,21 @@ export const FeedPostCard = memo(function FeedPostCard({
   };
 
   return (
-    <View style={[styles.post, { borderBottomColor: colors.hairline }]}>
+    <Pressable
+      accessibilityHint="Opens this ask in Judge"
+      onPress={() => {
+        selectionHaptic();
+        onOpenPost(item);
+      }}
+      style={[styles.post, { borderBottomColor: colors.hairline }]}>
       <View style={styles.authorRow}>
         <Pressable
           accessibilityLabel={`View ${item.author.displayName}'s profile`}
           disabled={!canOpenProfile}
-          onPress={openProfile}
+          onPress={(event) => {
+            event.stopPropagation();
+            openProfile();
+          }}
           style={styles.authorIdentity}>
           <ProfileAvatar
             avatarUrl={item.author.avatarUrl}
@@ -103,7 +113,8 @@ export const FeedPostCard = memo(function FeedPostCard({
           accessibilityLabel="More options"
           accessibilityRole="button"
           hitSlop={10}
-          onPress={() => {
+          onPress={(event) => {
+            event.stopPropagation();
             selectionHaptic();
             onOpenMenu(item);
           }}
@@ -112,7 +123,9 @@ export const FeedPostCard = memo(function FeedPostCard({
         </Pressable>
       </View>
 
-      <Text style={[styles.question, { color: colors.text }]}>{question}</Text>
+      {question && !(item.media.length === 0 && item.contentB) ? (
+        <Text style={[styles.question, { color: colors.text }]}>{question}</Text>
+      ) : null}
 
       {item.media.length > 0 ? (
         <View style={styles.mediaWrap}>
@@ -125,47 +138,8 @@ export const FeedPostCard = memo(function FeedPostCard({
             selectedOptionId={item.myOptionId}
             variant="feed"
           />
-          {item.media.length === 1 && item.responseOptions.length > 0 ? (
-            <View style={styles.singlePhotoOptions}>
-              {item.responseOptions.map((opt) => {
-                const matchedResult = item.resultsRevealed
-                  ? item.results.find((r) => r.id.toLowerCase() === opt.id.toLowerCase())
-                  : undefined;
-                const selected = item.myOptionId?.toLowerCase() === opt.id.toLowerCase();
-                return (
-                  <Pressable
-                    key={opt.id}
-                    accessibilityRole="button"
-                    disabled={!canVoteOptions}
-                    onPress={() => onVote(item, opt.id)}
-                    style={({ pressed }) => [
-                      styles.textOptionPill,
-                      {
-                        backgroundColor: selected ? colors.accentSoft : colors.surface,
-                        borderColor: selected ? colors.accent : colors.border,
-                      },
-                      pressed && canVoteOptions && styles.pressed,
-                    ]}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.textOptionLabel,
-                        { color: selected ? colors.text : colors.textSecondary },
-                      ]}>
-                      {opt.label}
-                    </Text>
-                    {matchedResult ? (
-                      <Text style={[styles.textOptionPct, { color: colors.text }]}>
-                        {matchedResult.percentage}%
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
         </View>
-      ) : !hideFallbackText ? (
+      ) : !hideFallbackText && item.contentB ? (
         <View
           style={[
             styles.textCard,
@@ -174,57 +148,13 @@ export const FeedPostCard = memo(function FeedPostCard({
               borderColor: isDark ? 'rgba(255,255,255,0.09)' : colors.border,
             },
           ]}>
-          <Text selectable style={[styles.textCardBody, { color: colors.text }]}>
+          <Text style={[styles.textCardBody, { color: colors.text }]}>
             {item.contentA}
           </Text>
-          {item.contentB ? (
-            <>
-              <View style={[styles.textDivider, { backgroundColor: colors.hairline }]} />
-              <Text selectable style={[styles.textCardBody, { color: colors.text }]}>
-                {item.contentB}
-              </Text>
-            </>
-          ) : null}
-
-          {item.responseOptions.length > 0 ? (
-            <View style={styles.textOptions}>
-              {item.responseOptions.map((opt) => {
-                const matchedResult = item.resultsRevealed
-                  ? item.results.find((r) => r.id.toLowerCase() === opt.id.toLowerCase())
-                  : undefined;
-                const selected = item.myOptionId?.toLowerCase() === opt.id.toLowerCase();
-                return (
-                  <Pressable
-                    key={opt.id}
-                    accessibilityRole="button"
-                    disabled={!canVoteOptions}
-                    onPress={() => onVote(item, opt.id)}
-                    style={({ pressed }) => [
-                      styles.textOptionPill,
-                      {
-                        backgroundColor: selected ? colors.accentSoft : colors.surface,
-                        borderColor: selected ? colors.accent : colors.border,
-                      },
-                      pressed && canVoteOptions && styles.pressed,
-                    ]}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.textOptionLabel,
-                        { color: selected ? colors.text : colors.textSecondary },
-                      ]}>
-                      {opt.label}
-                    </Text>
-                    {matchedResult ? (
-                      <Text style={[styles.textOptionPct, { color: colors.text }]}>
-                        {matchedResult.percentage}%
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
+          <View style={[styles.textDivider, { backgroundColor: colors.hairline }]} />
+          <Text style={[styles.textCardBody, { color: colors.text }]}>
+            {item.contentB}
+          </Text>
         </View>
       ) : null}
 
@@ -240,31 +170,63 @@ export const FeedPostCard = memo(function FeedPostCard({
         </View>
       ) : null}
 
+      {item.media.length < 2 && item.responseOptions.length > 0 ? (
+        <View style={styles.singlePhotoOptions}>
+          {item.responseOptions.map((opt) => {
+            const matchedResult = item.resultsRevealed
+              ? item.results.find((r) => r.id.toLowerCase() === opt.id.toLowerCase())
+              : undefined;
+            const selected = item.myOptionId?.toLowerCase() === opt.id.toLowerCase();
+            return (
+              <Pressable
+                key={opt.id}
+                accessibilityRole="button"
+                disabled={!canVoteOptions}
+                onPress={(event) => {
+                  event.stopPropagation();
+                  onVote(item, opt.id);
+                }}
+                style={({ pressed }) => [
+                  styles.textOptionPill,
+                  {
+                    backgroundColor: selected ? colors.accentSoft : colors.surface,
+                    borderColor: selected ? colors.accent : colors.border,
+                  },
+                  pressed && canVoteOptions && styles.pressed,
+                ]}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.textOptionLabel,
+                    { color: selected ? colors.text : colors.textSecondary },
+                  ]}>
+                  {opt.label}
+                </Text>
+                {matchedResult ? (
+                  <Text style={[styles.textOptionPct, { color: colors.text }]}>
+                    {matchedResult.percentage}%
+                  </Text>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
       <View style={styles.engagementRow}>
-        <Pressable
-          accessibilityLabel={`${item.takesCount} takes`}
-          accessibilityRole="button"
-          onPress={() => {
-            if (item.author.isMe) {
-              selectionHaptic();
-              router.push({ pathname: '/perception/results', params: { testId: item.id } });
-            } else {
-              onOpenComments(item);
-            }
-          }}
-          style={({ pressed }) => [styles.metricCluster, pressed && styles.pressed]}>
-          <ForefeltIcon color={colors.textSecondary} name={icons.people} size={17} />
-          <Text style={[styles.metricText, { color: colors.textSecondary }]}>
-            {formatCompactCount(item.takesCount)} {item.takesCount === 1 ? 'take' : 'takes'}
-          </Text>
-        </Pressable>
+        <TakersAvatarStack
+          avatarSize={22}
+          takers={item.recentTakers}
+          takesCount={item.takesCount}
+        />
 
         <View style={styles.engagementRight}>
           <Pressable
             accessibilityLabel={`${item.commentsCount} comments`}
             accessibilityRole="button"
             hitSlop={8}
-            onPress={() => {
+            onPress={(event) => {
+              event.stopPropagation();
               selectionHaptic();
               onOpenComments(item);
             }}
@@ -280,7 +242,8 @@ export const FeedPostCard = memo(function FeedPostCard({
             accessibilityRole="button"
             accessibilityState={{ selected: item.likedByMe }}
             hitSlop={8}
-            onPress={() => {
+            onPress={(event) => {
+              event.stopPropagation();
               selectionHaptic();
               onToggleLike(item);
             }}
@@ -300,7 +263,7 @@ export const FeedPostCard = memo(function FeedPostCard({
           </Pressable>
         </View>
       </View>
-    </View>
+    </Pressable>
   );
 });
 
@@ -375,12 +338,6 @@ const styles = StyleSheet.create({
   },
   textDivider: {
     height: StyleSheet.hairlineWidth,
-  },
-  textOptions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingTop: 4,
   },
   textOptionPill: {
     flexDirection: 'row',

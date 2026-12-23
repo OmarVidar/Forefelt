@@ -1,6 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Keyboard,
   Linking,
@@ -49,6 +50,7 @@ type Props = {
   onFocusChange?: (focused: boolean) => void;
   onSubmit: () => void;
   onChangeVoiceNote?: (next: LocalPerceptionVoiceNote | null) => void;
+  submitting?: boolean;
   voiceNote?: LocalPerceptionVoiceNote | null;
 };
 
@@ -70,6 +72,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
       onFocusChange,
       onSubmit,
       onChangeVoiceNote,
+      submitting = false,
       voiceNote = null,
     },
     forwardedRef,
@@ -220,7 +223,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
     }, [cancelRecording]);
 
     const submit = () => {
-      if (!canSubmit || recording) return;
+      if (!canSubmit || recording || submitting) return;
       Keyboard.dismiss();
       firstInput.current?.blur();
       transitionHaptic();
@@ -255,7 +258,7 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
             }
             accessibilityLabel="What you want to ask people"
             autoCapitalize="sentences"
-            editable={!recording}
+            editable={!recording && !submitting}
             enablesReturnKeyAutomatically
             keyboardAppearance={isDark ? 'dark' : 'light'}
             maxLength={2000}
@@ -385,16 +388,23 @@ export const PerceptionComposer = forwardRef<PerceptionComposerHandle, Props>(
                   <Pressable
                     accessibilityLabel="Ask real people"
                     accessibilityRole="button"
+                    disabled={submitting}
                     onPress={submit}
                     style={({ pressed }) => [
                       styles.submit,
                       { backgroundColor: colors.inverse },
-                      pressed && styles.pressed,
+                      (pressed || submitting) && styles.pressed,
                     ]}>
-                    <Text style={[styles.submitLabel, { color: colors.inverseText }]}>
-                      Ask people
-                    </Text>
-                    <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={15} />
+                    {submitting ? (
+                      <ActivityIndicator color={colors.inverseText} size="small" />
+                    ) : (
+                      <>
+                        <Text style={[styles.submitLabel, { color: colors.inverseText }]}>
+                          Ask people
+                        </Text>
+                        <ForefeltIcon color={colors.inverseText} name={icons.arrowUp} size={15} />
+                      </>
+                    )}
                   </Pressable>
                 ) : null}
               </>

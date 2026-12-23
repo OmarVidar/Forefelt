@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text,
@@ -12,6 +13,11 @@ import ForefeltSpeech from '../../../../modules/forefelt-speech';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { fonts, opacity, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import {
+  getCachedVoiceNoteUri,
+  prefetchVoiceNote,
+  resolveCachedVoiceNoteUri,
+} from '@/features/perception/voice-note-cache';
 import {
   compressWaveform,
   formatVoiceDuration,
@@ -41,17 +47,21 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
   const [playback, setPlayback] = useState<{
     id: string;
     playing: boolean;
+    loading: boolean;
     positionMs: number;
     measuredDurationMs: number | null;
   }>({
     id,
     playing: false,
+    loading: false,
     positionMs: 0,
     measuredDurationMs: null,
   });
   const waveWidthRef = useRef(0);
+  const playRequestGenRef = useRef(0);
 
   const playing = playback.id === id ? playback.playing : false;
+  const loading = playback.id === id ? playback.loading : false;
   const positionMs = playback.id === id ? playback.positionMs : 0;
   const resolvedDurationMs =
     playback.id === id && playback.measuredDurationMs && playback.measuredDurationMs > 0
@@ -59,6 +69,12 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
       : durationMs;
 
   const compact = variant === 'compact';
+
+  // Warm the local disk cache as soon as a remote voice note mounts so the very
+  // first Play tap starts immediately without waiting for HTTPS probing.
+  useEffect(() => {
+    prefetchVoiceNote(uri, id);
+  }, [id, uri]);
 
   const bars = useMemo(() => {
     const count = compact ? 30 : 38;
@@ -69,7 +85,6 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
             count,
           )
         : compressWaveform([], count);
-    // Gentle symmetrical edge taper matching Forefelt's fine waveform silhouette.
     return raw.map((val, idx) => {
       const edge = Math.sin(((idx + 0.5) / count) * Math.PI);
       const shaped = Math.round(val * (0.45 + 0.55 * edge));
@@ -81,8 +96,11 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
     const sub = ForefeltSpeech.addListener('onVoiceNotePlayback', (event) => {
       if (event.id !== id) {
         if (event.playing) {
+          playRequestGenRef.current += 1;
           setPlayback((prev) =>
-            prev.id === id && prev.playing ? { ...prev, playing: false } : prev,
+            prev.id === id && (prev.playing || prev.loading)
+              ? { ...prev, playing: false, loading: false }
+              : prev,
           );
         }
         return;
@@ -90,6 +108,7 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
       setPlayback((prev) => ({
         id,
         playing: event.playing,
+        loading: false,
         positionMs: event.finished ? 0 : event.positionMs,
         measuredDurationMs:
           event.durationMs > 0
@@ -104,16 +123,55 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
     };
   }, [id]);
 
-  const togglePlayback = useCallback(() => {
-    selectionHaptic();
-    if (playing) {
-      void ForefeltSpeech.pauseVoiceNoteAsync().catch(() => undefined);
-    } else {
-      void ForefeltSpeech.playVoiceNoteAsync(id, uri).catch(() => {
-        setPlayback((prev) => (prev.id === id ? { ...prev, playing: false } : prev));
-      });
-    }
-  }, [id, playing, uri]);
+  const startPlayback = useCallback(
+    async (seekTargetMs?: number) => {
+      const gen = ++playRequestGenRef.current;
+      const alreadyCached = getCachedVoiceNoteUri(uri, id);
+      setPlayback((prev) => ({
+        id,
+        playing: false,
+        loading: true,
+        positionMs: seekTargetMs ?? (prev.id === id ? prev.positionMs : 0),
+        measuredDurationMs: prev.id === id ? prev.measuredDurationMs : null,
+      }));
+      try {
+        const resolvedUri = alreadyCached ?? (await resolveCachedVoiceNoteUri(uri, id));
+        if (gen !== playRequestGenRef.current) return;
+        await ForefeltSpeech.playVoiceNoteAsync(id, resolvedUri);
+        if (seekTargetMs !== undefined && gen === playRequestGenRef.current) {
+          await ForefeltSpeech.seekVoiceNoteAsync(seekTargetMs).catch(() => undefined);
+        }
+      } catch {
+        if (gen === playRequestGenRef.current) {
+          setPlayback((prev) =>
+            prev.id === id ? { ...prev, playing: false, loading: false } : prev,
+          );
+        }
+      }
+    },
+    [id, uri],
+  );
+
+  const togglePlayback = useCallback(
+    (event: GestureResponderEvent) => {
+      event.stopPropagation();
+      selectionHaptic();
+      if (playing) {
+        playRequestGenRef.current += 1;
+        setPlayback((prev) =>
+          prev.id === id ? { ...prev, playing: false, loading: false } : prev,
+        );
+        void ForefeltSpeech.pauseVoiceNoteAsync().catch(() => undefined);
+        return;
+      }
+      if (loading) {
+        // Ignore rapid double-taps while the first tap is already loading/preparing.
+        return;
+      }
+      void startPlayback();
+    },
+    [id, loading, playing, startPlayback],
+  );
 
   const handleWaveLayout = useCallback((event: LayoutChangeEvent) => {
     waveWidthRef.current = event.nativeEvent.layout.width;
@@ -121,25 +179,25 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
 
   const handleWaveSeek = useCallback(
     (event: GestureResponderEvent) => {
+      event.stopPropagation();
       const width = waveWidthRef.current;
       if (width <= 0 || resolvedDurationMs <= 0) return;
       const ratio = Math.max(0, Math.min(1, event.nativeEvent.locationX / width));
       const targetMs = Math.round(ratio * resolvedDurationMs);
-      setPlayback((prev) => ({
-        id,
-        playing: prev.id === id ? prev.playing : false,
-        positionMs: targetMs,
-        measuredDurationMs: prev.id === id ? prev.measuredDurationMs : null,
-      }));
       if (playing) {
+        setPlayback((prev) => ({
+          id,
+          playing: true,
+          loading: false,
+          positionMs: targetMs,
+          measuredDurationMs: prev.id === id ? prev.measuredDurationMs : null,
+        }));
         void ForefeltSpeech.seekVoiceNoteAsync(targetMs).catch(() => undefined);
-      } else {
-        void ForefeltSpeech.playVoiceNoteAsync(id, uri)
-          .then(() => ForefeltSpeech.seekVoiceNoteAsync(targetMs))
-          .catch(() => undefined);
+      } else if (!loading) {
+        void startPlayback(targetMs);
       }
     },
-    [id, playing, resolvedDurationMs, uri],
+    [id, loading, playing, resolvedDurationMs, startPlayback],
   );
 
   const totalMs = Math.max(resolvedDurationMs, durationMs, 1);
@@ -161,7 +219,7 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
           <View
             style={[
               styles.signalDot,
-              { backgroundColor: playing ? colors.accent : colors.textTertiary },
+              { backgroundColor: playing || loading ? colors.accent : colors.textTertiary },
             ]}
           />
           <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>{eyebrow}</Text>
@@ -170,14 +228,17 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
 
       <View style={styles.playerRow}>
         <Pressable
-          accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'}
+          accessibilityLabel={
+            loading ? 'Loading voice note' : playing ? 'Pause voice note' : 'Play voice note'
+          }
           accessibilityRole="button"
+          hitSlop={8}
           onPress={togglePlayback}
           style={({ pressed }) => [
             styles.playButton,
             compact && styles.playButtonCompact,
             {
-              backgroundColor: playing
+              backgroundColor: playing || loading
                 ? colors.inverse
                 : isDark
                   ? '#353431'
@@ -185,11 +246,15 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
             },
             pressed && styles.pressed,
           ]}>
-          <ForefeltIcon
-            color={playing ? colors.inverseText : colors.text}
-            name={playing ? icons.pause : icons.play}
-            size={compact ? 13 : 15}
-          />
+          {loading ? (
+            <ActivityIndicator color={colors.inverseText} size="small" />
+          ) : (
+            <ForefeltIcon
+              color={playing ? colors.inverseText : colors.text}
+              name={playing ? icons.pause : icons.play}
+              size={compact ? 13 : 15}
+            />
+          )}
         </Pressable>
 
         <Pressable
@@ -201,7 +266,7 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
             {bars.map((heightPct, idx) => {
               const barRatio = (idx + 0.5) / bars.length;
               const filled = barRatio <= progress;
-              const minBar = compact ? 3 : 3;
+              const minBar = 3;
               const maxBar = compact ? 18 : 22;
               const barHeight = Math.round(minBar + (heightPct / 100) * (maxBar - minBar));
               return (
@@ -233,7 +298,8 @@ export const VoiceNotePlayer = memo(function VoiceNotePlayer({
             accessibilityLabel="Remove voice note"
             accessibilityRole="button"
             hitSlop={8}
-            onPress={() => {
+            onPress={(event) => {
+              event.stopPropagation();
               selectionHaptic();
               void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
               onRemove();

@@ -18,6 +18,7 @@ type Props = {
   showAvatar?: boolean;
   showInbox?: boolean;
   showSettings?: boolean;
+  showBottomHairline?: boolean;
   onPressAvatar?: () => void;
 };
 
@@ -28,9 +29,10 @@ export const ForefeltHeader = memo(function ForefeltHeader({
   showAvatar = true,
   showInbox = true,
   showSettings = false,
+  showBottomHairline = false,
   onPressAvatar,
 }: Props) {
-  const { colors } = useForefeltTheme();
+  const { colors, isDark } = useForefeltTheme();
   const { status } = useEntrySession();
   const { state: profileState } = useUserProfileState();
   const totalUnread = useCommunityUnread();
@@ -39,12 +41,19 @@ export const ForefeltHeader = memo(function ForefeltHeader({
   const displayName = profile?.displayName ?? 'Forefelt';
 
   return (
-    <View style={styles.row}>
+    <View
+      style={[
+        styles.row,
+        showBottomHairline && {
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: colors.hairline,
+        },
+      ]}>
       <View style={styles.left}>
         {wordmark ? (
           <View accessibilityRole="header" style={styles.wordmarkRow}>
-            <Text style={[styles.wordmark, { color: colors.text }]}>forefelt</Text>
-            <Text style={[styles.wordmark, { color: colors.accent }]}>.</Text>
+            <Text style={[styles.wordmark, { color: isDark ? '#FFFFFF' : '#1E1D1B' }]}>forefelt</Text>
+            <Text style={[styles.wordmark, { color: isDark ? '#DFC9AA' : colors.accent }]}>.</Text>
           </View>
         ) : (
           <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: colors.text }]}>

@@ -14,6 +14,10 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { ForefeltLaunchOverlay } from '@/components/brand/forefelt-launch-overlay';
+import {
+  ForefeltPortalHost,
+  ForefeltPortalProvider,
+} from '@/components/core/forefelt-portal';
 import { motion, palette } from '@/design/tokens';
 import { ForefeltThemeProvider, useForefeltTheme } from '@/design/theme-provider';
 import { EntrySessionProvider, useEntrySession } from '@/features/auth/entry-session-provider';
@@ -82,7 +86,6 @@ function ForefeltNavigator() {
         <Stack.Screen name="follows" />
         <Stack.Screen name="profile/[userId]" />
         <Stack.Screen name="situation/review" />
-        <Stack.Screen name="perception/confirm" />
         <Stack.Screen name="perception/results" />
         <Stack.Screen name="perception/revise" />
         <Stack.Screen name="perception/history" />
@@ -232,11 +235,14 @@ function ReadyApplication({ fontsReady }: { fontsReady: boolean }) {
     userProfileLocalReady;
 
   return (
-    <AppUpdateProvider appReady={appReady}>
-      <ForefeltNavigator />
-      <FloatingVoiceCallBar />
-      <ForefeltLaunchOverlay appReady={appReady} />
-    </AppUpdateProvider>
+    <ForefeltPortalProvider>
+      <AppUpdateProvider appReady={appReady}>
+        <ForefeltNavigator />
+        <FloatingVoiceCallBar />
+        <ForefeltPortalHost />
+        <ForefeltLaunchOverlay appReady={appReady} />
+      </AppUpdateProvider>
+    </ForefeltPortalProvider>
   );
 }
 

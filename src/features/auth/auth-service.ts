@@ -182,3 +182,23 @@ export async function sendEmailLink({
     throw error;
   }
 }
+
+export async function updateAccountEmail(nextEmail: string): Promise<{ email: string }> {
+  const client = requireSupabase();
+  const normalized = nextEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+    throw new Error('Enter a valid email address.');
+  }
+  const { error } = await client.auth.updateUser(
+    { email: normalized },
+    { emailRedirectTo: authRedirectUri },
+  );
+  if (error) {
+    const msg = error.message || 'Could not start email change.';
+    if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('registered')) {
+      throw new Error('That email address is already linked to another account.');
+    }
+    throw new Error(msg);
+  }
+  return { email: normalized };
+}

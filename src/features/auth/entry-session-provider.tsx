@@ -67,6 +67,7 @@ type EntrySessionContextValue = {
   }) => Promise<void>;
   completeEmailAuth: (url: string) => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
 };
 
 const EntrySessionContext = createContext<EntrySessionContextValue | null>(null);
@@ -90,6 +91,7 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
         current
         && current.user.id === nextSession.user.id
         && current.user.email === nextSession.user.email
+        && current.user.new_email === nextSession.user.new_email
         && current.user.updated_at === nextSession.user.updated_at
       ) {
         return current.access_token === nextSession.access_token
@@ -314,6 +316,18 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     setMigrationNotice(null);
   }, []);
 
+  const deleteAccount = useCallback(async () => {
+    await forefeltApi.deleteAccount();
+    if (supabase) {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    }
+    await clearCompletedEntryMode();
+    setSession(null);
+    setAssociatedUserId(null);
+    setEntryMode(null);
+    setMigrationNotice(null);
+  }, []);
+
   const sessionOwnerReady = !session || associatedUserId === session.user.id;
   const status: EntrySessionStatus = !ready || !providerAvailabilityReady || !sessionOwnerReady
     ? 'loading'
@@ -349,12 +363,14 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       verifyEmailCode,
       completeEmailAuth,
       signOut,
+      deleteAccount,
     }),
     [
       appleAvailable,
       authenticateWithApple,
       authenticateWithGoogle,
       completeEmailAuth,
+      deleteAccount,
       enterAsGuest,
       migrationNotice,
       ownerKey,

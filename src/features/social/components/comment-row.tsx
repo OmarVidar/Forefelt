@@ -8,24 +8,33 @@ import { useForefeltTheme } from '@/design/theme-provider';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { VoiceNotePlayer } from '@/features/perception/components/voice-note-player';
 import type { SocialComment } from '@/features/social/model';
-import { formatShortRelativeTime } from '@/features/social/social-service';
+import {
+  formatCompactRelativeTime,
+  formatShortRelativeTime,
+} from '@/features/social/social-service';
 import { selectionHaptic } from '@/lib/haptics';
 
 type Props = {
   comment: SocialComment;
   isReply?: boolean;
+  variant?: 'default' | 'preview' | 'results';
   onToggleLike?: (comment: SocialComment) => void;
   onReply?: (comment: SocialComment) => void;
+  onMore?: (comment: SocialComment) => void;
 };
 
 export const CommentRow = memo(function CommentRow({
   comment,
   isReply = false,
+  variant = 'default',
   onToggleLike,
   onReply,
+  onMore,
 }: Props) {
   const { colors } = useForefeltTheme();
   const canOpenProfile = Boolean(comment.author.userId && !comment.author.isAnonymous);
+  const isPreview = variant === 'preview';
+  const isResults = variant === 'results';
 
   const openProfile = () => {
     if (!canOpenProfile || !comment.author.userId) return;
@@ -45,7 +54,8 @@ export const CommentRow = memo(function CommentRow({
       style={[
         styles.row,
         isReply && styles.replyRow,
-        { borderBottomColor: colors.hairline },
+        isPreview && styles.previewRow,
+        { borderBottomColor: isPreview ? 'transparent' : colors.hairline },
       ]}>
       <Pressable
         accessibilityLabel={`View ${comment.author.displayName}'s profile`}
@@ -55,7 +65,7 @@ export const CommentRow = memo(function CommentRow({
         <ProfileAvatar
           avatarUrl={comment.author.avatarUrl}
           displayName={comment.author.displayName}
-          size={isReply ? 28 : 34}
+          size={isReply ? 28 : isResults ? 38 : isPreview ? 34 : 34}
         />
       </Pressable>
 
@@ -66,14 +76,25 @@ export const CommentRow = memo(function CommentRow({
               {comment.author.displayName}
             </Text>
           </Pressable>
-          <Text style={[styles.dot, { color: colors.textTertiary }]}>·</Text>
-          <Text style={[styles.time, { color: colors.textSecondary }]}>
-            {formatShortRelativeTime(comment.createdAt)}
-          </Text>
+          {!isPreview ? (
+            <>
+              <Text style={[styles.dot, { color: colors.textTertiary }]}>·</Text>
+              <Text style={[styles.time, { color: colors.textSecondary }]}>
+                {isResults
+                  ? formatCompactRelativeTime(comment.createdAt)
+                  : formatShortRelativeTime(comment.createdAt)}
+              </Text>
+            </>
+          ) : null}
         </View>
 
         {comment.body ? (
-          <Text selectable style={[styles.body, { color: colors.text }]}>
+          <Text
+            selectable
+            style={[
+              styles.body,
+              { color: isPreview ? colors.textSecondary : colors.text },
+            ]}>
             {comment.body}
           </Text>
         ) : null}
@@ -90,7 +111,7 @@ export const CommentRow = memo(function CommentRow({
           </View>
         ) : null}
 
-        {onReply ? (
+        {!isPreview && !isResults && onReply ? (
           <Pressable
             accessibilityRole="button"
             hitSlop={6}
@@ -104,7 +125,19 @@ export const CommentRow = memo(function CommentRow({
         ) : null}
       </View>
 
-      {comment.canLike && onToggleLike ? (
+      {isResults && onMore ? (
+        <Pressable
+          accessibilityLabel="Comment options"
+          accessibilityRole="button"
+          hitSlop={10}
+          onPress={() => {
+            selectionHaptic();
+            onMore(comment);
+          }}
+          style={({ pressed }) => [styles.likeCol, pressed && styles.pressed]}>
+          <ForefeltIcon color={colors.textSecondary} name={icons.more} size={17} />
+        </Pressable>
+      ) : !isPreview && comment.canLike && onToggleLike ? (
         <Pressable
           accessibilityLabel={comment.likedByMe ? 'Unlike comment' : 'Like comment'}
           accessibilityRole="button"
@@ -146,6 +179,10 @@ const styles = StyleSheet.create({
   replyRow: {
     paddingLeft: 36,
     paddingVertical: 9,
+  },
+  previewRow: {
+    borderBottomWidth: 0,
+    paddingVertical: 6,
   },
   avatarWrap: {
     paddingTop: 2,
