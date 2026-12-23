@@ -10,7 +10,7 @@ iOS & Android · obsidian aesthetic · zero corporate slop · built while losing
 
 <br />
 
-**[Download Android Beta 4.1](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.1-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
+**[Download Android Beta 4.2](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.2-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
 
 </div>
 
@@ -33,16 +33,16 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 ## Grab the APK
 
 > [!IMPORTANT]
-> **[Download Android Beta 4.1 (`v0.1.0-b4.1-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.1-dev)**
+> **[Download Android Beta 4.2 (`v0.1.0-b4.2-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.2-dev)**
 >
-> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Install straight over beta 4 (or let the built in updater pull it right inside the app) and keep all your stuff.
+> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Install straight over beta 4.1 (or let the built in updater pull it right inside the app) and keep all your stuff.
 
 | Spec | Details |
 | --- | --- |
-| Build | Android Beta 4.1 (`v0.1.0-b4.1-dev`, build 3, Dec 23, 2026) |
-| Size | ~183.5 MiB |
+| Build | Android Beta 4.2 (`v0.1.0-b4.2-dev`, build 4, Dec 24, 2026) |
+| Size | ~184 MiB |
 | Signing | Official project preview key (grab it only from Releases or Android will beef with the cert) |
-| SHA256 | `80e62886932438eeb7795d4885d25402833c0e58704451768bf79e34d99cbb39` |
+| SHA256 | `036d22fdb7b2272c35dc2f15b3209087d8ec33ea8e79b4659ecc5be1af47bc5b` |
 | iOS | Compile from source as a native dev build. Apple tax and App Store review can wait. |
 
 ## The 5 Tabs
@@ -71,7 +71,8 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 | Dec 23, AM | Security dependency purge, GitHub check cleanup, portable Android builds, fresh Ask slate, and 1,000 signup credits. | Patched the dependency boss fight and handed out stimmy credits to the whole server. |
 | Dec 23, noon | **Beta 3:** AI speaks first using your real name on a genuine phone call UI with cellphone DSP, ear proximity sleep, Android idle lag fixes, and unsticking situation loading. | AI finally stopped sitting in awkward VC silence and Android stopped running at 3 FPS after a nap. |
 | Dec 23, afternoon | **Beta 4:** Complete obsidian and Inter Tight UI glow up, social Community feed + Topic cards, direct tap Judge, native voice notes, silent shutter + working flash, My Asks controls, popout background calls, and Android GPU fixes. | Generational aura upgrade. Still typed this README while sitting on porcelain. |
-| Dec 23, now | **Beta 4.1:** Nuked the AI rehearsal "Oh" and "Uh" opening stutter so it immediately locks in with a full sentence and your name, fixed Ask keyboard flashing and closing, cleaned Judge into one continuous blur with zero box seams or photo halos, glued Community comments flush to the keyboard, shipped the server controlled in app updater with native signature and downgrade checks (plus squashed the async file move race during verification), unlocked single photo voting in the feed, and tuned buttery list scrolling plus native Android and iOS audio stability. | Told the keyboard and the AI to stop acting shy. Still dropping patch notes from the porcelain throne while my legs go numb. |
+| Dec 23, night | **Beta 4.1:** Nuked the AI rehearsal "Oh" and "Uh" opening stutter so it immediately locks in with a full sentence and your name, fixed Ask keyboard flashing and closing, cleaned Judge into one continuous blur with zero box seams or photo halos, glued Community comments flush to the keyboard, shipped the server controlled in app updater with native signature and downgrade checks (plus squashed the async file move race during verification), unlocked single photo voting in the feed, and tuned buttery list scrolling plus native Android and iOS audio stability. | Told the keyboard and the AI to stop acting shy. Still dropping patch notes from the porcelain throne while my legs go numb. |
+| Dec 24, late night | **Beta 4.2:** Killed Gemini rephrasing on Asks so posts go live word for word as typed or spoken, deleted the extra Ask confirmation screen completely, moved topics below the photos in a clean mature grid, rebuilt My Ask and Judge to look crisp and editorial, added real voter profile pic stacks on takes, made Community posts open straight into Judge on tap, replaced Android modal bottom gaps with flush portal sheets plus working drag down handles, restored the Practice frosted glass composer, fixed voice notes to load and play from the very first tap with local disk caching, lifted the Community header tone slightly, and added email change, account deletion, keyboard aware username editing, and single line auto fitting emails in Profile Settings. | 1am bathroom dev shift went nuclear. Even the little drag bar on comments finally pays rent now. |
 
 ## Under the hood
 
