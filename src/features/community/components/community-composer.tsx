@@ -1,7 +1,6 @@
-import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import { memo, type RefObject } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
@@ -23,7 +22,6 @@ export type PendingCommunityImage = {
 export const communityMessageInputNativeId = 'forefelt-community-message-input';
 
 export const CommunityComposer = memo(function CommunityComposer({
-  blurTarget,
   value,
   channelName,
   sending,
@@ -43,7 +41,7 @@ export const CommunityComposer = memo(function CommunityComposer({
   onCancelMode,
   onChooseMention,
 }: {
-  blurTarget: RefObject<View | null>;
+  blurTarget?: RefObject<View | null>;
   value: string;
   channelName: string;
   sending: boolean;
@@ -169,32 +167,24 @@ export const CommunityComposer = memo(function CommunityComposer({
         style={[
           styles.composer,
           {
-            backgroundColor: reduceTransparency
-              ? colors.surface
-              : 'transparent',
-            borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.82)',
+            backgroundColor:
+              Platform.OS === 'ios' && !reduceTransparency
+                ? 'transparent'
+                : isDark
+                  ? 'rgba(22, 22, 21, 0.96)'
+                  : 'rgba(248, 246, 241, 0.96)',
+            borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(8,8,8,0.10)',
             borderWidth: StyleSheet.hairlineWidth,
           },
         ]}>
-        {!reduceTransparency ? (
-          <BlurView
-            blurMethod="dimezisBlurViewSdk31Plus"
-            blurReductionFactor={2.5}
-            blurTarget={blurTarget}
-            intensity={72}
-            pointerEvents="none"
-            style={StyleSheet.absoluteFill}
-            tint={isDark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
-          />
-        ) : null}
-        {!reduceTransparency ? (
+        {Platform.OS === 'ios' && !reduceTransparency ? (
           <View
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
               {
                 backgroundColor: isDark
-                  ? 'rgba(12,12,12,0.34)'
+                  ? 'rgba(14,14,14,0.34)'
                   : 'rgba(255,255,255,0.30)',
               },
             ]}

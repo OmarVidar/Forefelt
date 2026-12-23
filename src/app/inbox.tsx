@@ -1,15 +1,14 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
-import { BlurTargetView } from 'expo-blur';
 import { router, useFocusEffect } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   FlatList,
   Keyboard,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -20,7 +19,6 @@ import {
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  type ScrollViewProps,
   type ViewProps,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,19 +26,15 @@ import Animated, {
   FadeIn,
   FadeOut,
   cancelAnimation,
-  useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import {
-  KeyboardChatScrollView,
-  KeyboardStickyView,
-  useReanimatedKeyboardAnimation,
-} from 'react-native-keyboard-controller';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 
 import { BackButton } from '@/components/core/back-button';
+import { BottomSheetOverlay } from '@/components/core/bottom-sheet-overlay';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
 import { AuthOptions } from '@/features/auth/components/auth-options';
@@ -86,10 +80,7 @@ const reportReasons: { label: string; value: CommunityReportReason }[] = [
   { label: 'Something else', value: 'other' },
 ];
 
-// The unfocused composer is 56 px plus the 20 px typing-status reserve.
-// Runtime measurement replaces this baseline as soon as richer composer content appears.
-const communityComposerBaseHeight = 76;
-const communityComposerTopInset = 2;
+const communityComposerTopInset = 6;
 
 type TimelineRow = {
   message: CommunityMessage;
@@ -178,6 +169,79 @@ function uniqueMessages(latest: CommunityMessage[], existing: CommunityMessage[]
   ));
 }
 
+function collectDeletedAttachmentPaths(
+  previous: CommunityMessage[],
+  next: CommunityMessage[],
+): { evictedPaths: string[]; removedIds: Set<string> } {
+  const nextById = new Map(next.map((m) => [m.id, m]));
+  const evictedPaths: string[] = [];
+  const removedIds = new Set<string>();
+
+  for (const prev of previous) {
+    if (prev.id.startsWith('optimistic:')) continue;
+    const updated = nextById.get(prev.id);
+    if (!updated) {
+      removedIds.add(prev.id);
+      if (prev.attachment?.objectPath) evictedPaths.push(prev.attachment.objectPath);
+      continue;
+    }
+    if (updated.deletedAt && !prev.deletedAt) {
+      removedIds.add(prev.id);
+      if (prev.attachment?.objectPath) evictedPaths.push(prev.attachment.objectPath);
+    } else if (prev.attachment?.objectPath && !updated.attachment) {
+      evictedPaths.push(prev.attachment.objectPath);
+    }
+  }
+  return { evictedPaths, removedIds };
+}
+
+/**
+ * Reconciles the latest server page against local state so both soft-deleted
+ * (deletedAt != null) and hard-deleted (row removed server-side) messages
+ * inside the top page window disappear immediately from state and cache.
+ */
+function reconcileLatestMessages(
+  latest: CommunityMessage[],
+  existing: CommunityMessage[],
+  pageLimit = 30,
+): { messages: CommunityMessage[]; evictedPaths: string[]; removedIds: Set<string> } {
+  const latestIds = new Set(latest.map((message) => message.id));
+  const latestNonces = new Set(latest.map((message) => message.clientNonce));
+  const existingByNonce = new Map(existing.map((message) => [message.clientNonce, message]));
+
+  const reconciledLatest = latest.map((message) => {
+    const current = existingByNonce.get(message.clientNonce);
+    return current ? { ...message, createdAt: current.createdAt } : message;
+  });
+
+  const hasOlderWindow = latest.length >= pageLimit;
+  const oldestLatestTs = hasOlderWindow
+    ? Math.min(...latest.map((m) => Date.parse(m.createdAt) || 0))
+    : Number.NEGATIVE_INFINITY;
+
+  const keptExisting: CommunityMessage[] = [];
+  for (const message of existing) {
+    if (latestIds.has(message.id) || latestNonces.has(message.clientNonce)) continue;
+    // Keep only still-in-flight local sends or paginated messages strictly older
+    // than the refreshed server page. Anything inside the refreshed window that
+    // the server no longer returns has been deleted server-side.
+    if (message.delivery === 'sending' || message.delivery === 'failed') {
+      keptExisting.push(message);
+      continue;
+    }
+    const ts = Date.parse(message.createdAt) || 0;
+    if (hasOlderWindow && ts < oldestLatestTs) {
+      keptExisting.push(message);
+    }
+  }
+
+  const merged = [...reconciledLatest, ...keptExisting].sort(
+    (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime(),
+  );
+  const { evictedPaths, removedIds } = collectDeletedAttachmentPaths(existing, merged);
+  return { messages: merged, evictedPaths, removedIds };
+}
+
 export default function InboxScreen() {
   const { colors } = useForefeltTheme();
   const insets = useSafeAreaInsets();
@@ -224,11 +288,8 @@ export default function InboxScreen() {
   const [memberProfileLoading, setMemberProfileLoading] = useState(false);
   const [typingMembers, setTypingMembers] = useState<Record<string, string>>({});
   const [newMessageCount, setNewMessageCount] = useState(0);
-  const [composerContentHeight, setComposerContentHeight] = useState(communityComposerBaseHeight);
-  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(184);
   const [preserveReadingPosition, setPreserveReadingPosition] = useState(false);
   const listRef = useRef<FlatList<TimelineRow>>(null);
-  const conversationBlurTargetRef = useRef<View>(null);
   const focusedRef = useRef(false);
   const nearBottomRef = useRef(true);
   const scrollOffsetRef = useRef(0);
@@ -256,17 +317,10 @@ export default function InboxScreen() {
   const pendingSendsRef = useRef(new Map<string, PendingSend>());
   const deliveringNoncesRef = useRef(new Set<string>());
   const keyboard = useReanimatedKeyboardAnimation();
-  const headerHeight = useSharedValue(184);
-  const overlayFrozen = useSharedValue(false);
+  const baseFrameHeight = useSharedValue(0);
+  const currentFrameHeight = useSharedValue(0);
 
   const navigationClearance = Math.max(insets.bottom, space.xs);
-  // Keep tab-bar clearance out of KeyboardChatScrollView's animated extra
-  // padding. The sticky and chat offsets exchange this same measured space,
-  // without assuming one Android navigation-mode inset for every device.
-  const composerKeyboardOffset = useMemo(() => ({
-    closed: -navigationClearance,
-    opened: 0,
-  }), [navigationClearance]);
 
   const defaultChannel = channels.find((channel) => channel.isDefault) ?? channels[0] ?? null;
   const selectedChannelId = channels.some((channel) => channel.id === preferredChannelId)
@@ -277,76 +331,54 @@ export default function InboxScreen() {
   const onlineUserIds = activeChannel ? onlineUsersByChannel[activeChannel.id] : undefined;
   const onlineUserIdSet = useMemo(() => new Set(onlineUserIds ?? []), [onlineUserIds]);
 
-  const anyOverlayOpen = Boolean(
-    contextMessage
-    || previewImageMessage
-    || reportMessage
-    || notificationsOpen
-    || channelInfoOpen
-    || profileOpen,
-  );
-
-  useEffect(() => {
-    if (anyOverlayOpen) {
-      overlayFrozen.set(true);
-      return;
-    }
-    // Keep keyboard scroll reactions frozen briefly after modal dismiss so Android
-    // window focus restoration never snaps an up-scrolled timeline back to the end.
-    const timer = setTimeout(() => {
-      overlayFrozen.set(false);
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [anyOverlayOpen, overlayFrozen]);
-
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => setEmojiOpen(false));
     return () => shown.remove();
   }, []);
 
-  const composerListClearance = composerContentHeight
-    + communityComposerTopInset
-    + space.xs
-    + navigationClearance;
-  const headerCollapseStyle = useAnimatedStyle(() => {
-    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
-    const measured = headerHeight.value > 0 ? headerHeight.value : 184;
-    return {
-      opacity: 1 - progress,
-      transform: [{ translateY: -measured * progress }],
-    };
-  });
-  const headerAnimatedProps = useAnimatedProps<ViewProps>(() => ({
-    pointerEvents: keyboard.progress.value > 0.5 ? 'none' : 'auto',
-  }));
+  // Re-anchor baseline height whenever the app returns from background with the
+  // keyboard closed so Android's adjustResize never double-lifts the composer.
+  useEffect(() => {
+    let wasActive = AppState.currentState === 'active';
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const isActive = nextState === 'active';
+      if (isActive === wasActive) return;
+      wasActive = isActive;
+      const latestHeight = currentFrameHeight.get();
+      if (isActive && !Keyboard.isVisible() && latestHeight > 0) {
+        baseFrameHeight.set(latestHeight);
+      }
+    });
+    return () => sub.remove();
+  }, [baseFrameHeight, currentFrameHeight]);
 
-  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+  const handleFrameLayout = useCallback((event: LayoutChangeEvent) => {
     const nextHeight = Math.round(event.nativeEvent.layout.height);
     if (nextHeight <= 0) return;
-    headerHeight.set(nextHeight);
-    setMeasuredHeaderHeight((current) => Math.abs(nextHeight - current) <= 1 ? current : nextHeight);
-  }, [headerHeight]);
+    currentFrameHeight.set(nextHeight);
+    if (Math.abs(keyboard.height.get()) < 8 && !Keyboard.isVisible()) {
+      baseFrameHeight.set(nextHeight);
+    }
+  }, [baseFrameHeight, currentFrameHeight, keyboard.height]);
 
-  const handleComposerLayout = useCallback((event: LayoutChangeEvent) => {
-    const nextHeight = event.nativeEvent.layout.height;
-    if (nextHeight <= 0) return;
-    setComposerContentHeight((current) => Math.abs(nextHeight - current) < 0.5 ? current : nextHeight);
-  }, []);
+  const keyboardInsetStyle = useAnimatedStyle(() => {
+    const kbHeight = Math.max(0, -keyboard.height.value);
+    const nativeShrink =
+      baseFrameHeight.value > 0 && currentFrameHeight.value > 0
+        ? Math.max(0, baseFrameHeight.value - currentFrameHeight.value)
+        : 0;
+    const effectiveLift = Math.max(0, kbHeight - nativeShrink);
+    return {
+      paddingBottom: effectiveLift,
+    };
+  });
 
-  const renderChatScrollComponent = useCallback((props: ScrollViewProps) => (
-    <KeyboardChatScrollView
-      {...props}
-      automaticallyAdjustContentInsets={false}
-      automaticallyAdjustKeyboardInsets={false}
-      contentInsetAdjustmentBehavior="never"
-      freeze={overlayFrozen}
-      inverted
-      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
-      keyboardLiftBehavior="whenAtEnd"
-      keyboardShouldPersistTaps="handled"
-      offset={navigationClearance}
-    />
-  ), [navigationClearance, overlayFrozen]);
+  const composerSafeBottomStyle = useAnimatedStyle(() => {
+    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
+    return {
+      paddingBottom: space.xs + Math.max(0, navigationClearance - space.xs) * (1 - progress),
+    };
+  }, [navigationClearance]);
 
   const flushPendingLatestScroll = useCallback((laidOutNonce?: string) => {
     const pending = pendingLatestScrollRef.current;
@@ -422,6 +454,14 @@ export default function InboxScreen() {
     };
   }, [refresh, requestLatestScroll, selectedChannelId, sendTyping]));
 
+  const clearDeletedUiTargets = useCallback((removedIds: Set<string>) => {
+    if (removedIds.size === 0) return;
+    setPreviewImageMessage((current) => (current && removedIds.has(current.id) ? null : current));
+    setContextMessage((current) => (current && removedIds.has(current.id) ? null : current));
+    setEditing((current) => (current && removedIds.has(current.id) ? null : current));
+    setReplyTo((current) => (current && removedIds.has(current.id) ? null : current));
+  }, []);
+
   const loadChannel = useCallback(async (channelId: string) => {
     const loadGeneration = channelLoadGenerationRef.current + 1;
     channelLoadGenerationRef.current = loadGeneration;
@@ -430,17 +470,14 @@ export default function InboxScreen() {
     liveArrivalNoncesRef.current = new Set();
     latestScrollInFlightRef.current = false;
     scrollOffsetRef.current = Number.POSITIVE_INFINITY;
-    messageCountRef.current = 0;
     listLayoutReadyRef.current = listViewportHeightRef.current > 0;
     listContentReadyRef.current = false;
     laidOutLatestNonceRef.current = null;
     pendingLatestScrollRef.current = { animated: false, reason: 'initial' };
     nearBottomRef.current = true;
     setPreserveReadingPosition(false);
-    setLoadingMessages(true);
     setLoadingOlder(false);
     setMessageError(null);
-    setMessages([]);
     setHasMore(true);
     setNewMessageCount(0);
     setText('');
@@ -449,9 +486,50 @@ export default function InboxScreen() {
     setPendingImage(null);
     setMentionSuggestions([]);
     setEmojiOpen(false);
+
+    // Immediately show memory-cached messages if available to eliminate loading flash.
+    const memoryCached = communityService.getMemoryCachedMessages(channelId);
+    let cachedSnapshot: CommunityMessage[] = memoryCached ?? [];
+    let hydratedFromCache = Boolean(memoryCached && memoryCached.length > 0);
+    if (memoryCached && memoryCached.length > 0) {
+      knownMessageNoncesRef.current = new Set(memoryCached.map((m) => m.clientNonce));
+      messageCountRef.current = memoryCached.length;
+      loadedChannelIdRef.current = channelId;
+      setMessages(memoryCached);
+      setLoadingMessages(false);
+    } else {
+      messageCountRef.current = 0;
+      setMessages([]);
+      setLoadingMessages(true);
+      // Warm from AsyncStorage disk cache while the network fetch is in flight.
+      void communityService.getCachedMessages(channelId).then((diskCached) => {
+        if (
+          loadGeneration !== channelLoadGenerationRef.current
+          || hydratedFromCache
+          || !diskCached
+          || diskCached.length === 0
+        ) {
+          return;
+        }
+        hydratedFromCache = true;
+        cachedSnapshot = diskCached;
+        knownMessageNoncesRef.current = new Set(diskCached.map((m) => m.clientNonce));
+        messageCountRef.current = diskCached.length;
+        loadedChannelIdRef.current = channelId;
+        setMessages(diskCached);
+        setLoadingMessages(false);
+      });
+    }
+
     try {
       const next = await communityService.messages({ channelId, limit: 30 });
       if (loadGeneration !== channelLoadGenerationRef.current) return;
+      if (cachedSnapshot.length > 0) {
+        const { evictedPaths, removedIds } = collectDeletedAttachmentPaths(cachedSnapshot, next);
+        if (evictedPaths.length > 0) communityService.evictAttachments(evictedPaths);
+        clearDeletedUiTargets(removedIds);
+      }
+      hydratedFromCache = true;
       knownMessageNoncesRef.current = new Set(next.map((message) => message.clientNonce));
       pendingLatestScrollRef.current = {
         animated: false,
@@ -465,11 +543,13 @@ export default function InboxScreen() {
       else await markChannelRead(channelId);
     } catch (caught) {
       if (loadGeneration !== channelLoadGenerationRef.current) return;
-      setMessageError(caught instanceof Error ? caught.message : 'Messages couldn’t load.');
+      if (!hydratedFromCache) {
+        setMessageError(caught instanceof Error ? caught.message : 'Messages couldn’t load.');
+      }
     } finally {
       if (loadGeneration === channelLoadGenerationRef.current) setLoadingMessages(false);
     }
-  }, [markChannelRead]);
+  }, [clearDeletedUiTargets, markChannelRead]);
 
   useEffect(() => {
     if (state !== 'ready' || !selectedChannelId) return;
@@ -507,14 +587,40 @@ export default function InboxScreen() {
         }
       }
 
-      setMessages((current) => uniqueMessages(latest, current));
+      let evictedPaths: string[] = [];
+      let removedIds = new Set<string>();
+      setMessages((current) => {
+        const reconciled = reconcileLatestMessages(latest, current, 30);
+        evictedPaths = reconciled.evictedPaths;
+        removedIds = reconciled.removedIds;
+        communityService.setCachedMessages(channelId, reconciled.messages);
+        return reconciled.messages;
+      });
+      if (evictedPaths.length > 0) communityService.evictAttachments(evictedPaths);
+      clearDeletedUiTargets(removedIds);
       if (focusedRef.current && wasFollowingLatest && latest[0]) {
         await markChannelRead(channelId, latest[0].id);
       }
     } catch {
       // The channel's next reconnect or foreground refresh will reconcile state.
     }
-  }, [markChannelRead, requestLatestScroll]);
+  }, [clearDeletedUiTargets, markChannelRead, requestLatestScroll]);
+
+  // Immediately reconcile server-side deletions that occurred while the app was
+  // backgrounded so removed messages or attachments never linger on resume.
+  useEffect(() => {
+    if (!selectedChannelId) return undefined;
+    let wasActive = AppState.currentState === 'active';
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const isActive = nextState === 'active';
+      if (isActive === wasActive) return;
+      wasActive = isActive;
+      if (isActive && focusedRef.current) {
+        void reloadLatest(selectedChannelId);
+      }
+    });
+    return () => sub.remove();
+  }, [reloadLatest, selectedChannelId]);
 
   useEffect(() => {
     if (!selectedChannelId) return;
@@ -542,7 +648,15 @@ export default function InboxScreen() {
         return;
       }
 
-      if (realtimeReloadTimer.current) clearTimeout(realtimeReloadTimer.current);
+      if (realtimeReloadTimer.current) {
+        clearTimeout(realtimeReloadTimer.current);
+        realtimeReloadTimer.current = null;
+      }
+      // Propagate server-side deletions and edits with zero debounce delay.
+      if (event.kind === 'message' && (event.operation === 'DELETE' || event.operation === 'UPDATE')) {
+        void reloadLatest(selectedChannelId);
+        return;
+      }
       realtimeReloadTimer.current = setTimeout(() => void reloadLatest(selectedChannelId), 90);
     });
   }, [reloadLatest, selectedChannelId, subscribeToChannel]);
@@ -727,7 +841,11 @@ export default function InboxScreen() {
         mentionUserIds: pending.mentionUserIds,
         attachmentId,
       });
-      setMessages((current) => uniqueMessages([delivered], current));
+      setMessages((current) => {
+        const merged = uniqueMessages([delivered], current);
+        communityService.setCachedMessages(selectedChannelId, merged);
+        return merged;
+      });
       pendingSendsRef.current.delete(pending.nonce);
       await markChannelRead(selectedChannelId, delivered.id);
       analytics.track('community_message_sent', {
@@ -753,7 +871,11 @@ export default function InboxScreen() {
       setSending(true);
       try {
         const updated = await communityService.editMessage(editing.id, clean);
-        setMessages((current) => current.map((message) => message.id === updated.id ? updated : message));
+        setMessages((current) => {
+          const next = current.map((message) => message.id === updated.id ? updated : message);
+          communityService.setCachedMessages(selectedChannelId, next);
+          return next;
+        });
         setText('');
         setEditing(null);
         confirmationHaptic();
@@ -816,7 +938,11 @@ export default function InboxScreen() {
     selectionHaptic();
     try {
       const result = await communityService.toggleReaction(message.id, emoji);
-      setMessages((current) => current.map((item) => item.id === message.id ? result.message : item));
+      setMessages((current) => {
+        const next = current.map((item) => item.id === message.id ? result.message : item);
+        if (selectedChannelId) communityService.setCachedMessages(selectedChannelId, next);
+        return next;
+      });
       if (result.active) analytics.track('community_reaction_added');
     } catch {
       if (selectedChannelId) void reloadLatest(selectedChannelId);
@@ -848,15 +974,22 @@ export default function InboxScreen() {
         text: 'Remove',
         style: 'destructive',
         onPress: () => {
+          const oldAttachmentPath = message.attachment?.objectPath;
           void communityService.deleteMessage(message.id)
             .then((deleted) => {
-              setMessages((current) => current.map((item) => item.id === deleted.id ? deleted : item));
+              if (oldAttachmentPath) communityService.evictAttachments([oldAttachmentPath]);
+              clearDeletedUiTargets(new Set([deleted.id]));
+              setMessages((current) => {
+                const next = current.map((item) => item.id === deleted.id ? deleted : item);
+                if (selectedChannelId) communityService.setCachedMessages(selectedChannelId, next);
+                return next;
+              });
             })
             .catch((caught) => setMessageError(caught instanceof Error ? caught.message : 'Message couldn’t be removed.'));
         },
       },
     ]);
-  }, []);
+  }, [clearDeletedUiTargets, selectedChannelId]);
 
   const openMemberProfile = useCallback((member: CommunityProfile) => {
     setProfileOpen(true);
@@ -882,7 +1015,10 @@ export default function InboxScreen() {
           onPress: () => {
             void communityService.toggleBlock(memberProfile.id).then((blocked) => {
               setMemberProfile((current) => current ? { ...current, isBlocked: blocked } : current);
-              if (selectedChannelId) void loadChannel(selectedChannelId);
+              if (selectedChannelId) {
+                communityService.clearCachedMessages(selectedChannelId);
+                void loadChannel(selectedChannelId);
+              }
             });
           },
         },
@@ -985,19 +1121,17 @@ export default function InboxScreen() {
     }
     pendingLatestScrollRef.current = null;
     latestScrollInFlightRef.current = false;
-    overlayFrozen.set(true);
     selectionHaptic();
     setContextMessage(item);
-  }, [overlayFrozen, retryMessage]);
+  }, [retryMessage]);
 
   const handleOpenMessageImage = useCallback((item: CommunityMessage) => {
     if (!item.attachment?.url || item.deletedAt) return;
     pendingLatestScrollRef.current = null;
     latestScrollInFlightRef.current = false;
-    overlayFrozen.set(true);
     selectionHaptic();
     setPreviewImageMessage(item);
-  }, [overlayFrozen]);
+  }, []);
 
   const handleMessageReaction = useCallback((item: CommunityMessage, emoji: CommunityEmoji) => {
     void toggleReaction(item, emoji);
@@ -1037,12 +1171,8 @@ export default function InboxScreen() {
 
   const listContentContainerStyle = useMemo(() => [
     styles.messageList,
-    {
-      paddingTop: space.md + composerListClearance,
-      paddingBottom: space.sm + measuredHeaderHeight,
-    },
     messages.length === 0 && styles.messageListEmpty,
-  ], [composerListClearance, measuredHeaderHeight, messages.length]);
+  ], [messages.length]);
 
   const listEmptyElement = useMemo(
     () => <CommunityEmpty channel={activeChannel} />,
@@ -1124,71 +1254,10 @@ export default function InboxScreen() {
 
   return (
     <Screen edges={['top', 'left', 'right']} contentStyle={styles.screen}>
-      <View style={styles.keyboardFrame}>
-        <BlurTargetView ref={conversationBlurTargetRef} style={styles.timeline}>
-          {loadingMessages ? (
-            <MessageSkeleton topOffset={measuredHeaderHeight} />
-          ) : messageError && messages.length === 0 ? (
-            <View style={[styles.timelineState, { paddingTop: measuredHeaderHeight }]}>
-              <Text style={[styles.timelineStateTitle, { color: colors.text }]}>The room is quiet for a moment.</Text>
-              <Text style={[styles.timelineStateBody, { color: colors.textSecondary }]}>{messageError}</Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => selectedChannelId && void loadChannel(selectedChannelId)}
-                style={({ pressed }) => [styles.inlineRetry, pressed && styles.pressed]}>
-                <Text style={[styles.inlineRetryLabel, { color: colors.text }]}>Reconnect</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <FlatList
-              ref={listRef}
-              contentContainerStyle={listContentContainerStyle}
-              data={timelineItems}
-              initialNumToRender={16}
-              inverted
-              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
-              keyboardShouldPersistTaps="handled"
-              keyExtractor={keyExtractor}
-              ListEmptyComponent={listEmptyElement}
-              ListFooterComponent={listFooterElement}
-              maintainVisibleContentPosition={preserveReadingPosition ? preservedReadingPosition : undefined}
-              maxToRenderPerBatch={8}
-              onContentSizeChange={handleListContentSizeChange}
-              onEndReached={() => void loadOlder()}
-              onEndReachedThreshold={0.35}
-              onLayout={handleListLayout}
-              onMomentumScrollEnd={handleScrollSettled}
-              onScroll={handleScroll}
-              onScrollBeginDrag={handleScrollBeginDrag}
-              refreshControl={iosRefreshControl}
-              renderScrollComponent={renderChatScrollComponent}
-              renderItem={renderTimelineItem}
-              scrollEventThrottle={32}
-              showsVerticalScrollIndicator={false}
-              updateCellsBatchingPeriod={40}
-              windowSize={7}
-            />
-          )}
-
-          {Platform.OS === 'android' && refreshing ? (
-            <View pointerEvents="none" style={[styles.androidRefreshIndicator, { top: measuredHeaderHeight + space.sm }]}>
-              <View style={[
-                styles.androidRefreshIndicatorSurface,
-                { backgroundColor: colors.elevated, borderColor: colors.border },
-              ]}>
-                <ActivityIndicator color={colors.text} size="small" />
-              </View>
-            </View>
-          ) : null}
-        </BlurTargetView>
-
-        <Animated.View
-          animatedProps={headerAnimatedProps}
-          renderToHardwareTextureAndroid
-          style={[styles.headerOverlay, { backgroundColor: colors.canvas }, headerCollapseStyle]}>
-          <View
-            onLayout={handleHeaderLayout}
-            style={[styles.header, { borderBottomColor: colors.hairline }]}>
+      <Animated.View
+        onLayout={handleFrameLayout}
+        style={[styles.keyboardFrame, keyboardInsetStyle]}>
+        <View style={[styles.header, { backgroundColor: colors.canvas, borderBottomColor: colors.hairline }]}>
           <View style={styles.titleRow}>
             <View style={styles.inboxTitleCluster}>
               <BackButton onPress={() => router.back()} />
@@ -1280,10 +1349,63 @@ export default function InboxScreen() {
               </View>
             </Pressable>
           ) : null}
-          </View>
-        </Animated.View>
+        </View>
 
-        <KeyboardStickyView offset={composerKeyboardOffset} style={styles.stickyComposer}>
+        <View style={styles.timeline}>
+          {loadingMessages ? (
+            <MessageSkeleton />
+          ) : messageError && messages.length === 0 ? (
+            <View style={styles.timelineState}>
+              <Text style={[styles.timelineStateTitle, { color: colors.text }]}>The room is quiet for a moment.</Text>
+              <Text style={[styles.timelineStateBody, { color: colors.textSecondary }]}>{messageError}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => selectedChannelId && void loadChannel(selectedChannelId)}
+                style={({ pressed }) => [styles.inlineRetry, pressed && styles.pressed]}>
+                <Text style={[styles.inlineRetryLabel, { color: colors.text }]}>Reconnect</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <FlatList
+              ref={listRef}
+              contentContainerStyle={listContentContainerStyle}
+              data={timelineItems}
+              initialNumToRender={16}
+              inverted
+              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+              keyboardShouldPersistTaps="handled"
+              keyExtractor={keyExtractor}
+              ListEmptyComponent={listEmptyElement}
+              ListFooterComponent={listFooterElement}
+              maintainVisibleContentPosition={preserveReadingPosition ? preservedReadingPosition : undefined}
+              maxToRenderPerBatch={8}
+              onContentSizeChange={handleListContentSizeChange}
+              onEndReached={() => void loadOlder()}
+              onEndReachedThreshold={0.35}
+              onLayout={handleListLayout}
+              onMomentumScrollEnd={handleScrollSettled}
+              onScroll={handleScroll}
+              onScrollBeginDrag={handleScrollBeginDrag}
+              refreshControl={iosRefreshControl}
+              renderItem={renderTimelineItem}
+              scrollEventThrottle={32}
+              showsVerticalScrollIndicator={false}
+              updateCellsBatchingPeriod={40}
+              windowSize={7}
+            />
+          )}
+
+          {Platform.OS === 'android' && refreshing ? (
+            <View pointerEvents="none" style={styles.androidRefreshIndicator}>
+              <View style={[
+                styles.androidRefreshIndicatorSurface,
+                { backgroundColor: colors.elevated, borderColor: colors.border },
+              ]}>
+                <ActivityIndicator color={colors.text} size="small" />
+              </View>
+            </View>
+          ) : null}
+
           {newMessageCount > 0 ? (
             <Animated.View
               entering={FadeIn.duration(motion.duration.fast)}
@@ -1304,39 +1426,41 @@ export default function InboxScreen() {
               </Pressable>
             </Animated.View>
           ) : null}
+        </View>
 
-          <View style={styles.composerArea}>
-            <View onLayout={handleComposerLayout}>
-              <TypingIndicator names={Object.values(typingMembers)} />
-              {messageError && messages.length > 0 ? (
-                <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
-                  {messageError}
-                </Text>
-              ) : null}
-              <CommunityComposer
-                blurTarget={conversationBlurTargetRef}
-                channelName={activeChannel?.name ?? 'Community'}
-                editing={editing}
-                emojiOpen={emojiOpen}
-                mentionSuggestions={mentionSuggestions}
-                onBlur={handleComposerBlur}
-                onCancelMode={handleCancelComposerMode}
-                onChange={handleTextChange}
-                onChooseMention={chooseMention}
-                onEmoji={handleInsertEmoji}
-                onPhoto={handlePickPhotoPress}
-                onRemoveImage={handleRemovePendingImage}
-                onSubmit={handleSubmitPress}
-                onToggleEmoji={handleToggleEmoji}
-                pendingImage={pendingImage}
-                replyTo={replyTo}
-                sending={sending}
-                value={text}
-              />
-            </View>
-          </View>
-        </KeyboardStickyView>
-      </View>
+        <Animated.View
+          style={[
+            styles.composerArea,
+            { backgroundColor: colors.canvas },
+            composerSafeBottomStyle,
+          ]}>
+          <TypingIndicator names={Object.values(typingMembers)} />
+          {messageError && messages.length > 0 ? (
+            <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
+              {messageError}
+            </Text>
+          ) : null}
+          <CommunityComposer
+            channelName={activeChannel?.name ?? 'Community'}
+            editing={editing}
+            emojiOpen={emojiOpen}
+            mentionSuggestions={mentionSuggestions}
+            onBlur={handleComposerBlur}
+            onCancelMode={handleCancelComposerMode}
+            onChange={handleTextChange}
+            onChooseMention={chooseMention}
+            onEmoji={handleInsertEmoji}
+            onPhoto={handlePickPhotoPress}
+            onRemoveImage={handleRemovePendingImage}
+            onSubmit={handleSubmitPress}
+            onToggleEmoji={handleToggleEmoji}
+            pendingImage={pendingImage}
+            replyTo={replyTo}
+            sending={sending}
+            value={text}
+          />
+        </Animated.View>
+      </Animated.View>
 
       <CommunityImageViewer
         message={previewImageMessage}
@@ -1577,20 +1701,28 @@ function TypingIndicator({ names }: { names: string[] }) {
   );
 }
 
-function SheetFrame({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
+function SheetFrame({
+  open,
+  onClose,
+  portalName = 'inbox-sheet',
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  portalName?: string;
+  children: React.ReactNode;
+}) {
   const { colors } = useForefeltTheme();
   return (
-    <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={open}>
-      <View style={styles.modalRoot}>
-        <Pressable accessibilityLabel="Close" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
-        <Animated.View
-          entering={FadeIn.duration(motion.duration.fast)}
-          style={[styles.sheet, { backgroundColor: colors.elevated, borderColor: colors.border }]}>
-          <View style={[styles.sheetGrabber, { backgroundColor: colors.border }]} />
-          {children}
-        </Animated.View>
-      </View>
-    </Modal>
+    <BottomSheetOverlay
+      backdropOpacity={0.54}
+      backgroundColor={colors.elevated}
+      onClose={onClose}
+      portalName={portalName}
+      sheetStyle={styles.sheet}
+      visible={open}>
+      {children}
+    </BottomSheetOverlay>
   );
 }
 
@@ -1646,7 +1778,7 @@ function MessageActions({
 }) {
   const { colors } = useForefeltTheme();
   return (
-    <SheetFrame onClose={onClose} open={Boolean(message)}>
+    <SheetFrame onClose={onClose} open={Boolean(message)} portalName="inbox-message-actions">
       <Text style={[styles.sheetEyebrow, { color: colors.textTertiary }]}>MESSAGE</Text>
       <View style={styles.quickReactions}>
         {communityEmojis.map((emoji) => (
@@ -1691,7 +1823,7 @@ function ReportSheet({
 }) {
   const { colors } = useForefeltTheme();
   return (
-    <SheetFrame onClose={onClose} open={Boolean(message)}>
+    <SheetFrame onClose={onClose} open={Boolean(message)} portalName="inbox-report">
       <Text style={[styles.sheetTitle, { color: colors.text }]}>What should we know?</Text>
       <Text style={[styles.sheetBody, { color: colors.textSecondary }]}>Reports are private and help moderators keep the room safe.</Text>
       <View style={styles.reportReasons}>
@@ -1726,7 +1858,7 @@ function NotificationsSheet({
 }) {
   const { colors } = useForefeltTheme();
   return (
-    <SheetFrame onClose={onClose} open={open}>
+    <SheetFrame onClose={onClose} open={open} portalName="inbox-notifications">
       <Text style={[styles.sheetTitle, { color: colors.text }]}>For you</Text>
       <Text style={[styles.sheetBody, { color: colors.textSecondary }]}>Mentions and replies, without the noise.</Text>
       <ScrollView contentContainerStyle={styles.notificationList} showsVerticalScrollIndicator={false}>
@@ -1783,7 +1915,7 @@ function ChannelInfoSheet({
 }) {
   const { colors } = useForefeltTheme();
   return (
-    <SheetFrame onClose={onClose} open={open}>
+    <SheetFrame onClose={onClose} open={open} portalName="inbox-channel-info">
       {channel ? (
         <>
           <Text style={[styles.sheetEyebrow, { color: colors.textTertiary }]}>CHANNEL</Text>
@@ -1850,7 +1982,7 @@ function MemberProfileSheet({
 }) {
   const { colors } = useForefeltTheme();
   return (
-    <SheetFrame onClose={onClose} open={open}>
+    <SheetFrame onClose={onClose} open={open} portalName="inbox-member-profile">
       {profile ? (
         <View style={styles.memberProfile}>
           <CommunityAvatar avatarUrl={profile.avatarUrl} displayName={profile.displayName} size={72} />
@@ -1897,14 +2029,6 @@ function MemberProfileSheet({
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   keyboardFrame: { flex: 1 },
-  headerOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 6,
-    overflow: 'hidden',
-  },
   header: { borderBottomWidth: StyleSheet.hairlineWidth, paddingTop: space.sm },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: layout.gutter },
   inboxTitleCluster: { flexDirection: 'row', alignItems: 'center', gap: space.xs, marginLeft: -space.sm },
@@ -1955,8 +2079,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     elevation: 3,
   },
-  stickyComposer: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 10 },
-  newMessagePillWrap: { position: 'absolute', bottom: '100%', alignSelf: 'center', marginBottom: space.sm, zIndex: 2 },
+  newMessagePillWrap: { position: 'absolute', bottom: space.sm, alignSelf: 'center', zIndex: 4 },
   newMessagePill: { minHeight: 38, borderRadius: radius.pill, paddingHorizontal: space.lg, alignItems: 'center', justifyContent: 'center' },
   newMessagePillText: { ...type.caption, fontWeight: '700' },
   composerArea: {
@@ -1998,9 +2121,7 @@ const styles = StyleSheet.create({
   emptyIcon: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', marginBottom: space.lg },
   emptyTitle: { ...type.title, fontSize: 28, lineHeight: 32, textAlign: 'center', marginBottom: space.sm },
   emptyBody: { ...type.body, textAlign: 'center', maxWidth: 340 },
-  modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { maxHeight: '82%', borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: layout.gutter, paddingTop: space.sm, paddingBottom: space['3xl'] },
-  sheetGrabber: { width: 42, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: space.xl },
+  sheet: { maxHeight: '82%', paddingHorizontal: layout.gutter, paddingBottom: space.md },
   sheetEyebrow: { ...type.eyebrow, marginBottom: space.md },
   sheetTitle: { ...type.title, fontSize: 30, lineHeight: 34, marginBottom: space.xs },
   sheetBody: { ...type.body, fontSize: 15, lineHeight: 21, marginBottom: space.lg },

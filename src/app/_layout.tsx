@@ -263,7 +263,11 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <KeyboardProvider preload={false}>
+      <KeyboardProvider
+        navigationBarTranslucent
+        preload={false}
+        preserveEdgeToEdge
+        statusBarTranslucent>
         <ReducedMotionProvider>
           <ForefeltThemeProvider>
             <EntrySessionProvider>
