@@ -1,96 +1,130 @@
-<p align="center">
-  <img src="assets/brand/forefelt-mark.png" width="84" alt="Forefelt mark" />
-</p>
+<div align="center">
+
+<img src="assets/brand/forefelt-mark.png" width="88" alt="Forefelt mark" />
 
 # Forefelt
 
-Know what to do. Practice how to do it.
+**stop fumbling your life in the notes app. let strangers judge you first and let an AI cook you on a fake phone call.**
 
-Forefelt is where you stop overthinking in your notes app, get real takes from actual humans before you send it, rehearse tough convos with AI on a live phone call, and debrief how the whole thing actually played out. Built for iOS and Android with maximum obsidian aura and zero bloat.
+iOS & Android · obsidian aesthetic · zero corporate slop · built while losing sleep
 
-## Get Forefelt
+<br />
 
-[Download Android beta 4 (v0.1.0-b4-dev)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4-dev)
+**[Download Android Beta 4](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
 
-The December 23, 2026 beta 4 drop is a standalone developer preview APK with the full JS bundle baked right in. Runs on Android 7.0 (API 24) and up, signed with the project release key so you can install right over beta 3 in place. Grab the APK only from the official Releases page so you do not get cooked by a mismatched signing cert.
+</div>
 
-SHA256: `a2f1c339f1fd8930e5fdccfc3030b0ab97a4e7a90f78a032619c13829f7f19bf`
+<hr />
 
-iOS runs straight from source as a native dev build. No App Store or TestFlight drop here yet.
+## What even is this
 
-## What it actually does
+be honest. right now you have three screenshots sitting in your camera roll, a half typed paragraph in your notes app, and a big convo tomorrow that you are currently rehearsing in the shower while losing arguments to shampoo bottles.
 
-* **Community:** The main social discovery feed with For you and Following tabs, image led Topic cards, live avatars, real posts with photos and native voice notes, likes, follow toggles, and compact written plus voice comments. The real time topic chat lounge and notifications stay tucked cleanly inside Inbox.
-* **Judge:** Pure vibe checks with zero corny poll buttons. Tap the photo you back directly to lock your take, reveal subtle translucent percentage overlays right on the images, and drop a written or voice comment underneath.
-* **Ask:** Parked right in the center of the bar with the warm ivory plus button. Drop your question, shoot silent photos with real working camera flash or hop straight into Compare mode, record a native voice note with live waveforms, pick a topic and privacy level, and manage your own Asks anytime (inspect, pause, resume, or wipe).
-* **Practice:** A quiet, private retreat that never leaks into the public feed. Type or speak what you are walking into, rehearse on a real voice call where the AI locks in first using your actual name (speaker on by default, proximity ear sleep, cellphone voice DSP, and popout background call mode with a floating control bar), prep a real world mission, and reflect once you are back from it. Visual rehearsal is currently iOS only.
-* **You:** A full social profile showing your avatar, display name, unique handle, asks, takes, followers, following, and credit balance (fresh signups start with 1,000 credits automatically), plus public user profiles and a dedicated Settings screen for account, appearance, and privacy.
+your group chat is either asleep, lying to protect your feelings, or typing `lmao idk bro do what makes u happy` which has ruined more lives than crypto.
 
-## Development lore
+**Forefelt** fixes that.
 
-| Date (2026) | What got shipped | Dev commentary |
-| --- | --- | --- |
-| Aug 9 to 10 | App foundation, trusted backend, accounts, and live AI audio pipes. | The origin arc. We turned the stove on. |
-| Aug 11 | Profile aware rehearsal, voice and visual partners, practice insights, progress, and startup fixes. | The rehearsal arc actually gained lore. |
-| Aug 13 to 14 | Ask and Judge, photo comparisons, Human Preview, focused inputs, debrief, and email sign in polish. | The decision canvas locked in. Keyboard side quests were everywhere. |
-| Aug 14 | First Android developer preview (`v0.1.0-pre.1`). | Android entered the chat. |
-| Sep 18 | Email verification and profile onboarding. | Account arc unlocked. |
-| Nov 7, morning | Native projects, Android speech, camera controls, Android navigation, focused text fields, and AI model fallbacks. | The Android redemption arc started cooking. |
-| Nov 7, afternoon | Community database, authenticated realtime channels, messaging, moderation, and cross platform UI. | Community lore became canon. |
-| Nov 7, evening | Composer glass, keyboard behavior, and coordinated chat scrolling. | The scroll jump boss fight. |
-| Nov 7, late evening | Unique usernames, editable social profiles, avatar uploads, and Community identity sync. | Profile era unlocked. |
-| Dec 23, early | Dependency security sweeps, GitHub check cleanup, portable Android staging, fresh Ask feed, and 1,000 signup credits. | The dependency boss fight got patched and everybody got stimmy credits. |
-| Dec 23, mid | Android beta 3 refresh: AI speaks first using your name on a real phone call screen with cellphone DSP, proximity sleep, idle resume lag fixes, and unsticking situation loading. | AI finally stopped sitting in awkward VC silence and Android stopped acting like a slideshow. |
-| Dec 23, latest | Android beta 4 glow up: complete obsidian and Inter Tight UI redesign, social Community feed with Topic cards, direct tap Judge, native voice notes, silent camera plus real flash, My Asks controls, popout background calls, and Android GPU polish. | Generational aura upgrade no cap. |
+1. **Drop the receipts** on real humans and get brutally honest photo takes and voice notes before you actually send the text, wear the fit, or ruin your weekend.
+2. **Call the AI** and practice the hard convo out loud like a real phone call where it actually speaks first, says your name, and tests your composure before you step into the real thing.
+3. **Come back after** and log whether you cooked or got folded.
 
-Dates track the recorded source history and release drops. Beta 4 dropped on December 23 with the full obsidian redesign, native voice notes, and background voice call overhaul.
+No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real photos, human voices, and mild emotional damage prevention.
 
-## Tech stack
+## Grab the APK
 
-| Layer | What powers it |
+> [!IMPORTANT]
+> **[Download Android Beta 4 (`v0.1.0-b4-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4-dev)**
+>
+> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Install straight over beta 3 and keep your stuff.
+
+| Spec | Details |
 | --- | --- |
-| Mobile client | Expo SDK 57, React Native, Expo Router, TypeScript, Inter Tight |
-| Native UI and audio | Reanimated, custom 5 tab navigation, native Android and iOS speech module, live voice note metering, cellphone call DSP, and Android foreground call service |
-| Accounts and social | Supabase Auth, Postgres, Realtime, and Storage |
-| Trusted API | Cloudflare Workers, Zod, Gemini Live, and AI orchestration |
-| Visual rehearsal | LiveKit and Beyond Presence |
+| Build | Android Beta 4 (`v0.1.0-b4-dev`, Dec 23, 2026) |
+| Size | ~183.5 MiB |
+| Signing | Official project preview key (grab it only from Releases or Android will beef with the cert) |
+| SHA256 | `a2f1c339f1fd8930e5fdccfc3030b0ab97a4e7a90f78a032619c13829f7f19bf` |
+| iOS | Compile from source as a native dev build. Apple tax and App Store review can wait. |
 
-## Local dev setup
+## The 5 Tabs
 
-Bring Node.js 22.19 or newer, Android Studio / SDK plus a matching JDK for Android, or Xcode and CocoaPods on macOS for iOS. Both native `android/` and `ios/` projects live right in the repo.
+| Tab | Position | What happens in here |
+| --- | --- | --- |
+| **Community** | 1 | Your new doomscroll home. Flip between **For you** and **Following**, browse image led **Topic cards**, stalk real posts with photos and voice notes, drop likes, argue politely in written or voice comments, and pop into **Inbox** whenever you want the live chat lounge and notifications. |
+| **Judge** | 2 | Zero corny poll buttons. You literally just tap the photo that hits harder, watch clean translucent percentages slide onto the pics, and leave a text or voice take telling the author the truth their friends were too scared to say. |
+| **Ask** | Center (`+`) | Giant warm ivory plus button sitting right in the middle like a main character. Type your dilemma, fire off silent camera shots with real working flash or jump straight into Compare mode, drop a native voice note with live waveforms, set your topic and privacy, and inspect, pause, resume, or nuke your own Asks whenever you panic. |
+| **Practice** | 4 | Your private panic room (locked private by default, never leaks to the feed). Type or speak what you are walking into, start a live AI voice call where it locks in first using your actual name (speaker on by default, cellphone audio crunch, screen sleeps on your ear, and popout background mode so you can keep talking while leaving the screen), prep your game plan, and debrief afterward. Visual rehearsal is currently iOS only. |
+| **You** | 5 | Actual social profile instead of a boring settings drawer. Avatar, display name, unique handle, asks, takes, followers, following, and your credit stash (fresh signups spawn with **1,000 free credits** immediately), plus public user profiles and a clean **Settings** screen for account, look, and privacy. |
+
+## The Lore
+
+| Date (2026) | What actually happened | Toilet commentary |
+| --- | --- | --- |
+| Aug 9 to 10 | App skeleton, trusted backend, auth, and live AI audio pipes. | Stove turned on. Nobody knew what we were cooking yet. |
+| Aug 11 | Profile aware rehearsal, voice and visual partners, insights, and startup fixes. | Rehearsal arc unlocked real plot. |
+| Aug 13 to 14 | Ask and Judge, photo comparisons, Human Preview, focused inputs, debrief, and email sign in polish. | Decision canvas locked in. Spent 40 percent of our lifespan fighting mobile keyboards. |
+| Aug 14 | First Android developer preview (`v0.1.0-pre.1`). | Android kicked the door open. |
+| Sep 18 | Email verification and profile onboarding. | Welcome to the account arc. |
+| Nov 7, AM | Native projects, Android speech, camera controls, Android nav, focused inputs, and AI fallbacks. | The Android redemption arc began. |
+| Nov 7, PM | Community database, authenticated realtime rooms, messaging, moderation, and cross platform UI. | Community lore became official canon. |
+| Nov 7, dusk | Composer glass, keyboard choreography, and synced chat scrolling. | Survived the scroll jump boss fight. |
+| Nov 7, late | Unique handles, editable profiles, avatar uploads, and live identity sync. | Profile era achieved. |
+| Dec 23, AM | Security dependency purge, GitHub check cleanup, portable Android builds, fresh Ask slate, and 1,000 signup credits. | Patched the dependency boss fight and handed out stimmy credits to the whole server. |
+| Dec 23, noon | **Beta 3:** AI speaks first using your real name on a genuine phone call UI with cellphone DSP, ear proximity sleep, Android idle lag fixes, and unsticking situation loading. | AI finally stopped sitting in awkward VC silence and Android stopped running at 3 FPS after a nap. |
+| Dec 23, now | **Beta 4:** Complete obsidian and Inter Tight UI glow up, social Community feed + Topic cards, direct tap Judge, native voice notes, silent shutter + working flash, My Asks controls, popout background calls, and Android GPU fixes. | Generational aura upgrade. Still typed this README while sitting on porcelain. |
+
+## Under the hood
+
+| Piece | What is actually holding it together |
+| --- | --- |
+| Mobile app | Expo SDK 57, React Native, Expo Router, TypeScript, Inter Tight |
+| Native UI & audio | Reanimated, custom 5 tab bar, native Android & iOS speech module, live voice note metering, cellphone call DSP, Android foreground call service |
+| Auth & social | Supabase Auth, Postgres, Realtime, Storage |
+| Trusted API | Cloudflare Workers, Zod, Gemini Live, AI orchestration |
+| Visual rehearsal | LiveKit, Beyond Presence |
+
+## Run It Locally
+
+You will need **Node.js 22.19+**, Android Studio / SDK with a matching JDK for Android, or Xcode + CocoaPods on macOS for iOS. Both native `android/` and `ios/` folders live right here in the repo.
 
 ```sh
 npm ci
 cp .env.example .env.local
 ```
 
-Drop your own public client config into `.env.local`. Extra auth providers stay tucked away until configured. Wire up the Supabase redirect `forefelt://auth/callback` and flip on whichever `EXPO_PUBLIC_AUTH_*_ENABLED` flags you need. Email auth runs verification codes and supports the standard callback flow.
+Stuff your own public client config into `.env.local`. Extra login providers stay hidden until wired up. Add `forefelt://auth/callback` as your Supabase redirect and flip on whichever `EXPO_PUBLIC_AUTH_*_ENABLED` flags you actually want. Email auth runs verification codes out of the box.
 
-Install scripts apply a tiny query string compatibility patch for Expo Router 57, so leave install scripts enabled when setting up locally. On Android, set `FOREFELT_ANDROID_NATIVE_STAGING` if you want native build output staged on an external drive; otherwise Gradle uses the normal project build paths and still auto detects the T7 staging layout when mounted.
-
-Whenever native deps change, refresh iOS pods and rebuild your native dev client. Published APKs are standalone release builds with their own baked bundle.
+> [!NOTE]
+> Keep install scripts enabled when running `npm ci` because they patch a tiny Expo Router 57 query string quirk automatically. On Android, set `FOREFELT_ANDROID_NATIVE_STAGING` to offload build artifacts onto an external drive (if your T7 drive layout is already mounted, Gradle detects it automatically).
 
 ```sh
-# Android dev client
+# boot Android dev client
 npm run android
 
-# iOS simulator dev client
+# boot iOS simulator dev client
 npm run ios
 
-# Metro for an existing dev client
+# attach Metro to an existing dev client
 npm run start:device
 ```
 
-Run `npm run ios:device` for a physical iPhone and `npm run start:simulator` for an existing simulator build. Dev clients need a reachable Metro server, while release APKs run completely standalone without Metro.
+Use `npm run ios:device` for a real iPhone and `npm run start:simulator` for an existing simulator build. Anytime native deps change, reinstall iOS pods and rebuild your dev client. Dev clients need Metro; published release APKs run completely solo.
 
-Run local checks with `npm run check`. Never paste prod secrets into Expo config.
+Run `npm run check` before pushing so you do not break the build. Do not paste prod secrets into Expo config unless you enjoy speedrunning a security incident.
 
-### Backend and database
+### Where is the backend?
 
-Forefelt's trusted Cloudflare Worker API, Supabase database migrations, RLS policies, and server side datasets stay closed source in a private repository. Point `.env.local` at your own compatible API and Supabase deployment when running a local dev build.
+Locked in the private vault. Forefelt's Cloudflare Worker API, Supabase migrations, RLS policies, and server side datasets stay closed source. Point `.env.local` at your own compatible API and Supabase setup when running locally.
 
-## Privacy and security
+## Privacy & Security (don't be weird)
 
-The mobile client holds only public credentials while every sensitive action goes through server side authorization. Permanent AI keys, privileged database creds, and session signing secrets stay locked inside the trusted backend. Local env files, private signing keys, diagnostic logs, and APK binaries stay ignored by Git.
+The mobile app only touches public client keys. Every sensitive move runs through server side checks, while permanent AI keys, privileged database creds, and session signing secrets stay locked inside the trusted backend. Local env files, signing keys, crash logs, and APK binaries stay ignored by Git.
 
-Check [SECURITY.md](SECURITY.md) for responsible disclosure and beta distribution notes. Public source covers the mobile client only and does not grant a license to redistribute the app, branding, or bundled assets. Third party packages keep their own licenses.
+Read [SECURITY.md](SECURITY.md) for responsible disclosure and beta rules. Public source covers the mobile client only and does not give you a license to clone the app, steal the brand, or resell bundled assets. Third party packages keep their own licenses.
+
+<br />
+
+<div align="center">
+
+<sub>go touch grass after you test the build. star the repo if it saved you from sending a terrible text.</sub>
+
+</div>
