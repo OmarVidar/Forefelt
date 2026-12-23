@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { BackButton } from '@/components/core/back-button';
@@ -21,12 +21,14 @@ import {
 import { useSituationDraft } from '@/features/situation/situation-draft-provider';
 import { consumerCopy } from '@/lib/consumer-copy';
 import { Reveal } from '@/motion/reveal';
+import { ForefeltApiError } from '@/services/forefelt-http';
 
 function readableSkill(skill: SituationInterpretation['skill']) {
   return skill.replaceAll('_', ' ');
 }
 
 const MINIMUM_PREPARATION_MS = 360;
+const HARD_PREPARATION_DEADLINE_MS = 32_000;
 
 async function preserveTransitionWindow(startedAt: number) {
   const remaining = MINIMUM_PREPARATION_MS - (Date.now() - startedAt);
@@ -38,58 +40,98 @@ export default function SituationReviewScreen() {
   const { height } = useWindowDimensions();
   const { ownerKey } = useEntrySession();
   const { draft, interpretation, setInterpretation } = useSituationDraft();
-  const [result, setResult] = useState<SituationInterpretation | null>(interpretation);
+  const submittedText = draft.text.trim();
+  const [localResult, setLocalResult] = useState<SituationInterpretation | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(!interpretation);
   const [attempt, setAttempt] = useState(0);
+  const ownerKeyRef = useRef(ownerKey);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const compact = height < 720;
 
+  const result = interpretation ?? localResult;
+  const loading = Boolean(submittedText) && !result && !error;
+
   useEffect(() => {
-    if (interpretation) return;
+    ownerKeyRef.current = ownerKey;
+  }, [ownerKey]);
+
+  useEffect(() => {
+    if (!submittedText || interpretation) {
+      return;
+    }
+
     let active = true;
     const startedAt = Date.now();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let deadlineReached = false;
+    const deadlineTimer = setTimeout(() => {
+      deadlineReached = true;
+      controller.abort();
+    }, HARD_PREPARATION_DEADLINE_MS);
 
     void (async () => {
       try {
-        const nextResult = await interpretSituation(draft.text);
+        const nextResult = await interpretSituation(submittedText, {
+          signal: controller.signal,
+        });
         await preserveTransitionWindow(startedAt);
         if (!active) return;
-        setResult(nextResult);
+        setLocalResult(nextResult);
         setInterpretation(nextResult);
-        if (ownerKey) {
+        setError(null);
+        const currentOwnerKey = ownerKeyRef.current;
+        if (currentOwnerKey) {
           void saveActiveMission(
-            ownerKey,
+            currentOwnerKey,
             nextResult.mission,
             nextResult.skill,
             {
-              scenarioTitle:
-                nextResult.scenarioTitle,
-              timing:
-                nextResult.timing,
-              situationText:
-                summarizePerceptionRehearsalHandoff(draft.text.trim()),
+              scenarioTitle: nextResult.scenarioTitle,
+              timing: nextResult.timing,
+              situationText: summarizePerceptionRehearsalHandoff(submittedText),
             },
           ).catch(() => undefined);
         }
       } catch (caught: unknown) {
+        if (!active) return;
+        if (caught instanceof ForefeltApiError && caught.code === 'cancelled' && !deadlineReached) {
+          return;
+        }
         await preserveTransitionWindow(startedAt);
         if (!active) return;
         setError(
-          caught instanceof SituationInterpreterError
-            ? caught.message
-            : 'Forefelt could not read that situation yet.',
+          deadlineReached
+            ? 'That took longer than expected. Tap Try again to retry.'
+            : caught instanceof SituationInterpreterError
+              ? caught.message
+              : 'Forefelt could not read that situation yet.',
         );
       } finally {
-        if (active) setLoading(false);
+        clearTimeout(deadlineTimer);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
       }
     })();
 
     return () => {
       active = false;
+      clearTimeout(deadlineTimer);
+      controller.abort();
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     };
-  }, [attempt, draft.text, interpretation, ownerKey, setInterpretation]);
+  }, [attempt, interpretation, setInterpretation, submittedText]);
 
-  if (!draft.text.trim()) {
+  const handleGoBack = () => {
+    abortControllerRef.current?.abort();
+    router.back();
+  };
+
+  if (!submittedText) {
     return (
       <Screen contentStyle={styles.screen}>
         <BackButton onPress={() => router.replace('/(tabs)/practice')} />
@@ -106,7 +148,7 @@ export default function SituationReviewScreen() {
     <Screen contentStyle={styles.screen}>
       {!loading ? (
         <View style={styles.topBar}>
-          <BackButton onPress={() => router.back()} />
+          <BackButton onPress={handleGoBack} />
           <Text style={[styles.topLabel, { color: colors.textSecondary }]}>YOUR SITUATION</Text>
         </View>
       ) : null}
@@ -185,14 +227,14 @@ export default function SituationReviewScreen() {
             <PrimaryButton
               label="Try again"
               onPress={() => {
-                setLoading(true);
+                setLocalResult(null);
                 setError(null);
                 setAttempt((value) => value + 1);
               }}
             />
             <Button
               label="Go back"
-              onPress={() => router.back()}
+              onPress={handleGoBack}
               showArrow={false}
               variant="quiet"
             />

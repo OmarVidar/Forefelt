@@ -83,6 +83,23 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   );
   const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
 
+  const updateSession = useCallback((nextSession: Session | null) => {
+    setSession((current) => {
+      if (!nextSession) return null;
+      if (
+        current
+        && current.user.id === nextSession.user.id
+        && current.user.email === nextSession.user.email
+        && current.user.updated_at === nextSession.user.updated_at
+      ) {
+        return current.access_token === nextSession.access_token
+          ? current
+          : { ...nextSession, user: current.user };
+      }
+      return nextSession;
+    });
+  }, []);
+
   useEffect(() => {
     let active = true;
     void Promise.all([
@@ -94,7 +111,7 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
         if (!active) return;
         setEntryMode(storedEntryMode);
         setGuestId(storedGuestId);
-        setSession(sessionResult.data.session);
+        updateSession(sessionResult.data.session);
       })
       .finally(() => {
         if (active) setReady(true);
@@ -103,7 +120,7 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [updateSession]);
 
   useEffect(() => {
     if (!capabilities.appleAuthentication || Platform.OS !== 'ios') return;
@@ -129,10 +146,10 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       // Interactive sign-in methods commit their app session only after their
       // account/profile work has completed. Other auth events still keep tokens current.
       if (event === 'SIGNED_IN') return;
-      setSession(nextSession);
+      updateSession(nextSession);
     });
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [updateSession]);
 
   useEffect(() => {
     if (!session) return;
@@ -142,8 +159,13 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     const client = supabase;
     if (!client) return;
+    let wasActive = AppState.currentState === 'active';
+    if (wasActive) client.auth.startAutoRefresh();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') client.auth.startAutoRefresh();
+      const isActive = state === 'active';
+      if (isActive === wasActive) return;
+      wasActive = isActive;
+      if (isActive) client.auth.startAutoRefresh();
       else client.auth.stopAutoRefresh();
     });
     return () => subscription.remove();
@@ -301,17 +323,19 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
         ? 'guest'
         : 'entry';
 
+  const user = session?.user ?? null;
+
   const ownerKey = useMemo<LocalOwnerKey | null>(() => {
-    if (session && associatedUserId === session.user.id) return `user:${session.user.id}`;
+    if (user && associatedUserId === user.id) return `user:${user.id}`;
     if (!session && status === 'guest' && guestId) return `guest:${guestId}`;
     return null;
-  }, [associatedUserId, guestId, session, status]);
+  }, [associatedUserId, guestId, session, status, user]);
 
   const value = useMemo<EntrySessionContextValue>(
     () => ({
       status,
       ownerKey,
-      user: session?.user ?? null,
+      user,
       providers: {
         apple: appleAvailable,
         google: capabilities.googleAuthentication,
@@ -335,7 +359,7 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       migrationNotice,
       ownerKey,
       requestEmailLink,
-      session?.user,
+      user,
       verifyEmailCode,
       signOut,
       status,

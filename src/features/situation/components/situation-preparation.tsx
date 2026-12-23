@@ -6,6 +6,7 @@ import Animated, {
   FadeInDown,
   FadeOut,
   FadeOutUp,
+  cancelAnimation,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
@@ -38,6 +39,7 @@ export function SituationPreparation() {
 
   useEffect(() => {
     if (reducedMotion) {
+      cancelAnimation(phase);
       phase.set(0.5);
       return;
     }
@@ -46,6 +48,7 @@ export function SituationPreparation() {
       -1,
       true,
     ));
+    return () => cancelAnimation(phase);
   }, [phase, reducedMotion]);
 
   useEffect(() => {

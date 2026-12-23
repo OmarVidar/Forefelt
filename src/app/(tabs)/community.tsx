@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { BlurTargetView } from 'expo-blur';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   FadeIn,
   FadeOut,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -97,6 +98,17 @@ const preservedReadingPosition = { minIndexForVisible: 0 } as const;
 const minimumLatestProximity = 64;
 const maximumLatestProximity = 160;
 
+const shortDayFormatter = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+});
+
+const fullDayFormatter = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
 function sameDay(left: string, right: string) {
   const first = new Date(left);
   const second = new Date(right);
@@ -108,11 +120,24 @@ function sameDay(left: string, right: string) {
 function dayLabel(value: string) {
   const date = new Date(value);
   const today = new Date();
-  const yesterday = new Date();
-  yesterday.setDate(today.getDate() - 1);
-  if (sameDay(value, today.toISOString())) return 'Today';
-  if (sameDay(value, yesterday.toISOString())) return 'Yesterday';
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' }).format(date);
+  if (
+    date.getFullYear() === today.getFullYear()
+    && date.getMonth() === today.getMonth()
+    && date.getDate() === today.getDate()
+  ) {
+    return 'Today';
+  }
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate()
+  ) {
+    return 'Yesterday';
+  }
+  return date.getFullYear() === today.getFullYear()
+    ? shortDayFormatter.format(date)
+    : fullDayFormatter.format(date);
 }
 
 function groupedWithOlder(message: CommunityMessage, older?: CommunityMessage) {
@@ -233,7 +258,8 @@ export default function CommunityScreen() {
     : defaultChannel?.id ?? null;
   const activeChannel = channels.find((channel) => channel.id === selectedChannelId) ?? null;
   const onlineCount = activeChannel ? presenceByChannel[activeChannel.id] ?? 0 : 0;
-  const onlineUserIds = activeChannel ? onlineUsersByChannel[activeChannel.id] ?? [] : [];
+  const onlineUserIds = activeChannel ? onlineUsersByChannel[activeChannel.id] : undefined;
+  const onlineUserIdSet = useMemo(() => new Set(onlineUserIds ?? []), [onlineUserIds]);
 
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => setEmojiOpen(false));
@@ -870,6 +896,49 @@ export default function CommunityScreen() {
     flushPendingLatestScroll(laidOutLatestNonceRef.current ?? undefined);
   }, [flushPendingLatestScroll, handleScroll]);
 
+  const keyExtractor = useCallback(
+    (message: CommunityMessage) => `${message.author.id}:${message.clientNonce}`,
+    [],
+  );
+
+  const handleMessageLongPress = useCallback((item: CommunityMessage) => {
+    if (item.delivery === 'failed') retryMessage(item);
+    else setContextMessage(item);
+  }, [retryMessage]);
+
+  const handleMessageReaction = useCallback((item: CommunityMessage, emoji: CommunityEmoji) => {
+    void toggleReaction(item, emoji);
+  }, [toggleReaction]);
+
+  const renderTimelineItem = useCallback(({ item, index }: { item: CommunityMessage; index: number }) => {
+    const older = messages[index + 1];
+    const showDay = !older || !sameDay(item.createdAt, older.createdAt);
+    return (
+      <CommunityTimelineItem
+        dayText={showDay ? dayLabel(item.createdAt) : null}
+        grouped={groupedWithOlder(item, older)}
+        isLatest={index === 0}
+        message={item}
+        onLatestLayout={handleLatestMessageLayout}
+        onLongPress={handleMessageLongPress}
+        onOpenProfile={openMemberProfile}
+        onReaction={handleMessageReaction}
+        onRetry={retryMessage}
+        online={onlineUserIdSet.has(item.author.id)}
+        own={item.author.id === user?.id}
+      />
+    );
+  }, [
+    handleLatestMessageLayout,
+    handleMessageLongPress,
+    handleMessageReaction,
+    messages,
+    onlineUserIdSet,
+    openMemberProfile,
+    retryMessage,
+    user?.id,
+  ]);
+
   if (status !== 'authenticated') {
     return <CommunitySignIn />;
   }
@@ -1022,13 +1091,15 @@ export default function CommunityScreen() {
                 messages.length === 0 && styles.messageListEmpty,
               ]}
               data={messages}
+              initialNumToRender={16}
               inverted
               keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
               keyboardShouldPersistTaps="handled"
-              keyExtractor={(message) => `${message.author.id}:${message.clientNonce}`}
+              keyExtractor={keyExtractor}
               ListEmptyComponent={<CommunityEmpty channel={activeChannel} />}
               ListFooterComponent={loadingOlder ? <ActivityIndicator color={colors.textSecondary} style={styles.olderLoader} /> : null}
               maintainVisibleContentPosition={preserveReadingPosition ? preservedReadingPosition : undefined}
+              maxToRenderPerBatch={8}
               onContentSizeChange={handleListContentSizeChange}
               onEndReached={() => void loadOlder()}
               onEndReachedThreshold={0.35}
@@ -1049,36 +1120,11 @@ export default function CommunityScreen() {
                 />
               )}
               renderScrollComponent={renderChatScrollComponent}
-              renderItem={({ item, index }) => {
-                const older = messages[index + 1];
-                const showDay = !older || !sameDay(item.createdAt, older.createdAt);
-                return (
-                  <View onLayout={index === 0 ? () => handleLatestMessageLayout(item.clientNonce) : undefined}>
-                    {showDay ? (
-                      <View style={styles.dayDivider}>
-                        <View style={[styles.dayLine, { backgroundColor: colors.hairline }]} />
-                        <Text style={[styles.dayText, { color: colors.textTertiary }]}>{dayLabel(item.createdAt)}</Text>
-                        <View style={[styles.dayLine, { backgroundColor: colors.hairline }]} />
-                      </View>
-                    ) : null}
-                    <CommunityMessageRow
-                      grouped={groupedWithOlder(item, older)}
-                      message={item}
-                      onLongPress={() => {
-                        if (item.delivery === 'failed') retryMessage(item);
-                        else setContextMessage(item);
-                      }}
-                      onOpenProfile={() => openMemberProfile(item.author)}
-                      onReaction={(emoji) => void toggleReaction(item, emoji)}
-                      onRetry={() => retryMessage(item)}
-                      online={onlineUserIds.includes(item.author.id)}
-                      own={item.author.id === user?.id}
-                    />
-                  </View>
-                );
-              }}
-              scrollEventThrottle={16}
+              renderItem={renderTimelineItem}
+              scrollEventThrottle={32}
               showsVerticalScrollIndicator={false}
+              updateCellsBatchingPeriod={40}
+              windowSize={7}
             />
           )}
 
@@ -1262,11 +1308,61 @@ function CommunityLoading() {
   );
 }
 
+const CommunityTimelineItem = memo(function CommunityTimelineItem({
+  message,
+  grouped,
+  dayText,
+  isLatest,
+  online,
+  own,
+  onLatestLayout,
+  onLongPress,
+  onRetry,
+  onOpenProfile,
+  onReaction,
+}: {
+  message: CommunityMessage;
+  grouped: boolean;
+  dayText: string | null;
+  isLatest: boolean;
+  online: boolean;
+  own: boolean;
+  onLatestLayout: (clientNonce: string) => void;
+  onLongPress: (message: CommunityMessage) => void;
+  onRetry: (message: CommunityMessage) => void;
+  onOpenProfile: (author: CommunityProfile) => void;
+  onReaction: (message: CommunityMessage, emoji: CommunityEmoji) => void;
+}) {
+  const { colors } = useForefeltTheme();
+  return (
+    <View onLayout={isLatest ? () => onLatestLayout(message.clientNonce) : undefined}>
+      {dayText ? (
+        <View style={styles.dayDivider}>
+          <View style={[styles.dayLine, { backgroundColor: colors.hairline }]} />
+          <Text style={[styles.dayText, { color: colors.textTertiary }]}>{dayText}</Text>
+          <View style={[styles.dayLine, { backgroundColor: colors.hairline }]} />
+        </View>
+      ) : null}
+      <CommunityMessageRow
+        grouped={grouped}
+        message={message}
+        onLongPress={onLongPress}
+        onOpenProfile={onOpenProfile}
+        onReaction={onReaction}
+        onRetry={onRetry}
+        online={online}
+        own={own}
+      />
+    </View>
+  );
+});
+
 function MessageSkeleton() {
   const { colors } = useForefeltTheme();
   const pulse = useSharedValue(0.42);
   useEffect(() => {
     pulse.set(withRepeat(withTiming(0.86, { duration: 820 }), -1, true));
+    return () => cancelAnimation(pulse);
   }, [pulse]);
   const style = useAnimatedStyle(() => ({ opacity: pulse.value }));
   return (

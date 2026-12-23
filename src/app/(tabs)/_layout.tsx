@@ -9,12 +9,12 @@ import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { layout, space } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
-import { useCommunity } from '@/features/community/community-provider';
+import { useCommunityUnread } from '@/features/community/community-provider';
 
 export default function TabLayout() {
   const { colors, isDark } = useForefeltTheme();
   const { status } = useEntrySession();
-  const { unreadTotal } = useCommunity();
+  const unreadTotal = useCommunityUnread();
   const isAndroid = Platform.OS === 'android';
 
   if (status === 'loading') return null;
@@ -102,7 +102,7 @@ export default function TabLayout() {
 
 function AndroidTabLayout() {
   const { colors, isDark } = useForefeltTheme();
-  const { unreadTotal } = useCommunity();
+  const unreadTotal = useCommunityUnread();
   const insets = useSafeAreaInsets();
   const navigationClearance = Math.max(insets.bottom, space.xs);
   const blurTargetRef = useRef<View>(null);

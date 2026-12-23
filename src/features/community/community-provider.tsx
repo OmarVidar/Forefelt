@@ -46,6 +46,17 @@ type CommunityContextValue = {
 };
 
 const CommunityContext = createContext<CommunityContextValue | null>(null);
+const CommunityUnreadContext = createContext<number>(0);
+
+const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 10_000;
+
+function sameStringList(left: string[] | undefined, right: string[]) {
+  if (!left || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
 
 function realtimeOperation(payload: Record<string, unknown>) {
   const value = payload.eventType ?? payload.operation ?? payload.type;
@@ -54,6 +65,7 @@ function realtimeOperation(payload: Record<string, unknown>) {
 
 export function CommunityProvider({ children }: PropsWithChildren) {
   const { status, user } = useEntrySession();
+  const userId = user?.id ?? null;
   const { state: userProfileState } = useUserProfileState();
   const [state, setState] = useState<CommunityState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +78,8 @@ export function CommunityProvider({ children }: PropsWithChildren) {
   const listenersRef = useRef(new Map<string, Set<ChannelListener>>());
   const realtimeChannelsRef = useRef(new Map<string, RealtimeChannel>());
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRefreshAtRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
   const profileRef = useRef<CommunityProfile | null>(null);
   const knownNotificationIdsRef = useRef<Set<string> | null>(null);
   const channelKey = channels.map((channel) => channel.id).join(':');
@@ -77,16 +91,27 @@ export function CommunityProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (userProfileState.status !== 'ready') return;
     const socialProfile = userProfileState.profile;
-    setProfile((current) => {
-      if (!current || current.id !== socialProfile.userId) return current;
-      return {
-        ...current,
-        displayName: socialProfile.displayName,
-        username: socialProfile.username,
-        avatarPath: socialProfile.avatarPath,
-        avatarVersion: socialProfile.avatarVersion,
-        avatarUrl: socialProfile.avatarUrl,
-      };
+    queueMicrotask(() => {
+      setProfile((current) => {
+        if (!current || current.id !== socialProfile.userId) return current;
+        if (
+          current.displayName === socialProfile.displayName
+          && current.username === socialProfile.username
+          && current.avatarPath === socialProfile.avatarPath
+          && current.avatarVersion === socialProfile.avatarVersion
+          && current.avatarUrl === socialProfile.avatarUrl
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          displayName: socialProfile.displayName,
+          username: socialProfile.username,
+          avatarPath: socialProfile.avatarPath,
+          avatarVersion: socialProfile.avatarVersion,
+          avatarUrl: socialProfile.avatarUrl,
+        };
+      });
     });
     realtimeChannelsRef.current.forEach((realtimeChannel) => {
       void realtimeChannel.track({
@@ -104,12 +129,14 @@ export function CommunityProvider({ children }: PropsWithChildren) {
   }, [userProfileState]);
 
   const refresh = useCallback(async () => {
-    if (status !== 'authenticated') return;
+    if (status !== 'authenticated' || refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     try {
       const [nextChannels, nextNotifications] = await Promise.all([
         communityService.channels(),
         communityService.notifications(),
       ]);
+      lastRefreshAtRef.current = Date.now();
       setChannels(nextChannels);
       setNotifications(nextNotifications);
       const knownIds = knownNotificationIdsRef.current;
@@ -123,6 +150,8 @@ export function CommunityProvider({ children }: PropsWithChildren) {
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Community couldn’t refresh.');
+    } finally {
+      refreshInFlightRef.current = false;
     }
   }, [status]);
 
@@ -133,7 +162,7 @@ export function CommunityProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    if (status !== 'authenticated' || !user || !supabase) {
+    if (status !== 'authenticated' || !userId || !supabase) {
       queueMicrotask(() => {
         if (!active) return;
         setState('idle');
@@ -158,6 +187,7 @@ export function CommunityProvider({ children }: PropsWithChildren) {
         setChannels(bootstrap.channels);
         const nextNotifications = await communityService.notifications();
         if (!active) return;
+        lastRefreshAtRef.current = Date.now();
         setNotifications(nextNotifications);
         knownNotificationIdsRef.current = new Set(nextNotifications.map((notification) => notification.id));
         setState('ready');
@@ -172,10 +202,10 @@ export function CommunityProvider({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, [status, user]);
+  }, [status, userId]);
 
   useEffect(() => {
-    if (state !== 'ready' || !user || !supabase || !channelKey) return;
+    if (state !== 'ready' || !userId || !supabase || !channelKey) return;
     const realtimeClient = supabase;
     const realtimeMap = realtimeChannelsRef.current;
     let active = true;
@@ -198,7 +228,7 @@ export function CommunityProvider({ children }: PropsWithChildren) {
             config: {
               private: true,
               broadcast: { ack: true, self: false },
-              presence: { key: user.id },
+              presence: { key: userId },
             },
           })
           .on('broadcast', { event: 'message' }, ({ payload }) => {
@@ -232,7 +262,7 @@ export function CommunityProvider({ children }: PropsWithChildren) {
               displayName: string;
               typing: boolean;
             }>;
-            if (!typing.userId || typing.userId === user.id || !typing.displayName) return;
+            if (!typing.userId || typing.userId === userId || !typing.displayName) return;
             notify(channelId, {
               kind: 'typing',
               userId: typing.userId,
@@ -241,14 +271,22 @@ export function CommunityProvider({ children }: PropsWithChildren) {
             });
           })
           .on('presence', { event: 'sync' }, () => {
-            const onlineUserIds = Object.keys(realtimeChannel.presenceState());
+            const onlineUserIds = Object.keys(realtimeChannel.presenceState()).sort();
             const count = onlineUserIds.length;
-            setPresenceByChannel((current) => ({ ...current, [channelId]: count }));
-            setOnlineUsersByChannel((current) => ({ ...current, [channelId]: onlineUserIds }));
+            setPresenceByChannel((current) => (
+              current[channelId] === count ? current : { ...current, [channelId]: count }
+            ));
+            setOnlineUsersByChannel((current) => (
+              sameStringList(current[channelId], onlineUserIds)
+                ? current
+                : { ...current, [channelId]: onlineUserIds }
+            ));
           })
           .subscribe(async (realtimeStatus) => {
             const connected = realtimeStatus === 'SUBSCRIBED';
             setConnectedChannels((current) => {
+              const hasChannel = current.has(channelId);
+              if (hasChannel === connected) return current;
               const next = new Set(current);
               if (connected) next.add(channelId);
               else next.delete(channelId);
@@ -257,7 +295,7 @@ export function CommunityProvider({ children }: PropsWithChildren) {
             if (connected) {
               const identity = profileRef.current;
               await realtimeChannel.track({
-                userId: user.id,
+                userId,
                 displayName: identity?.displayName ?? 'Member',
                 onlineAt: new Date().toISOString(),
               });
@@ -282,12 +320,34 @@ export function CommunityProvider({ children }: PropsWithChildren) {
     };
     // Reconnect only when channel membership changes, not when unread summaries refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channelKey, scheduleRefresh, state, user?.id]);
+  }, [channelKey, scheduleRefresh, state, userId]);
 
   useEffect(() => {
     if (status !== 'authenticated') return;
+    let wasActive = AppState.currentState === 'active';
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') void refresh();
+      const isActive = nextState === 'active';
+      if (isActive === wasActive) return;
+      wasActive = isActive;
+
+      if (!isActive) {
+        if (refreshTimerRef.current) {
+          clearTimeout(refreshTimerRef.current);
+          refreshTimerRef.current = null;
+        }
+        return;
+      }
+
+      if (supabase) {
+        void supabase.auth.getSession().then(({ data }) => {
+          const token = data.session?.access_token;
+          if (token) void supabase?.realtime.setAuth(token);
+        }).catch(() => undefined);
+      }
+
+      if (Date.now() - lastRefreshAtRef.current >= FOREGROUND_REFRESH_MIN_INTERVAL_MS) {
+        void refresh();
+      }
     });
     return () => subscription.remove();
   }, [refresh, status]);
@@ -391,12 +451,20 @@ export function CommunityProvider({ children }: PropsWithChildren) {
     unreadTotal,
   ]);
 
-  return <CommunityContext.Provider value={value}>{children}</CommunityContext.Provider>;
+  return (
+    <CommunityUnreadContext.Provider value={unreadTotal}>
+      <CommunityContext.Provider value={value}>{children}</CommunityContext.Provider>
+    </CommunityUnreadContext.Provider>
+  );
 }
 
 export function useCommunity() {
   const value = useContext(CommunityContext);
   if (!value) throw new Error('useCommunity must be used inside CommunityProvider.');
   return value;
+}
+
+export function useCommunityUnread() {
+  return useContext(CommunityUnreadContext);
 }
 

@@ -16,6 +16,7 @@ type RequestOptions = {
   body?: unknown;
   authorization?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 };
 
 function isApiErrorBody(value: unknown): value is { code: string; message: string; requestId: string } {
@@ -36,8 +37,20 @@ export async function forefeltRequest<T>(path: `/v1/${string}`, options: Request
     );
   }
 
+  if (options.signal?.aborted) {
+    throw new ForefeltApiError('The request was cancelled.', 'cancelled');
+  }
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort();
+  options.signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs ?? 12_000);
+
   try {
     const headers = new Headers();
     if (options.body !== undefined) headers.set('Content-Type', 'application/json');
@@ -59,10 +72,14 @@ export async function forefeltRequest<T>(path: `/v1/${string}`, options: Request
   } catch (error) {
     if (error instanceof ForefeltApiError) throw error;
     if (error instanceof Error && error.name === 'AbortError') {
-      throw new ForefeltApiError('The Forefelt service took too long to respond.', 'timeout');
+      if (timedOut) {
+        throw new ForefeltApiError('The Forefelt service took too long to respond.', 'timeout');
+      }
+      throw new ForefeltApiError('The request was cancelled.', 'cancelled');
     }
     throw new ForefeltApiError('The Forefelt service is unreachable.', 'network_error');
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener('abort', onCallerAbort);
   }
 }

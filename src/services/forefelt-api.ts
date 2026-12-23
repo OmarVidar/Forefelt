@@ -78,12 +78,51 @@ type ProtectedAuthorization =
   | { actor: 'authenticated'; value: string }
   | { actor: 'guest'; guestId: string; value: string };
 
-async function protectedAuthorization(): Promise<ProtectedAuthorization> {
-  const sessionResult = await supabase?.auth.getSession();
-  const accessToken = sessionResult?.data.session?.access_token;
-  if (accessToken) return { actor: 'authenticated', value: `Bearer ${accessToken}` };
+const AUTH_LOOKUP_TIMEOUT_MS = 6_000;
+const AI_REQUEST_TIMEOUT_MS = 30_000;
 
-  const guestSession = await getValidBackendGuestSession();
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, code: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new ForefeltApiError('Forefelt took too long to verify your session.', code));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function protectedAuthorization(signal?: AbortSignal): Promise<ProtectedAuthorization> {
+  if (signal?.aborted) {
+    throw new ForefeltApiError('The request was cancelled.', 'cancelled');
+  }
+
+  if (supabase) {
+    try {
+      const sessionResult = await withTimeout(
+        supabase.auth.getSession(),
+        AUTH_LOOKUP_TIMEOUT_MS,
+        'auth_timeout',
+      );
+      const accessToken = sessionResult.data.session?.access_token;
+      if (accessToken) return { actor: 'authenticated', value: `Bearer ${accessToken}` };
+    } catch (error) {
+      if (error instanceof ForefeltApiError && error.code === 'auth_timeout') {
+        throw error;
+      }
+    }
+  }
+
+  const guestSession = await withTimeout(
+    getValidBackendGuestSession(),
+    AUTH_LOOKUP_TIMEOUT_MS,
+    'auth_timeout',
+  );
   return {
     actor: 'guest',
     guestId: guestSession.guestId,
@@ -91,34 +130,43 @@ async function protectedAuthorization(): Promise<ProtectedAuthorization> {
   };
 }
 
-const AI_REQUEST_TIMEOUT_MS = 60_000;
-
 async function protectedRequest<T>(
   path: `/v1/${string}`,
   body: unknown,
   timeoutMs?: number,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const authorization = await protectedAuthorization();
+  const authorization = await protectedAuthorization(signal);
   const request = (value: string) =>
     forefeltRequest<T>(path, {
       method: 'POST',
       authorization: value,
       body,
       timeoutMs,
+      signal,
     });
 
   try {
     return await request(authorization.value);
   } catch (error) {
-    if (!(error instanceof ForefeltApiError) || error.status !== 401) throw error;
+    if (!(error instanceof ForefeltApiError) || error.status !== 401 || signal?.aborted) throw error;
 
     if (authorization.actor === 'guest') {
-      const refreshed = await establishBackendGuestSession(authorization.guestId);
+      const refreshed = await withTimeout(
+        establishBackendGuestSession(authorization.guestId),
+        AUTH_LOOKUP_TIMEOUT_MS,
+        'auth_timeout',
+      );
       return request(`Guest ${refreshed.sessionToken}`);
     }
 
-    const refreshed = await supabase?.auth.refreshSession();
-    const accessToken = refreshed?.data.session?.access_token;
+    if (!supabase) throw error;
+    const refreshed = await withTimeout(
+      supabase.auth.refreshSession(),
+      AUTH_LOOKUP_TIMEOUT_MS,
+      'auth_timeout',
+    );
+    const accessToken = refreshed.data.session?.access_token;
     if (!accessToken) throw error;
     return request(`Bearer ${accessToken}`);
   }
@@ -138,11 +186,12 @@ export const forefeltApi = {
     });
   },
 
-  async interpretSituation(text: string) {
+  async interpretSituation(text: string, options?: { signal?: AbortSignal }) {
     return protectedRequest<SituationInterpretationResponse>(
       '/v1/situations/interpret',
       { text },
       AI_REQUEST_TIMEOUT_MS,
+      options?.signal,
     );
   },
 

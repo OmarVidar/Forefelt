@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { type } from '@/design/tokens';
@@ -20,7 +21,7 @@ function initials(value: string) {
   return `${words[0]?.[0] ?? ''}${words.at(-1)?.[0] ?? ''}`.toLocaleUpperCase();
 }
 
-export function ProfileAvatar({
+export const ProfileAvatar = memo(function ProfileAvatar({
   displayName,
   avatarUrl,
   size = 52,
@@ -59,7 +60,7 @@ export function ProfileAvatar({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   avatar: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },

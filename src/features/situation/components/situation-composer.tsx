@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
@@ -38,6 +39,7 @@ function ListeningPresence() {
     if (!reducedMotion) {
       phase.set(withRepeat(withTiming(1, { duration: 680 }), -1, true));
     }
+    return () => cancelAnimation(phase);
   }, [phase, reducedMotion]);
 
   const first = useAnimatedStyle(() => ({

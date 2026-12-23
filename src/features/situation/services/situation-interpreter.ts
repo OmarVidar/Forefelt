@@ -1,6 +1,7 @@
 import { env } from '@/config/env';
 import type { SituationInterpretation } from '@/features/situation/model';
 import { forefeltApi, type SituationInterpretationResponse } from '@/services/forefelt-api';
+import { ForefeltApiError } from '@/services/forefelt-http';
 
 export class SituationInterpreterError extends Error {
   constructor(message: string) {
@@ -129,13 +130,16 @@ function isInterpretation(value: unknown): value is SituationInterpretationRespo
   );
 }
 
-async function remoteInterpretation(text: string): Promise<SituationInterpretation> {
+async function remoteInterpretation(
+  text: string,
+  signal?: AbortSignal,
+): Promise<SituationInterpretation> {
   if (!env.apiBaseUrl) {
     throw new SituationInterpreterError('The interpretation service is not configured.');
   }
 
   try {
-    const body: unknown = await forefeltApi.interpretSituation(text);
+    const body: unknown = await forefeltApi.interpretSituation(text, { signal });
     if (!isInterpretation(body)) {
       throw new SituationInterpreterError('Forefelt received an incomplete interpretation.');
     }
@@ -160,11 +164,23 @@ async function remoteInterpretation(text: string): Promise<SituationInterpretati
     };
   } catch (error) {
     if (error instanceof SituationInterpreterError) throw error;
+    if (error instanceof ForefeltApiError) {
+      if (error.code === 'cancelled') throw error;
+      if (error.code === 'timeout' || error.code === 'auth_timeout') {
+        throw new SituationInterpreterError('That took longer than expected. Tap Try again to retry.');
+      }
+      if (error.status === 429) {
+        throw new SituationInterpreterError('Too many requests right now. Wait a moment and try again.');
+      }
+    }
     throw new SituationInterpreterError('We lost the connection. Your situation is still here.');
   }
 }
 
-export async function interpretSituation(text: string) {
+export async function interpretSituation(
+  text: string,
+  options?: { signal?: AbortSignal },
+) {
   const normalizedText = text.trim();
   if (!normalizedText) {
     throw new SituationInterpreterError('Tell Forefelt what is coming up first.');
@@ -175,5 +191,5 @@ export async function interpretSituation(text: string) {
     return localPreview(normalizedText);
   }
 
-  return remoteInterpretation(normalizedText);
+  return remoteInterpretation(normalizedText, options?.signal);
 }

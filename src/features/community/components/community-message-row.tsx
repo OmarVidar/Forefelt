@@ -1,20 +1,49 @@
 import { Image } from 'expo-image';
+import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { CommunityAvatar } from '@/features/community/components/community-avatar';
 import { motion, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
-import type { CommunityEmoji, CommunityMessage } from '@/features/community/model';
+import type {
+  CommunityEmoji,
+  CommunityMessage,
+  CommunityProfile,
+} from '@/features/community/model';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 
+const shortTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
 function shortTime(value: string) {
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(value));
+  return shortTimeFormatter.format(new Date(value));
 }
 
-function MessageText({ body, own }: { body: string; own: boolean }) {
+const MessageText = memo(function MessageText({
+  body,
+  own,
+}: {
+  body: string;
+  own: boolean;
+}) {
   const { colors } = useForefeltTheme();
-  const fragments = body.split(/(@[\p{L}\p{N}_-]+(?:\s[\p{L}\p{N}_-]+)?)/gu);
+  const hasMention = body.includes('@');
+  const fragments = useMemo(
+    () => (hasMention ? body.split(/(@[\p{L}\p{N}_-]+(?:\s[\p{L}\p{N}_-]+)?)/gu) : null),
+    [body, hasMention],
+  );
+
+  if (!fragments) {
+    return (
+      <Text style={[styles.body, { color: own ? colors.inverseText : colors.text }]}>
+        {body}
+      </Text>
+    );
+  }
+
   return (
     <Text style={[styles.body, { color: own ? colors.inverseText : colors.text }]}>
       {fragments.map((fragment, index) => (
@@ -31,9 +60,9 @@ function MessageText({ body, own }: { body: string; own: boolean }) {
       ))}
     </Text>
   );
-}
+});
 
-export function CommunityMessageRow({
+export const CommunityMessageRow = memo(function CommunityMessageRow({
   message,
   own,
   online,
@@ -47,15 +76,16 @@ export function CommunityMessageRow({
   own: boolean;
   online: boolean;
   grouped: boolean;
-  onLongPress: () => void;
-  onRetry: () => void;
-  onOpenProfile: () => void;
-  onReaction: (emoji: CommunityEmoji) => void;
+  onLongPress: (message: CommunityMessage) => void;
+  onRetry: (message: CommunityMessage) => void;
+  onOpenProfile: (author: CommunityProfile) => void;
+  onReaction: (message: CommunityMessage, emoji: CommunityEmoji) => void;
 }) {
   const { colors, isDark } = useForefeltTheme();
   const reducedMotion = useReducedMotion();
   const deleted = Boolean(message.deletedAt);
   const hasAttachment = Boolean(message.attachment?.url && !deleted);
+  const formattedTime = useMemo(() => shortTime(message.createdAt), [message.createdAt]);
 
   return (
     <Animated.View
@@ -65,7 +95,7 @@ export function CommunityMessageRow({
         <Pressable
           accessibilityLabel={`Open ${message.author.displayName} profile`}
           accessibilityRole="button"
-          onPress={onOpenProfile}
+          onPress={() => onOpenProfile(message.author)}
           style={styles.avatarSlot}>
           {!grouped ? (
             <CommunityAvatar
@@ -88,7 +118,7 @@ export function CommunityMessageRow({
             {message.author.role !== 'member' ? (
               <Text style={[styles.role, { color: colors.textTertiary }]}>{message.author.role}</Text>
             ) : null}
-            <Text style={[styles.time, { color: colors.textTertiary }]}>{shortTime(message.createdAt)}</Text>
+            <Text style={[styles.time, { color: colors.textTertiary }]}>{formattedTime}</Text>
           </View>
         ) : null}
 
@@ -96,8 +126,8 @@ export function CommunityMessageRow({
           accessibilityHint="Long press for message actions"
           accessibilityLabel={deleted ? 'Message removed' : `${message.author.displayName}: ${message.body || 'Photo'}`}
           delayLongPress={260}
-          onLongPress={onLongPress}
-          onPress={message.delivery === 'failed' ? onRetry : undefined}
+          onLongPress={() => onLongPress(message)}
+          onPress={message.delivery === 'failed' ? () => onRetry(message) : undefined}
           style={({ pressed }) => [
             styles.bubble,
             own ? styles.bubbleOwn : styles.bubbleOther,
@@ -132,7 +162,9 @@ export function CommunityMessageRow({
           {hasAttachment ? (
             <Image
               accessibilityLabel="Shared photo"
+              cachePolicy="memory-disk"
               contentFit="cover"
+              recyclingKey={message.attachment?.id ?? message.attachment?.url}
               source={{ uri: message.attachment?.url }}
               style={[
                 styles.attachment,
@@ -158,7 +190,7 @@ export function CommunityMessageRow({
               <Text style={[styles.edited, { color: own ? colors.inverseText : colors.textTertiary }]}>edited</Text>
             ) : null}
             {own ? (
-              <Text style={[styles.ownTime, { color: colors.inverseText }]}>{shortTime(message.createdAt)}</Text>
+              <Text style={[styles.ownTime, { color: colors.inverseText }]}>{formattedTime}</Text>
             ) : null}
             {message.delivery === 'sending' ? (
               <Text style={[styles.delivery, { color: colors.inverseText }]}>sending</Text>
@@ -176,7 +208,7 @@ export function CommunityMessageRow({
                 accessibilityRole="button"
                 accessibilityState={{ selected: reaction.reactedByMe }}
                 key={reaction.emoji}
-                onPress={() => onReaction(reaction.emoji)}
+                onPress={() => onReaction(message, reaction.emoji)}
                 style={({ pressed }) => [
                   styles.reaction,
                   {
@@ -194,7 +226,7 @@ export function CommunityMessageRow({
       </View>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {
@@ -250,4 +282,3 @@ const styles = StyleSheet.create({
   reactionEmoji: { fontSize: 14, lineHeight: 18 },
   reactionCount: { ...type.caption, fontSize: 11, lineHeight: 14 },
 });
-

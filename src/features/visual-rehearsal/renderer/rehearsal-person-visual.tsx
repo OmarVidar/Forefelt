@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -46,6 +47,7 @@ export function RehearsalPersonVisual({
 
   useEffect(() => {
     if (reducedMotion) {
+      cancelAnimation(breath);
       breath.set(0);
       return;
     }
@@ -64,6 +66,7 @@ export function RehearsalPersonVisual({
       -1,
       false,
     ));
+    return () => cancelAnimation(breath);
   }, [breath, reducedMotion]);
 
   const figureStyle = useAnimatedStyle(() => ({

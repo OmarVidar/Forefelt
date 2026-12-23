@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
@@ -21,6 +22,7 @@ export function HumanSignalState({ variant }: { variant: 'waiting' | 'caughtUp' 
 
   useEffect(() => {
     if (reducedMotion || variant !== 'waiting') {
+      cancelAnimation(pulse);
       pulse.set(0.5);
       return;
     }
@@ -29,6 +31,7 @@ export function HumanSignalState({ variant }: { variant: 'waiting' | 'caughtUp' 
       -1,
       true,
     ));
+    return () => cancelAnimation(pulse);
   }, [pulse, reducedMotion, variant]);
 
   const pulseStyle = useAnimatedStyle(() => ({
