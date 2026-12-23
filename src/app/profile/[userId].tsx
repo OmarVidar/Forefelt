@@ -18,10 +18,8 @@ import { Screen } from '@/components/core/screen';
 import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
-import {
-  formatVoiceDuration,
-  isVoiceNoteFallbackText,
-} from '@/features/perception/voice-note-service';
+import { verbatimAskText } from '@/features/perception/presentation';
+import { formatVoiceDuration } from '@/features/perception/voice-note-service';
 import type { PublicProfileView } from '@/features/social/model';
 import {
   fetchPublicProfileView,
@@ -273,11 +271,14 @@ export default function PublicProfileScreen() {
           ) : (
             <View style={styles.list}>
               {data.asks.map((ask) => {
-                const rawA = ask.contentA.trim();
                 const headline =
-                  ask.media.length > 0 && rawA && !/^photo [ab]$/iu.test(rawA) && !isVoiceNoteFallbackText(rawA)
-                    ? rawA
-                    : ask.question;
+                  verbatimAskText({
+                    contentA: ask.contentA,
+                    question: ask.question,
+                    mediaCount: ask.media.length,
+                    hasVoiceNote: ask.hasVoiceNote,
+                    voiceOnlyLabel: 'Voice note',
+                  }) ?? 'Untitled ask';
                 return (
                   <View
                     key={ask.id}

@@ -34,6 +34,7 @@ import {
   setMyAskStatus,
 } from '@/features/perception/my-asks-service';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import { verbatimAskText } from '@/features/perception/presentation';
 import {
   formatVoiceDuration,
   isVoiceNoteFallbackText,
@@ -49,16 +50,15 @@ import { confirmationHaptic, selectionHaptic, transitionHaptic } from '@/lib/hap
 type ProfileTab = 'asks' | 'takes';
 
 function displayAskHeadline(ask: MyAskItem): string {
-  const rawA = ask.contentA.trim();
-  if (
-    ask.media.length > 0
-    && rawA
-    && !/^photo [ab]$/iu.test(rawA)
-    && !isVoiceNoteFallbackText(rawA)
-  ) {
-    return rawA;
-  }
-  return ask.question || rawA;
+  return (
+    verbatimAskText({
+      contentA: ask.contentA,
+      question: ask.question,
+      mediaCount: ask.media.length,
+      hasVoiceNote: ask.hasVoiceNote,
+      voiceOnlyLabel: 'Voice note',
+    }) ?? 'Untitled ask'
+  );
 }
 
 export default function YouScreen() {

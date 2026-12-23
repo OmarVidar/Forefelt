@@ -33,6 +33,7 @@ import {
   setMyAskStatus,
 } from '@/features/perception/my-asks-service';
 import { usePerceptionDraft } from '@/features/perception/perception-draft-provider';
+import { verbatimAskText } from '@/features/perception/presentation';
 import {
   formatVoiceDuration,
   isVoiceNoteFallbackText,
@@ -45,16 +46,15 @@ import { analytics } from '@/services/analytics';
 type AskFilter = 'all' | 'live' | 'complete' | 'paused';
 
 function askHeadline(ask: MyAskItem): string {
-  const trimmedA = ask.contentA.trim();
-  if (
-    ask.media.length > 0
-    && trimmedA
-    && !/^photo [ab]$/iu.test(trimmedA)
-    && !isVoiceNoteFallbackText(trimmedA)
-  ) {
-    return trimmedA;
-  }
-  return ask.question || trimmedA || 'Untitled ask';
+  return (
+    verbatimAskText({
+      contentA: ask.contentA,
+      question: ask.question,
+      mediaCount: ask.media.length,
+      hasVoiceNote: ask.hasVoiceNote,
+      voiceOnlyLabel: 'Voice note',
+    }) ?? 'Untitled ask'
+  );
 }
 
 export default function PerceptionHistoryScreen() {

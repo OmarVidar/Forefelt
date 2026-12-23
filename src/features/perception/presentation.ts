@@ -4,43 +4,68 @@ import type {
   PerceptionResult,
   PerceptionResultOption,
 } from './model';
-
-const technicalJudgeCopy = /\b(?:visual assets?|media items?|photo [ab]|image [ab]|option [ab]|candidate|comparison between|response object|preference sample|evaluation)\b/iu;
+const VOICE_NOTE_ONLY_FALLBACK_LOWER = 'listen to this voice note.';
 const genericJudgeContext = /^(?:a|an) (?:visual|image|photo|text|message|social) (?:comparison|decision|choice|message)\.?$/iu;
+
+function isVoiceNoteFallback(value: string | null | undefined) {
+  return (value ?? '').trim().toLowerCase() === VOICE_NOTE_ONLY_FALLBACK_LOWER;
+}
 
 function cleanConsumerCopy(value: string) {
   return value.replace(/\s+/gu, ' ').trim();
 }
 
-function consumerQuestion(value: string) {
-  const question = cleanConsumerCopy(value);
-  if (!question || question.length > 120) return null;
+export function verbatimAskText({
+  contentA,
+  question,
+  mediaCount = 0,
+  hasVoiceNote = false,
+  voiceOnlyLabel = null,
+}: {
+  contentA?: string | null;
+  question?: string | null;
+  mediaCount?: number;
+  hasVoiceNote?: boolean;
+  voiceOnlyLabel?: string | null;
+}): string | null {
+  const rawA = (contentA ?? '').trim();
+  const rawQ = (question ?? '').trim();
+  const isPhotoPlaceholder = /^photo [ab]$/iu.test(rawA);
+  const isVoiceFallbackA = isVoiceNoteFallback(rawA);
+  const isVoiceFallbackQ = isVoiceNoteFallback(rawQ);
 
-  if (
-    /^(?:please )?(?:choose|select) (?:your )?(?:preferred |favorite )?(?:image|photo|option)/iu.test(question) ||
-    /which (?:of )?(?:these )?(?:two )?(?:visual assets?|images?|photos?) (?:is|are|works?|looks?)/iu.test(question)
-  ) {
-    return /(?:effective|works?|stronger|better)/iu.test(question)
-      ? 'Which one works better?'
-      : 'Which one would you pick?';
+  // Voice-only asks (no typed text) shouldn't show a generated headline above the player.
+  if (hasVoiceNote && (isVoiceFallbackA || (!rawA && isVoiceFallbackQ))) {
+    return voiceOnlyLabel;
   }
 
-  if (technicalJudgeCopy.test(question)) return null;
-  return question;
+  // Prefer the exact text the user typed whenever it isn't a photo placeholder or voice fallback.
+  if (rawA && !isPhotoPlaceholder && !isVoiceFallbackA) {
+    return rawA;
+  }
+
+  // For 2-photo asks (where Postgres stores 'Photo A' in content_a), show the saved question verbatim.
+  if (rawQ && !isVoiceFallbackQ) {
+    return rawQ;
+  }
+
+  if (mediaCount === 2) {
+    return 'Which one?';
+  }
+
+  return voiceOnlyLabel;
 }
 
-function contextualJudgeFallback(test: Pick<JudgeTest, 'displayContext' | 'media' | 'testType'>) {
-  const context = cleanConsumerCopy(test.displayContext).toLowerCase();
-  if (/(?:outfit|shirt|shoes?|wear)/u.test(context)) return 'Which one would you wear?';
-  if (/(?:post|profile|caption)/u.test(context)) return 'Which one would you post?';
-  if (/(?:message|text|reply|send)/u.test(context)) return 'Which one lands better?';
-  if (test.media.length === 1 || test.testType !== 'ab_choice') return 'What’s your take?';
-  return 'Which one would you pick?';
-}
-
-export function judgeQuestion(test: JudgeTest) {
-  const askerQuestion = test.media.length > 0 ? consumerQuestion(test.contentA) : null;
-  return askerQuestion ?? consumerQuestion(test.question) ?? contextualJudgeFallback(test);
+export function judgeQuestion(test: JudgeTest, hasVoiceNote = false): string {
+  return (
+    verbatimAskText({
+      contentA: test.contentA,
+      question: test.question,
+      mediaCount: test.media.length,
+      hasVoiceNote,
+      voiceOnlyLabel: null,
+    }) ?? ''
+  );
 }
 
 export function judgeContext(test: JudgeTest, question: string) {
@@ -48,7 +73,6 @@ export function judgeContext(test: JudgeTest, question: string) {
   if (
     !context ||
     context.length > 80 ||
-    technicalJudgeCopy.test(context) ||
     genericJudgeContext.test(context) ||
     context.toLocaleLowerCase() === question.toLocaleLowerCase()
   ) {
