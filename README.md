@@ -6,89 +6,91 @@
 
 Know what to do. Practice how to do it.
 
-Forefelt helps you prepare for real-world social situations, get a second opinion from people, rehearse conversations with AI, and reflect on how they actually went. Available for iOS and Android.
+Forefelt is where you stop overthinking in your notes app, get real takes from actual humans before you send it, rehearse tough convos with AI on a live phone call, and debrief how the whole thing actually played out. Built for iOS and Android with maximum obsidian aura and zero bloat.
 
 ## Get Forefelt
 
 [Download Android beta 4 (v0.1.0-b4-dev)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4-dev)
 
-The December 23, 2026 package is a developer preview with an embedded JavaScript bundle. It supports Android 7.0 (API 24) and later and is signed with an Android debug certificate. Install only the APK published on the official Releases page. A different signing certificate may prevent an in-place update from an earlier build.
+The December 23, 2026 beta 4 drop is a standalone developer preview APK with the full JS bundle baked right in. Runs on Android 7.0 (API 24) and up, signed with the project release key so you can install right over beta 3 in place. Grab the APK only from the official Releases page so you do not get cooked by a mismatched signing cert.
 
-iOS is available from the source project as a native development build. No App Store or TestFlight release is provided here.
+SHA256: `a2f1c339f1fd8930e5fdccfc3030b0ab97a4e7a90f78a032619c13829f7f19bf`
 
-## What it does
+iOS runs straight from source as a native dev build. No App Store or TestFlight drop here yet.
 
-- **Ask:** Describe a situation, attach a photo or compare options, and ask people for their perspective.
-- **Judge:** Give feedback on other people's decisions and see human responses to your own.
-- **Practice:** Rehearse a conversation with an AI partner, prepare a real-world mission, and reflect afterward. Visual rehearsal is currently iOS-only.
-- **Community:** Chat in real time across topic channels, with reactions, replies, mentions, attachments, message actions, unread counts, and notifications.
-- **You:** Manage your account, choose a unique username, edit your display name, change your profile picture, and personalize your appearance and privacy settings.
+## What it actually does
 
-## Development timeline
+* **Community:** The main social discovery feed with For you and Following tabs, image led Topic cards, live avatars, real posts with photos and native voice notes, likes, follow toggles, and compact written plus voice comments. The real time topic chat lounge and notifications stay tucked cleanly inside Inbox.
+* **Judge:** Pure vibe checks with zero corny poll buttons. Tap the photo you back directly to lock your take, reveal subtle translucent percentage overlays right on the images, and drop a written or voice comment underneath.
+* **Ask:** Parked right in the center of the bar with the warm ivory plus button. Drop your question, shoot silent photos with real working camera flash or hop straight into Compare mode, record a native voice note with live waveforms, pick a topic and privacy level, and manage your own Asks anytime (inspect, pause, resume, or wipe).
+* **Practice:** A quiet, private retreat that never leaks into the public feed. Type or speak what you are walking into, rehearse on a real voice call where the AI locks in first using your actual name (speaker on by default, proximity ear sleep, cellphone voice DSP, and popout background call mode with a floating control bar), prep a real world mission, and reflect once you are back from it. Visual rehearsal is currently iOS only.
+* **You:** A full social profile showing your avatar, display name, unique handle, asks, takes, followers, following, and credit balance (fresh signups start with 1,000 credits automatically), plus public user profiles and a dedicated Settings screen for account, appearance, and privacy.
 
-| Date (2026) | Update | Developer commentary |
+## Development lore
+
+| Date (2026) | What got shipped | Dev commentary |
 | --- | --- | --- |
-| Aug 9–10 | App foundation, trusted backend, accounts and live AI audio foundations. | The origin arc. We started cooking. |
-| Aug 11 | Profile-aware rehearsal, voice and visual partners, practice insights, progress and startup fixes. | The rehearsal arc gained actual lore. |
-| Aug 13–14 | Ask and Judge, photo comparisons, Human Preview, focused inputs, debrief, and email sign-in polish. | The decision canvas locked in. Keyboard side quests were plentiful. |
-| Aug 14 | First Android pre-release (`v0.1.0-pre.1`). | Android entered the chat. |
+| Aug 9 to 10 | App foundation, trusted backend, accounts, and live AI audio pipes. | The origin arc. We turned the stove on. |
+| Aug 11 | Profile aware rehearsal, voice and visual partners, practice insights, progress, and startup fixes. | The rehearsal arc actually gained lore. |
+| Aug 13 to 14 | Ask and Judge, photo comparisons, Human Preview, focused inputs, debrief, and email sign in polish. | The decision canvas locked in. Keyboard side quests were everywhere. |
+| Aug 14 | First Android developer preview (`v0.1.0-pre.1`). | Android entered the chat. |
 | Sep 18 | Email verification and profile onboarding. | Account arc unlocked. |
-| Nov 7, morning | Native projects, Android speech, camera controls, Android navigation, focused text fields, and AI model fallbacks. | The Android redemption arc was cooking. |
-| Nov 7, afternoon | Community database, authenticated realtime channels, messaging, moderation and cross-platform UI. | The community lore became canon. |
-| Nov 7, evening | Composer glass, keyboard behavior and coordinated chat scrolling. | The scroll-jump boss fight. |
-| Nov 7, late evening | Unique usernames, editable social profiles, avatar upload and Community identity synchronization (source checkpoint). | Profile era unlocked. |
-| Dec 23 | Android beta 3 developer preview, public-release documentation and repository hygiene. | The repo finally got its act together. |
-| Dec 23 | Dependency security updates, GitHub check cleanup, and portable Android build configuration. | The dependency boss fight got patched. |
-| Dec 23 | Android beta 4 developer preview: complete obsidian UI redesign, social Community feed, direct tap Judge, native voice notes, popout calls, and Ask controls. | The generational glow up arc locked in. |
+| Nov 7, morning | Native projects, Android speech, camera controls, Android navigation, focused text fields, and AI model fallbacks. | The Android redemption arc started cooking. |
+| Nov 7, afternoon | Community database, authenticated realtime channels, messaging, moderation, and cross platform UI. | Community lore became canon. |
+| Nov 7, evening | Composer glass, keyboard behavior, and coordinated chat scrolling. | The scroll jump boss fight. |
+| Nov 7, late evening | Unique usernames, editable social profiles, avatar uploads, and Community identity sync. | Profile era unlocked. |
+| Dec 23, early | Dependency security sweeps, GitHub check cleanup, portable Android staging, fresh Ask feed, and 1,000 signup credits. | The dependency boss fight got patched and everybody got stimmy credits. |
+| Dec 23, mid | Android beta 3 refresh: AI speaks first using your name on a real phone call screen with cellphone DSP, proximity sleep, idle resume lag fixes, and unsticking situation loading. | AI finally stopped sitting in awkward VC silence and Android stopped acting like a slideshow. |
+| Dec 23, latest | Android beta 4 glow up: complete obsidian and Inter Tight UI redesign, social Community feed with Topic cards, direct tap Judge, native voice notes, silent camera plus real flash, My Asks controls, popout background calls, and Android GPU polish. | Generational aura upgrade no cap. |
 
-Dates reflect the recorded source history and release artifacts. The beta 4 package was supplied on December 23.
+Dates track the recorded source history and release drops. Beta 4 dropped on December 23 with the full obsidian redesign, native voice notes, and background voice call overhaul.
 
-## Technology
+## Tech stack
 
-| Component | Stack |
+| Layer | What powers it |
 | --- | --- |
-| Mobile | Expo SDK 57, React Native, Expo Router, TypeScript |
-| Native UI | Reanimated, native iOS tabs, Android floating navigation, platform speech module |
-| Accounts and Community | Supabase Auth, Postgres, Realtime and Storage |
-| Trusted API | Cloudflare Workers, Zod, AI and live audio services |
+| Mobile client | Expo SDK 57, React Native, Expo Router, TypeScript, Inter Tight |
+| Native UI and audio | Reanimated, custom 5 tab navigation, native Android and iOS speech module, live voice note metering, cellphone call DSP, and Android foreground call service |
+| Accounts and social | Supabase Auth, Postgres, Realtime, and Storage |
+| Trusted API | Cloudflare Workers, Zod, Gemini Live, and AI orchestration |
 | Visual rehearsal | LiveKit and Beyond Presence |
 
-## Local development
+## Local dev setup
 
-Use Node.js 22.19 or later, Android Studio/SDK and a compatible JDK for Android, or Xcode and CocoaPods on macOS for iOS. The native `android/` and `ios/` projects are tracked.
+Bring Node.js 22.19 or newer, Android Studio / SDK plus a matching JDK for Android, or Xcode and CocoaPods on macOS for iOS. Both native `android/` and `ios/` projects live right in the repo.
 
 ```sh
 npm ci
 cp .env.example .env.local
 ```
 
-Fill in your own public client configuration in `.env.local`. Account providers stay hidden until configured. Configure the Supabase redirect `forefelt://auth/callback` and enable the appropriate `EXPO_PUBLIC_AUTH_*_ENABLED` flags. Email authentication uses verification codes and supports the existing callback flow.
+Drop your own public client config into `.env.local`. Extra auth providers stay tucked away until configured. Wire up the Supabase redirect `forefelt://auth/callback` and flip on whichever `EXPO_PUBLIC_AUTH_*_ENABLED` flags you need. Email auth runs verification codes and supports the standard callback flow.
 
-The dependency installation applies a small query-string compatibility patch for Expo Router 57. Keep install scripts enabled when preparing a development environment. For Android, set `FOREFELT_ANDROID_NATIVE_STAGING` to an optional native build staging directory on an external drive. The project otherwise uses the standard Android build directories, and automatically preserves the previous T7 layout when mounted.
+Install scripts apply a tiny query string compatibility patch for Expo Router 57, so leave install scripts enabled when setting up locally. On Android, set `FOREFELT_ANDROID_NATIVE_STAGING` if you want native build output staged on an external drive; otherwise Gradle uses the normal project build paths and still auto detects the T7 staging layout when mounted.
 
-After updating native dependencies, install the matching iOS pods and rebuild your native development client when you are ready. Published APKs are separate release artifacts and retain the dependencies used when they were built.
+Whenever native deps change, refresh iOS pods and rebuild your native dev client. Published APKs are standalone release builds with their own baked bundle.
 
 ```sh
-# Android development client
+# Android dev client
 npm run android
 
-# iOS simulator development client
+# iOS simulator dev client
 npm run ios
 
-# Metro for an existing development client
+# Metro for an existing dev client
 npm run start:device
 ```
 
-Use `npm run ios:device` for a physical iPhone and `npm run start:simulator` for an existing simulator build. Native development clients need a reachable Metro server. A bundled distribution build can run without Metro.
+Run `npm run ios:device` for a physical iPhone and `npm run start:simulator` for an existing simulator build. Dev clients need a reachable Metro server, while release APKs run completely standalone without Metro.
 
-The project has local checks available through `npm run check`. Do not copy production credentials into Expo configuration.
+Run local checks with `npm run check`. Never paste prod secrets into Expo config.
 
 ### Backend and database
 
-Forefelt's trusted Cloudflare Worker API, Supabase database migrations, RLS policies, and server-side datasets are closed source and maintained in a private repository. Point `.env.local` to your own compatible API and Supabase deployment when running a local development build.
+Forefelt's trusted Cloudflare Worker API, Supabase database migrations, RLS policies, and server side datasets stay closed source in a private repository. Point `.env.local` at your own compatible API and Supabase deployment when running a local dev build.
 
 ## Privacy and security
 
-The app uses public client credentials and server-side authorization. Permanent AI keys, privileged database credentials and session-signing secrets belong in the trusted backend. Local environment files, private signing keys, generated diagnostic logs, and installer binaries are excluded from Git.
+The mobile client holds only public credentials while every sensitive action goes through server side authorization. Permanent AI keys, privileged database creds, and session signing secrets stay locked inside the trusted backend. Local env files, private signing keys, diagnostic logs, and APK binaries stay ignored by Git.
 
-See [SECURITY.md](SECURITY.md) for responsible disclosure and beta distribution limitations. Public source availability covers the mobile client only and does not grant a license to redistribute the app, branding, or bundled assets. Third-party components retain their own licenses.
+Check [SECURITY.md](SECURITY.md) for responsible disclosure and beta distribution notes. Public source covers the mobile client only and does not grant a license to redistribute the app, branding, or bundled assets. Third party packages keep their own licenses.
