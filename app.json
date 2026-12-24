@@ -32,7 +32,7 @@
     },
     "android": {
       "package": "com.forefelt",
-      "versionCode": 7,
+      "versionCode": 8,
       "predictiveBackGestureEnabled": true,
       "adaptiveIcon": {
         "backgroundColor": "#080808",
