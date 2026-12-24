@@ -107,28 +107,51 @@ android {
             enableV2Signing true
         }
         release {
-            // Permanent pinned release keystore so the signing certificate NEVER
-            // silently changes across rebuilds, clean prebuilds, or machine restarts.
-            def configuredKeystore = providers.gradleProperty('forefeltReleaseStoreFile')
+            // Dedicated private Forefelt release keystore loaded from gitignored
+            // android/keystore.properties (or T7 backup / Gradle props / env vars).
+            // Release builds never fall back to Android's public debug.keystore.
+            def releaseProps = new Properties()
+            def localPropsFile = rootProject.file('keystore.properties')
+            def backupPropsFile = new File('/Volumes/T7/Forefelt-Android-Build/keystore/keystore.properties')
+            def propsFile = localPropsFile.exists() ? localPropsFile : (backupPropsFile.exists() ? backupPropsFile : null)
+            if (propsFile != null) {
+                propsFile.withInputStream { stream -> releaseProps.load(stream) }
+            }
+
+            def configuredStoreFile = providers.gradleProperty('forefeltReleaseStoreFile')
                 .orElse(providers.environmentVariable('FOREFELT_RELEASE_STORE_FILE'))
-                .getOrNull()
-            def localKeystore = file('debug.keystore')
-            def backupKeystore = new File('/Volumes/T7/Forefelt-Android-Build/keystore/forefelt-release.keystore')
-            def resolvedKeystore = configuredKeystore
-                ? file(configuredKeystore)
+                .getOrNull() ?: releaseProps.getProperty('storeFile')
+            def localKeystore = file('forefelt-release.jks')
+            def backupKeystore = new File('/Volumes/T7/Forefelt-Android-Build/keystore/forefelt-release.jks')
+            def resolvedKeystore = configuredStoreFile
+                ? (new File(configuredStoreFile).isAbsolute() ? new File(configuredStoreFile) : file(configuredStoreFile))
                 : (localKeystore.exists() ? localKeystore : backupKeystore)
-            storeFile resolvedKeystore
-            storePassword providers.gradleProperty('forefeltReleaseStorePassword')
+
+            def resolvedStorePassword = providers.gradleProperty('forefeltReleaseStorePassword')
                 .orElse(providers.environmentVariable('FOREFELT_RELEASE_STORE_PASSWORD'))
-                .getOrElse('android')
-            keyAlias providers.gradleProperty('forefeltReleaseKeyAlias')
+                .getOrNull() ?: releaseProps.getProperty('storePassword')
+            def resolvedKeyAlias = providers.gradleProperty('forefeltReleaseKeyAlias')
                 .orElse(providers.environmentVariable('FOREFELT_RELEASE_KEY_ALIAS'))
-                .getOrElse('androiddebugkey')
-            keyPassword providers.gradleProperty('forefeltReleaseKeyPassword')
+                .getOrNull() ?: releaseProps.getProperty('keyAlias')
+            def resolvedKeyPassword = providers.gradleProperty('forefeltReleaseKeyPassword')
                 .orElse(providers.environmentVariable('FOREFELT_RELEASE_KEY_PASSWORD'))
-                .getOrElse('android')
+                .getOrNull() ?: releaseProps.getProperty('keyPassword')
+
+            if (resolvedKeystore != null && resolvedKeystore.exists()) {
+                storeFile resolvedKeystore
+            }
+            if (resolvedStorePassword != null) {
+                storePassword resolvedStorePassword
+            }
+            if (resolvedKeyAlias != null) {
+                keyAlias resolvedKeyAlias
+            }
+            if (resolvedKeyPassword != null) {
+                keyPassword resolvedKeyPassword
+            }
             enableV1Signing true
             enableV2Signing true
+            enableV3Signing true
         }
     }
     buildTypes {
@@ -159,9 +182,25 @@ android {
 tasks.configureEach { task ->
     if (task.name == 'assembleRelease' || task.name == 'bundleRelease') {
         task.doFirst {
-            def releaseStore = android.signingConfigs.release.storeFile
-            if (releaseStore == null || !releaseStore.exists()) {
-                throw new GradleException("Missing pinned Forefelt release keystore at: ${releaseStore}. Refusing to build with an unverified signing key.")
+            def releaseConfig = android.signingConfigs.release
+            def releaseStore = releaseConfig.storeFile
+            if (
+                releaseStore == null
+                || !releaseStore.exists()
+                || !releaseConfig.storePassword
+                || !releaseConfig.keyAlias
+                || !releaseConfig.keyPassword
+            ) {
+                throw new GradleException(
+                    "Missing dedicated Forefelt release keystore or credentials. " +
+                    "Configure android/keystore.properties (or FOREFELT_RELEASE_* env vars). " +
+                    "Refusing to sign a release build with debug.keystore."
+                )
+            }
+            if (releaseStore.name == 'debug.keystore' || releaseConfig.keyAlias == 'androiddebugkey') {
+                throw new GradleException(
+                    "Refusing to sign a release build with Android's default debug.keystore."
+                )
             }
         }
     }
