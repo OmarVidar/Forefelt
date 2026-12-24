@@ -65,6 +65,7 @@ import {
 import { CommentRow } from '@/features/social/components/comment-row';
 import {
   CommentComposerBar,
+  orderThreadedComments,
   type CommentComposerBarHandle,
 } from '@/features/social/components/comments-sheet';
 import { SocialPhotoPair } from '@/features/social/components/social-photo-pair';
@@ -562,11 +563,14 @@ export default function PerceptionResultsScreen() {
 
   const handleCommentMore = useCallback(
     (comment: SocialComment) => {
+      const rootTarget = comment.parentCommentId
+        ? commentsRef.current.find((item) => item.id === comment.parentCommentId) ?? comment
+        : comment;
       const actions: Parameters<typeof Alert.alert>[2] = [
         {
           text: `Reply to ${comment.author.displayName}`,
           onPress: () => {
-            setReplyTo(comment);
+            setReplyTo({ ...rootTarget, author: comment.author });
             composerRef.current?.focus();
           },
         },
@@ -679,7 +683,7 @@ export default function PerceptionResultsScreen() {
         },
         url: note.url,
       }));
-    return [...comments, ...convertedNotes];
+    return [...orderThreadedComments(comments), ...convertedNotes];
   }, [comments, legacyNotes, result?.id]);
 
   const sheetTarget = useMemo<AskActionSheetTarget | null>(() => {

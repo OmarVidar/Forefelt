@@ -54,6 +54,7 @@ import { CommentRow } from '@/features/social/components/comment-row';
 import {
   CommentComposerBar,
   CommentsSheet,
+  orderThreadedComments,
   type CommentComposerBarHandle,
 } from '@/features/social/components/comments-sheet';
 import { SocialPhotoPair } from '@/features/social/components/social-photo-pair';
@@ -725,7 +726,19 @@ export default function JudgeScreen() {
         url: m.url,
       }))
     : [];
-  const previewComments = comments.slice(-2);
+  const threadedComments = orderThreadedComments(comments);
+  const previewComments = (() => {
+    const tail = threadedComments.slice(-2);
+    if (tail.length === 0) return tail;
+    const first = tail[0];
+    if (first?.parentCommentId) {
+      const parent = threadedComments.find((c) => c.id === first.parentCommentId);
+      if (parent && !tail.some((c) => c.id === parent.id)) {
+        return [parent, ...tail];
+      }
+    }
+    return tail;
+  })();
   const takesCount = socialDetail?.takesCount ?? 0;
   const commentsCount = socialDetail?.commentsCount ?? comments.length;
   const likesCount = socialDetail?.likesCount ?? 0;
@@ -1043,6 +1056,7 @@ export default function JudgeScreen() {
                         <CommentRow
                           key={comment.id}
                           comment={comment}
+                          isReply={Boolean(comment.parentCommentId)}
                           onToggleLike={handleToggleCommentLikePress}
                           variant="preview"
                         />

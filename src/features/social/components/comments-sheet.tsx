@@ -388,7 +388,7 @@ type SheetProps = {
   onCommentsCountChange?: (testId: string, nextCount: number) => void;
 };
 
-function orderThreadedComments(list: SocialComment[]): SocialComment[] {
+export function orderThreadedComments(list: SocialComment[]): SocialComment[] {
   if (list.length <= 1) return list;
   const byId = new Map<string, SocialComment>();
   for (const item of list) byId.set(item.id, item);
@@ -605,7 +605,8 @@ export const CommentsSheet = memo(function CommentsSheet({
       keyboardAware
       onClose={handleClose}
       portalName="comments-sheet"
-      sheetStyle={[styles.sheet, { height: sheetHeight }]}
+      preferredHeight={sheetHeight}
+      sheetStyle={styles.sheet}
       visible>
       {loading ? (
         <View style={styles.emptyState}>
@@ -754,7 +755,7 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   sheet: {
-    maxHeight: '100%',
+    width: '100%',
   },
   list: {
     flex: 1,

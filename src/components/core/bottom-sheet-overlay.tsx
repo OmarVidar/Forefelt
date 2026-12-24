@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, type PropsWithChildren, type ReactNode } from 'react';
 import {
+  AppState,
   BackHandler,
   Keyboard,
   Pressable,
   StyleSheet,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -39,6 +42,7 @@ type Props = PropsWithChildren<{
   backdropOpacity?: number;
   backgroundColor?: string;
   header?: ReactNode;
+  preferredHeight?: number;
   sheetStyle?: StyleProp<ViewStyle>;
   restingBottomPadding?: number;
 }>;
@@ -55,17 +59,22 @@ export function BottomSheetOverlay({
   backdropOpacity = 0.54,
   backgroundColor,
   header,
+  preferredHeight,
   sheetStyle,
   restingBottomPadding,
   children,
 }: Props) {
   const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const keyboard = useReanimatedKeyboardAnimation();
   const dragY = useSharedValue(0);
+  const baseRootHeight = useSharedValue(0);
+  const currentRootHeight = useSharedValue(0);
 
   const safeBottom = restingBottomPadding ?? Math.max(insets.bottom, 12);
+  const topInset = insets.top;
   const sheetBg = backgroundColor ?? colors.elevated;
 
   useEffect(() => {
@@ -73,6 +82,23 @@ export function BottomSheetOverlay({
       dragY.set(0);
     }
   }, [dragY, visible]);
+
+  // Re-anchor baseline height whenever returning from background with the
+  // keyboard closed so Android adjustResize never double-lifts keyboard sheets.
+  useEffect(() => {
+    if (!visible || !keyboardAware) return undefined;
+    let wasActive = AppState.currentState === 'active';
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const isActive = nextState === 'active';
+      if (isActive === wasActive) return;
+      wasActive = isActive;
+      const latestHeight = currentRootHeight.get();
+      if (isActive && !Keyboard.isVisible() && latestHeight > 0) {
+        baseRootHeight.set(latestHeight);
+      }
+    });
+    return () => sub.remove();
+  }, [baseRootHeight, currentRootHeight, keyboardAware, visible]);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -84,6 +110,20 @@ export function BottomSheetOverlay({
     });
     return () => sub.remove();
   }, [disabled, onClose, visible]);
+
+  const handleRootLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const nextHeight = Math.round(event.nativeEvent.layout.height);
+      if (nextHeight <= 0) return;
+      currentRootHeight.set(nextHeight);
+      if (Math.abs(keyboard.height.get()) < 8 && !Keyboard.isVisible()) {
+        baseRootHeight.set(nextHeight);
+      } else if (baseRootHeight.get() === 0) {
+        baseRootHeight.set(nextHeight);
+      }
+    },
+    [baseRootHeight, currentRootHeight, keyboard.height],
+  );
 
   const finishDragDismiss = useCallback(() => {
     Keyboard.dismiss();
@@ -125,23 +165,54 @@ export function BottomSheetOverlay({
     [disabled, dragY, finishDragDismiss],
   );
 
-  const rootKeyboardStyle = useAnimatedStyle(() => {
-    if (!keyboardAware) return { paddingBottom: 0 };
+  // Lift the sheet strictly on the GPU via translateY, subtracting any native
+  // Android adjustResize shrink so the sheet bottom stays glued directly to the
+  // top edge of the keyboard with zero gap or double-lift.
+  const sheetDragStyle = useAnimatedStyle(() => {
+    if (!keyboardAware) {
+      return { transform: [{ translateY: dragY.value }] };
+    }
+    const kbHeight = Math.max(0, -keyboard.height.value);
+    const nativeShrink =
+      baseRootHeight.value > 0 && currentRootHeight.value > 0
+        ? Math.max(0, baseRootHeight.value - currentRootHeight.value)
+        : 0;
+    const effectiveLift = Math.max(0, kbHeight - nativeShrink);
     return {
-      paddingBottom: Math.max(0, -keyboard.height.value),
+      transform: [{ translateY: dragY.value - effectiveLift }],
     };
   }, [keyboardAware]);
 
-  const sheetInsetStyle = useAnimatedStyle(() => {
-    const progress = keyboardAware ? Math.max(0, Math.min(1, keyboard.progress.value)) : 0;
-    return {
-      paddingBottom: safeBottom * (1 - progress),
-    };
-  }, [keyboardAware, safeBottom]);
+  // Size the sheet cleanly within the exact space above the keyboard and
+  // collapse bottom safe-area inset as the keyboard opens.
+  const sheetLayoutStyle = useAnimatedStyle(() => {
+    const viewportH = currentRootHeight.value > 0 ? currentRootHeight.value : windowHeight;
+    const kbHeight = keyboardAware ? Math.max(0, -keyboard.height.value) : 0;
+    const nativeShrink =
+      keyboardAware && baseRootHeight.value > 0 && currentRootHeight.value > 0
+        ? Math.max(0, baseRootHeight.value - currentRootHeight.value)
+        : 0;
+    const effectiveLift = keyboardAware ? Math.max(0, kbHeight - nativeShrink) : 0;
+    const kbFactor = keyboardAware
+      ? Math.max(
+          Math.max(0, Math.min(1, keyboard.progress.value)),
+          Math.min(1, kbHeight / 24),
+        )
+      : 0;
+    const maxAboveKeyboard = Math.max(240, viewportH - effectiveLift - topInset - 12);
+    const padBottom = safeBottom * (1 - kbFactor);
 
-  const sheetDragStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dragY.value }],
-  }));
+    if (preferredHeight != null) {
+      return {
+        height: Math.min(preferredHeight, maxAboveKeyboard),
+        paddingBottom: padBottom,
+      };
+    }
+    return {
+      maxHeight: maxAboveKeyboard,
+      paddingBottom: padBottom,
+    };
+  }, [keyboardAware, preferredHeight, safeBottom, topInset, windowHeight]);
 
   const backdropDragStyle = useAnimatedStyle(() => ({
     opacity: interpolate(dragY.value, [0, 320], [1, 0.2], 'clamp'),
@@ -151,7 +222,7 @@ export function BottomSheetOverlay({
 
   return (
     <ForefeltPortal name={portalName}>
-      <Animated.View style={[styles.root, rootKeyboardStyle]}>
+      <View onLayout={handleRootLayout} style={styles.root}>
         <Animated.View
           entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.fast)}
           exiting={reducedMotion ? undefined : FadeOut.duration(motion.duration.response)}
@@ -189,7 +260,7 @@ export function BottomSheetOverlay({
                 borderColor: isDark ? 'rgba(255,255,255,0.12)' : colors.border,
               },
               sheetStyle,
-              sheetInsetStyle,
+              sheetLayoutStyle,
             ]}>
             <GestureDetector gesture={panGesture}>
               <View collapsable={false}>
@@ -211,7 +282,7 @@ export function BottomSheetOverlay({
             {children}
           </Animated.View>
         </Animated.View>
-      </Animated.View>
+      </View>
     </ForefeltPortal>
   );
 }
@@ -241,13 +312,10 @@ const styles = StyleSheet.create({
   },
   sheetDragWrap: {
     width: '100%',
-    maxHeight: '92%',
-    flexShrink: 1,
     justifyContent: 'flex-end',
   },
   sheet: {
     width: '100%',
-    maxHeight: '100%',
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     borderTopWidth: StyleSheet.hairlineWidth,
