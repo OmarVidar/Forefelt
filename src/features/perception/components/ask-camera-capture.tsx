@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   FadeIn,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
@@ -27,6 +28,7 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
   const reducedMotion = useReducedMotion();
   const camera = useRef<CameraView>(null);
   const capturingRef = useRef(false);
+  const mountedRef = useRef(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -38,6 +40,14 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
   const flashEnabled = flash !== 'off';
   const torchEnabled = facing === 'back' && flashEnabled && cameraReady && !cameraError;
   const flashAvailable = cameraReady && !cameraError;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelAnimation(shutterBlink);
+    };
+  }, [shutterBlink]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -60,8 +70,8 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
     if (!reducedMotion) {
       shutterBlink.set(
         withSequence(
-          withTiming(0.28, { duration: 40 }),
-          withTiming(0, { duration: 90 }),
+          withTiming(0.36, { duration: 35 }),
+          withTiming(0, { duration: 85 }),
         ),
       );
     }
@@ -71,6 +81,7 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
       if (useFrontScreenFlash) {
         setScreenFlashActive(true);
         await new Promise((resolve) => setTimeout(resolve, 75));
+        if (!mountedRef.current) return;
       }
       // skipProcessing: true writes CameraX/AVCapture's hardware-encoded JPEG
       // directly to cache (~15ms) instead of doing a multi-second CPU Bitmap
@@ -82,15 +93,20 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
         shutterSound: false,
         skipProcessing: true,
       });
+      if (!mountedRef.current) return;
       if (photo) onCapture(photo);
     } catch {
-      Alert.alert('Couldn’t take that photo', 'Try again.');
-    } finally {
-      if (useFrontScreenFlash) {
-        setScreenFlashActive(false);
+      if (mountedRef.current) {
+        Alert.alert('Couldn’t take that photo', 'Try again.');
       }
-      capturingRef.current = false;
-      setCapturing(false);
+    } finally {
+      if (mountedRef.current) {
+        if (useFrontScreenFlash) {
+          setScreenFlashActive(false);
+        }
+        capturingRef.current = false;
+        setCapturing(false);
+      }
     }
   };
 
@@ -117,6 +133,7 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
       <StatusBar style="light" />
       <CameraView
         ref={camera}
+        animateShutter={false}
         enableTorch={torchEnabled}
         facing={facing}
         flash={facing === 'front' && Platform.OS === 'android' ? 'off' : flash}
@@ -245,7 +262,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#000000',
     zIndex: 14,
   },
   screenFlashOverlay: {

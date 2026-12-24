@@ -80,6 +80,7 @@ export default function HomeScreen() {
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [asksSummary, setAsksSummary] = useState<MyAsksSummary | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraSessionId, setCameraSessionId] = useState(0);
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -306,6 +307,7 @@ export default function HomeScreen() {
     // on the same frame with zero async permission bridge roundtrip.
     if (cameraGrantedRef.current) {
       setReplaceMediaIndex(replaceIndex);
+      setCameraSessionId((id) => id + 1);
       setCameraOpen(true);
       cameraOpeningRef.current = false;
       return;
@@ -320,6 +322,7 @@ export default function HomeScreen() {
         return;
       }
       setReplaceMediaIndex(replaceIndex);
+      setCameraSessionId((id) => id + 1);
       setCameraOpen(true);
       cameraOpeningRef.current = false;
     } catch {
@@ -685,6 +688,7 @@ export default function HomeScreen() {
       {cameraOpen ? (
         <ForefeltPortal name="ask-camera">
           <AskCameraCapture
+            key={cameraSessionId}
             onCancel={closeCamera}
             onCapture={handleCameraCapture}
             onPhotos={handleCameraOpenPhotos}
