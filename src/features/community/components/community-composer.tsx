@@ -67,7 +67,7 @@ export const CommunityComposer = memo(function CommunityComposer({
   const modeMessage = editing ?? replyTo;
 
   return (
-    <View style={styles.root}>
+    <View pointerEvents="box-none" style={styles.root}>
       {mentionSuggestions.length > 0 ? (
         <Animated.View
           entering={FadeIn.duration(motion.duration.fast)}
@@ -125,7 +125,15 @@ export const CommunityComposer = memo(function CommunityComposer({
       ) : null}
 
       {modeMessage ? (
-        <View style={[styles.modeBar, { borderLeftColor: colors.textSecondary }]}>
+        <View
+          style={[
+            styles.modeBar,
+            {
+              backgroundColor: isDark ? 'rgba(20, 20, 19, 0.92)' : 'rgba(248, 246, 241, 0.94)',
+              borderColor: colors.border,
+              borderLeftColor: colors.accent,
+            },
+          ]}>
           <View style={styles.modeCopy}>
             <Text style={[styles.modeLabel, { color: colors.textSecondary }]}>
               {editing ? 'Editing your message' : `Replying to ${modeMessage.author.displayName}`}
@@ -171,9 +179,9 @@ export const CommunityComposer = memo(function CommunityComposer({
               Platform.OS === 'ios' && !reduceTransparency
                 ? 'transparent'
                 : isDark
-                  ? 'rgba(22, 22, 21, 0.96)'
-                  : 'rgba(248, 246, 241, 0.96)',
-            borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(8,8,8,0.10)',
+                  ? 'rgba(22, 22, 21, 0.88)'
+                  : 'rgba(248, 246, 241, 0.92)',
+            borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(8,8,8,0.10)',
             borderWidth: StyleSheet.hairlineWidth,
           },
         ]}>
@@ -248,7 +256,7 @@ export const CommunityComposer = memo(function CommunityComposer({
 });
 
 const styles = StyleSheet.create({
-  root: { gap: space.xs },
+  root: { gap: space.xs, backgroundColor: 'transparent' },
   composer: {
     minHeight: 56,
     maxHeight: 132,
@@ -285,11 +293,14 @@ const styles = StyleSheet.create({
   pressed: { opacity: opacity.pressed, transform: [{ scale: 0.97 }] },
   modeBar: {
     minHeight: 44,
-    borderLeftWidth: 2,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: 2.5,
     flexDirection: 'row',
     alignItems: 'center',
     paddingLeft: space.sm,
     paddingRight: space.xs,
+    paddingVertical: 4,
   },
   modeCopy: { flex: 1 },
   modeLabel: { ...type.caption, fontSize: 12, lineHeight: 16, fontWeight: '700' },

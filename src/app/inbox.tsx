@@ -243,7 +243,7 @@ function reconcileLatestMessages(
 }
 
 export default function InboxScreen() {
-  const { colors } = useForefeltTheme();
+  const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
   const { status, user } = useEntrySession();
   const {
@@ -289,6 +289,7 @@ export default function InboxScreen() {
   const [typingMembers, setTypingMembers] = useState<Record<string, string>>({});
   const [newMessageCount, setNewMessageCount] = useState(0);
   const [preserveReadingPosition, setPreserveReadingPosition] = useState(false);
+  const [composerHeight, setComposerHeight] = useState(74);
   const listRef = useRef<FlatList<TimelineRow>>(null);
   const focusedRef = useRef(false);
   const nearBottomRef = useRef(true);
@@ -1169,10 +1170,17 @@ export default function InboxScreen() {
     setEmojiOpen((open) => !open);
   }, []);
 
+  const handleComposerLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    if (nextHeight <= 0) return;
+    setComposerHeight((prev) => (Math.abs(prev - nextHeight) >= 2 ? nextHeight : prev));
+  }, []);
+
   const listContentContainerStyle = useMemo(() => [
     styles.messageList,
+    { paddingTop: composerHeight + space.sm },
     messages.length === 0 && styles.messageListEmpty,
-  ], [messages.length]);
+  ], [composerHeight, messages.length]);
 
   const listEmptyElement = useMemo(
     () => <CommunityEmpty channel={activeChannel} />,
@@ -1410,7 +1418,7 @@ export default function InboxScreen() {
             <Animated.View
               entering={FadeIn.duration(motion.duration.fast)}
               exiting={FadeOut.duration(motion.duration.fast)}
-              style={styles.newMessagePillWrap}>
+              style={[styles.newMessagePillWrap, { bottom: composerHeight + space.sm }]}>
               <Pressable
                 accessibilityLabel={`${newMessageCount} new messages. Jump to latest.`}
                 accessibilityRole="button"
@@ -1426,40 +1434,50 @@ export default function InboxScreen() {
               </Pressable>
             </Animated.View>
           ) : null}
-        </View>
 
-        <Animated.View
-          style={[
-            styles.composerArea,
-            { backgroundColor: colors.canvas },
-            composerSafeBottomStyle,
-          ]}>
-          <TypingIndicator names={Object.values(typingMembers)} />
-          {messageError && messages.length > 0 ? (
-            <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
-              {messageError}
-            </Text>
-          ) : null}
-          <CommunityComposer
-            channelName={activeChannel?.name ?? 'Community'}
-            editing={editing}
-            emojiOpen={emojiOpen}
-            mentionSuggestions={mentionSuggestions}
-            onBlur={handleComposerBlur}
-            onCancelMode={handleCancelComposerMode}
-            onChange={handleTextChange}
-            onChooseMention={chooseMention}
-            onEmoji={handleInsertEmoji}
-            onPhoto={handlePickPhotoPress}
-            onRemoveImage={handleRemovePendingImage}
-            onSubmit={handleSubmitPress}
-            onToggleEmoji={handleToggleEmoji}
-            pendingImage={pendingImage}
-            replyTo={replyTo}
-            sending={sending}
-            value={text}
-          />
-        </Animated.View>
+          <Animated.View
+            onLayout={handleComposerLayout}
+            pointerEvents="box-none"
+            style={[
+              styles.composerArea,
+              composerSafeBottomStyle,
+            ]}>
+            <TypingIndicator names={Object.values(typingMembers)} />
+            {messageError && messages.length > 0 ? (
+              <View
+                style={[
+                  styles.composerErrorPill,
+                  {
+                    backgroundColor: isDark ? 'rgba(20, 20, 19, 0.90)' : 'rgba(248, 246, 241, 0.94)',
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
+                  {messageError}
+                </Text>
+              </View>
+            ) : null}
+            <CommunityComposer
+              channelName={activeChannel?.name ?? 'Community'}
+              editing={editing}
+              emojiOpen={emojiOpen}
+              mentionSuggestions={mentionSuggestions}
+              onBlur={handleComposerBlur}
+              onCancelMode={handleCancelComposerMode}
+              onChange={handleTextChange}
+              onChooseMention={chooseMention}
+              onEmoji={handleInsertEmoji}
+              onPhoto={handlePickPhotoPress}
+              onRemoveImage={handleRemovePendingImage}
+              onSubmit={handleSubmitPress}
+              onToggleEmoji={handleToggleEmoji}
+              pendingImage={pendingImage}
+              replyTo={replyTo}
+              sending={sending}
+              value={text}
+            />
+          </Animated.View>
+        </View>
       </Animated.View>
 
       <CommunityImageViewer
@@ -1684,15 +1702,24 @@ function CommunityEmpty({
 }
 
 function TypingIndicator({ names }: { names: string[] }) {
-  const { colors } = useForefeltTheme();
-  if (names.length === 0) return <View style={styles.typingReserve} />;
+  const { colors, isDark } = useForefeltTheme();
+  if (names.length === 0) return null;
   const label = names.length === 1
     ? `${names[0]} is typing`
     : names.length === 2
       ? `${names[0]} and ${names[1]} are typing`
       : 'A few people are typing';
   return (
-    <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={styles.typingLine}>
+    <Animated.View
+      entering={FadeIn.duration(150)}
+      exiting={FadeOut.duration(150)}
+      style={[
+        styles.typingLine,
+        {
+          backgroundColor: isDark ? 'rgba(20, 20, 19, 0.86)' : 'rgba(248, 246, 241, 0.92)',
+          borderColor: colors.border,
+        },
+      ]}>
       <View style={styles.typingDots}>
         {[0, 1, 2].map((dot) => <View key={dot} style={[styles.typingDot, { backgroundColor: colors.textTertiary }]} />)}
       </View>
@@ -1713,12 +1740,14 @@ function SheetFrame({
   children: React.ReactNode;
 }) {
   const { colors } = useForefeltTheme();
+  const insets = useSafeAreaInsets();
   return (
     <BottomSheetOverlay
       backdropOpacity={0.54}
       backgroundColor={colors.elevated}
       onClose={onClose}
       portalName={portalName}
+      restingBottomPadding={Math.max(insets.bottom, 14) + space.xs}
       sheetStyle={styles.sheet}
       visible={open}>
       {children}
@@ -1861,7 +1890,10 @@ function NotificationsSheet({
     <SheetFrame onClose={onClose} open={open} portalName="inbox-notifications">
       <Text style={[styles.sheetTitle, { color: colors.text }]}>For you</Text>
       <Text style={[styles.sheetBody, { color: colors.textSecondary }]}>Mentions and replies, without the noise.</Text>
-      <ScrollView contentContainerStyle={styles.notificationList} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.notificationList}
+        showsVerticalScrollIndicator={false}
+        style={styles.notificationScroll}>
         {notifications.length === 0 ? (
           <View style={styles.notificationEmpty}>
             <Text style={[styles.notificationEmptyTitle, { color: colors.text }]}>All caught up.</Text>
@@ -2083,13 +2115,36 @@ const styles = StyleSheet.create({
   newMessagePill: { minHeight: 38, borderRadius: radius.pill, paddingHorizontal: space.lg, alignItems: 'center', justifyContent: 'center' },
   newMessagePillText: { ...type.caption, fontWeight: '700' },
   composerArea: {
-    paddingHorizontal: space.lg,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 5,
+    paddingHorizontal: space.md,
     paddingTop: communityComposerTopInset,
     paddingBottom: space.xs,
+    backgroundColor: 'transparent',
   },
-  composerError: { ...type.caption, fontSize: 11, lineHeight: 14, textAlign: 'center', paddingBottom: 2 },
-  typingReserve: { height: 20 },
-  typingLine: { height: 20, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: space.sm },
+  composerErrorPill: {
+    alignSelf: 'center',
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: space.sm,
+    paddingVertical: 4,
+    marginBottom: 4,
+  },
+  composerError: { ...type.caption, fontSize: 11, lineHeight: 14, textAlign: 'center' },
+  typingLine: {
+    alignSelf: 'flex-start',
+    height: 24,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 10,
+    marginBottom: 4,
+  },
   typingDots: { flexDirection: 'row', gap: 3 },
   typingDot: { width: 4, height: 4, borderRadius: 2 },
   typingText: { ...type.caption, fontSize: 10, lineHeight: 13 },
@@ -2121,7 +2176,7 @@ const styles = StyleSheet.create({
   emptyIcon: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', marginBottom: space.lg },
   emptyTitle: { ...type.title, fontSize: 28, lineHeight: 32, textAlign: 'center', marginBottom: space.sm },
   emptyBody: { ...type.body, textAlign: 'center', maxWidth: 340 },
-  sheet: { maxHeight: '82%', paddingHorizontal: layout.gutter, paddingBottom: space.md },
+  sheet: { paddingHorizontal: layout.gutter },
   sheetEyebrow: { ...type.eyebrow, marginBottom: space.md },
   sheetTitle: { ...type.title, fontSize: 30, lineHeight: 34, marginBottom: space.xs },
   sheetBody: { ...type.body, fontSize: 15, lineHeight: 21, marginBottom: space.lg },
@@ -2133,6 +2188,7 @@ const styles = StyleSheet.create({
   reportReasons: { gap: space.xs, paddingBottom: space.sm },
   reportReason: { minHeight: 48, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'center', paddingHorizontal: space.md },
   reportReasonText: { ...type.caption, fontWeight: '700' },
+  notificationScroll: { maxHeight: 420 },
   notificationList: { paddingBottom: space.lg },
   notificationRow: { minHeight: 78, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, paddingVertical: space.md },
   notificationCopy: { flex: 1 },

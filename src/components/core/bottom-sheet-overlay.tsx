@@ -179,7 +179,7 @@ export function BottomSheetOverlay({
             entering={
               reducedMotion
                 ? undefined
-                : SlideInDown.springify().damping(25).stiffness(290).mass(0.84)
+                : SlideInDown.duration(motion.duration.standard).easing(Easing.out(Easing.cubic))
             }
             exiting={reducedMotion ? undefined : SlideOutDown.duration(motion.duration.fast)}
             style={[
@@ -243,8 +243,10 @@ const styles = StyleSheet.create({
     width: '100%',
     maxHeight: '92%',
     flexShrink: 1,
+    justifyContent: 'flex-end',
   },
   sheet: {
+    width: '100%',
     maxHeight: '100%',
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
