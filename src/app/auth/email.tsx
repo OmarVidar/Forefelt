@@ -115,6 +115,7 @@ export default function EmailEntryScreen() {
   const {
     providers,
     requestEmailLink,
+    signUpWithoutEmail,
     status,
     user,
     verifyEmailCode,
@@ -131,6 +132,7 @@ export default function EmailEntryScreen() {
   const [gender, setGender] = useState<UserGender | null>(null);
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [sent, setSent] = useState(false);
   const [otp, setOtp] = useState('');
   const [verifying, setVerifying] = useState(false);
@@ -139,6 +141,7 @@ export default function EmailEntryScreen() {
   const emailInputRef = useRef<TextInput>(null);
   const otpInputRef = useRef<TextInput>(null);
   const submitInFlightRef = useRef(false);
+  const skipInFlightRef = useRef(false);
   const verifyInFlightRef = useRef(false);
 
   const stepIndex = steps.indexOf(step);
@@ -190,6 +193,7 @@ export default function EmailEntryScreen() {
   };
 
   const goBack = () => {
+    if (submitting || skipping || verifying) return;
     if (mode === 'signin' || stepIndex === 0) {
       router.back();
       return;
@@ -205,6 +209,7 @@ export default function EmailEntryScreen() {
   };
 
   const switchMode = () => {
+    if (submitting || skipping || verifying) return;
     Keyboard.dismiss();
     nameInputRef.current?.blur();
     emailInputRef.current?.blur();
@@ -226,7 +231,9 @@ export default function EmailEntryScreen() {
   const submit = async () => {
     if (
       submitInFlightRef.current
+      || skipInFlightRef.current
       || submitting
+      || skipping
       || !emailValid
       || !providers.email
       || (mode === 'signup' && !profile)
@@ -271,6 +278,42 @@ export default function EmailEntryScreen() {
     } finally {
       submitInFlightRef.current = false;
       setSubmitting(false);
+    }
+  };
+
+  const skipEmail = async () => {
+    if (
+      skipInFlightRef.current
+      || submitInFlightRef.current
+      || submitting
+      || skipping
+      || mode !== 'signup'
+      || !profile
+    ) {
+      return;
+    }
+
+    skipInFlightRef.current = true;
+    emailInputRef.current?.blur();
+    Keyboard.dismiss();
+    setSkipping(true);
+    setError(null);
+
+    try {
+      await signUpWithoutEmail(profile);
+    } catch (caught) {
+      if (
+        caught instanceof ForefeltApiError
+        && (caught.code === 'username_taken' || caught.status === 409)
+      ) {
+        goTo('username');
+        setUsernameError('Username taken. Choose another one.');
+        return;
+      }
+      setError(readableEmailAuthError(caught, 'signup'));
+    } finally {
+      skipInFlightRef.current = false;
+      setSkipping(false);
     }
   };
 
@@ -628,7 +671,21 @@ export default function EmailEntryScreen() {
               </>
             ) : (
               <>
-                <Text style={[styles.question, { color: colors.text }]}>Email?</Text>
+                <View style={styles.emailHeader}>
+                  <Text
+                    style={[
+                      styles.question,
+                      mode === 'signup' && styles.emailQuestionCompact,
+                      { color: colors.text },
+                    ]}>
+                    Email?
+                  </Text>
+                  {mode === 'signup' ? (
+                    <Text style={[styles.emailOptionalHint, { color: colors.textSecondary }]}>
+                      Optional. Add one to sign in on other devices.
+                    </Text>
+                  ) : null}
+                </View>
                 <TextInput
                   ref={emailInputRef}
                   accessibilityLabel="Email address"
@@ -636,6 +693,7 @@ export default function EmailEntryScreen() {
                   autoComplete="email"
                   autoCorrect={false}
                   autoFocus
+                  editable={!submitting && !skipping}
                   keyboardAppearance={isDark ? 'dark' : 'light'}
                   keyboardType="email-address"
                   onChangeText={setEmail}
@@ -666,16 +724,29 @@ export default function EmailEntryScreen() {
                     </Text>
                   ) : null}
                 </View>
-                <Button
-                  disabled={!emailValid || !providers.email}
-                  label={mode === 'signup' ? 'Sign up' : 'Sign in'}
-                  loading={submitting}
-                  onPress={() => void submit()}
-                  showArrow={false}
-                />
+                <View style={styles.emailActions}>
+                  <Button
+                    disabled={!emailValid || !providers.email || skipping}
+                    label={mode === 'signup' ? 'Sign up' : 'Sign in'}
+                    loading={submitting}
+                    onPress={() => void submit()}
+                    showArrow={false}
+                  />
+                  {mode === 'signup' ? (
+                    <Button
+                      accessibilityHint="Creates your Forefelt account now without adding an email address."
+                      disabled={submitting || !profile}
+                      label="Skip for now"
+                      loading={skipping}
+                      onPress={() => void skipEmail()}
+                      showArrow={false}
+                      variant="outline"
+                    />
+                  ) : null}
+                </View>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={submitting}
+                  disabled={submitting || skipping}
                   onPress={switchMode}
                   style={({ pressed }) => [styles.modeAction, pressed && styles.modeActionPressed]}>
                   <Text style={[styles.modeLabel, { color: colors.textSecondary }]}>
@@ -744,6 +815,20 @@ const styles = StyleSheet.create({
     ...type.title,
     textAlign: 'center',
     marginBottom: space.xl,
+  },
+  emailHeader: {
+    gap: space.xs,
+    marginBottom: space.md,
+  },
+  emailQuestionCompact: {
+    marginBottom: 0,
+  },
+  emailOptionalHint: {
+    ...type.caption,
+    textAlign: 'center',
+  },
+  emailActions: {
+    gap: space.xs,
   },
   genderQuestion: {
     ...type.eyebrow,

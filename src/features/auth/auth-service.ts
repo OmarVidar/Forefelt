@@ -1,4 +1,4 @@
-import type { Session } from '@supabase/supabase-js';
+import type { Session, User } from '@supabase/supabase-js';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { makeRedirectUri } from 'expo-auth-session';
 import * as Crypto from 'expo-crypto';
@@ -6,10 +6,15 @@ import * as WebBrowser from 'expo-web-browser';
 
 import { supabase } from '@/features/auth/supabase';
 import {
+  cacheUserProfile,
   clearPendingEmailProfile,
+  normalizeUserProfile,
+  profileAvatarUrl,
   savePendingEmailProfile,
+  type PublicUserProfile,
   type UserProfileInput,
 } from '@/features/auth/user-profile';
+import { forefeltApi } from '@/services/forefelt-api';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -18,6 +23,16 @@ export type AuthActionResult =
   | { status: 'cancelled' };
 
 export const authRedirectUri = makeRedirectUri({ scheme: 'forefelt', path: 'auth/callback' });
+
+const PLACEHOLDER_NO_EMAIL_SUFFIX = '@noemail.forefelt.app';
+
+export function getLinkedAccountEmail(user: User | null | undefined): string | null {
+  const raw = user?.email?.trim();
+  if (!raw || raw.toLowerCase().endsWith(PLACEHOLDER_NO_EMAIL_SUFFIX)) {
+    return null;
+  }
+  return raw;
+}
 
 function requireSupabase() {
   if (!supabase) throw new Error('Account connection is not configured yet.');
@@ -194,11 +209,68 @@ export async function updateAccountEmail(nextEmail: string): Promise<{ email: st
     { emailRedirectTo: authRedirectUri },
   );
   if (error) {
-    const msg = error.message || 'Could not start email change.';
+    const msg = error.message || 'Could not start email verification.';
     if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('registered')) {
       throw new Error('That email address is already linked to another account.');
     }
     throw new Error(msg);
   }
   return { email: normalized };
+}
+
+export async function verifyEmailChangeOtp({
+  email,
+  token,
+}: {
+  email: string;
+  token: string;
+}): Promise<Session> {
+  const client = requireSupabase();
+  const { data, error } = await client.auth.verifyOtp({
+    email: email.trim().toLowerCase(),
+    token: token.trim(),
+    type: 'email_change',
+  });
+  if (error) throw error;
+  if (!data.session) {
+    throw new Error('Email verification did not update your session.');
+  }
+  return data.session;
+}
+
+export async function createAccountWithoutEmailSession(
+  input: UserProfileInput,
+): Promise<{ session: Session; profile: PublicUserProfile }> {
+  const client = requireSupabase();
+  const normalized = normalizeUserProfile(input);
+  if (!normalized) {
+    throw new Error('Profile details are invalid.');
+  }
+
+  const created = await forefeltApi.signUpWithoutEmail(normalized);
+  await clearPendingEmailProfile();
+
+  const { data, error } = await client.auth.setSession({
+    access_token: created.accessToken,
+    refresh_token: created.refreshToken,
+  });
+  if (error) throw error;
+  if (!data.session) {
+    throw new Error('Account creation did not start a session.');
+  }
+
+  const publicProfile: PublicUserProfile = {
+    userId: created.profile.userId,
+    displayName: created.profile.displayName,
+    username: created.profile.username,
+    avatarPath: created.profile.avatarPath,
+    avatarVersion: created.profile.avatarVersion,
+    avatarUrl:
+      profileAvatarUrl(created.profile.avatarPath, created.profile.avatarVersion)
+      ?? created.profile.avatarUrl,
+    updatedAt: created.profile.updatedAt,
+  };
+  await cacheUserProfile(publicProfile);
+
+  return { session: data.session, profile: publicProfile };
 }

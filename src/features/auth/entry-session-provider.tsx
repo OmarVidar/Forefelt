@@ -14,9 +14,11 @@ import { AppState, Platform } from 'react-native';
 import { capabilities } from '@/config/env';
 import {
   completeAuthFromUrl,
+  createAccountWithoutEmailSession,
   sendEmailLink,
   signInWithApple,
   signInWithGoogle,
+  verifyEmailChangeOtp,
   verifyEmailOtpCode,
   type AuthActionResult,
 } from '@/features/auth/auth-service';
@@ -66,6 +68,11 @@ type EntrySessionContextValue = {
     profile: UserProfileInput | null;
   }) => Promise<void>;
   verifyEmailCode: (input: {
+    email: string;
+    token: string;
+  }) => Promise<void>;
+  signUpWithoutEmail: (profile: UserProfileInput) => Promise<void>;
+  verifyAccountEmailChange: (input: {
     email: string;
     token: string;
   }) => Promise<void>;
@@ -298,6 +305,21 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
     [],
   );
 
+  const signUpWithoutEmail = useCallback(async (profile: UserProfileInput) => {
+    const { session: nextSession } = await createAccountWithoutEmailSession(profile);
+    setSession(nextSession);
+    await saveCompletedEntryMode('account');
+    setEntryMode('account');
+  }, []);
+
+  const verifyAccountEmailChange = useCallback(
+    async (input: { email: string; token: string }) => {
+      const nextSession = await verifyEmailChangeOtp(input);
+      updateSession(nextSession);
+    },
+    [updateSession],
+  );
+
   const completeEmailAuth = useCallback(async (url: string) => {
     const nextSession = await completeAuthFromUrl(url);
     if (!nextSession) throw new Error('Email sign-in did not create a session.');
@@ -383,6 +405,8 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       authenticateWithGoogle,
       requestEmailLink,
       verifyEmailCode,
+      signUpWithoutEmail,
+      verifyAccountEmailChange,
       completeEmailAuth,
       signOut,
       deleteAccount,
@@ -397,7 +421,9 @@ export function EntrySessionProvider({ children }: PropsWithChildren) {
       migrationNotice,
       ownerKey,
       requestEmailLink,
+      signUpWithoutEmail,
       user,
+      verifyAccountEmailChange,
       verifyEmailCode,
       signOut,
       status,

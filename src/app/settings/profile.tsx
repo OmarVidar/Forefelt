@@ -22,7 +22,10 @@ import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { Screen } from '@/components/core/screen';
 import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
-import { updateAccountEmail } from '@/features/auth/auth-service';
+import {
+  getLinkedAccountEmail,
+  updateAccountEmail,
+} from '@/features/auth/auth-service';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { UsernameField } from '@/features/auth/components/username-field';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
@@ -44,7 +47,7 @@ function messageFor(error: unknown, fallback: string) {
 export default function ProfileSettingsScreen() {
   const { colors, isDark } = useForefeltTheme();
   const insets = useSafeAreaInsets();
-  const { status, user, deleteAccount } = useEntrySession();
+  const { status, user, deleteAccount, verifyAccountEmailChange } = useEntrySession();
   const { state: profileState, refresh } = useUserProfileState();
   const profile = profileState.status === 'ready' ? profileState.profile : null;
 
@@ -59,12 +62,16 @@ export default function ProfileSettingsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // Email change state
+  // Email add / change state
   const [editingEmail, setEditingEmail] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [updatingEmail, setUpdatingEmail] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [emailNotice, setEmailNotice] = useState<string | null>(null);
+  const [sentEmailTarget, setSentEmailTarget] = useState<string | null>(null);
+  const [emailOtp, setEmailOtp] = useState('');
+  const [verifyingEmailOtp, setVerifyingEmailOtp] = useState(false);
+  const [emailOtpError, setEmailOtpError] = useState<string | null>(null);
 
   // Delete account state
   const [deleteSheetOpen, setDeleteSheetOpen] = useState(false);
@@ -104,8 +111,10 @@ export default function ProfileSettingsScreen() {
     return null;
   }, [preparingPhoto, removingPhoto, savingPhoto]);
 
-  const currentEmail = user?.email ?? '';
-  const pendingEmailAddress = user?.new_email ?? null;
+  const currentEmail = getLinkedAccountEmail(user) ?? '';
+  const hasLinkedEmail = Boolean(currentEmail);
+  const pendingEmailAddress = user?.new_email?.trim() || null;
+  const activePendingEmail = sentEmailTarget ?? pendingEmailAddress;
   const normalizedNextEmail = newEmail.trim().toLowerCase();
   const canSubmitEmail =
     Boolean(normalizedNextEmail)
@@ -211,6 +220,7 @@ export default function ProfileSettingsScreen() {
     selectionHaptic();
     setEmailError(null);
     setEmailNotice(null);
+    setEmailOtpError(null);
     setNewEmail('');
     setEditingEmail(true);
     requestAnimationFrame(() => emailInputRef.current?.focus());
@@ -221,19 +231,47 @@ export default function ProfileSettingsScreen() {
     Keyboard.dismiss();
     setEmailError(null);
     setEmailNotice(null);
+    setEmailOtpError(null);
     setUpdatingEmail(true);
     try {
       const { email } = await updateAccountEmail(normalizedNextEmail);
       confirmationHaptic();
       setEditingEmail(false);
       setNewEmail('');
+      setSentEmailTarget(email);
+      setEmailOtp('');
       setEmailNotice(
-        `Confirmation sent to ${email}. Open the verification link in your inbox to finish changing your email.`,
+        `Confirmation sent to ${email}. Enter the 6-digit code below or open the link in your inbox.`,
       );
     } catch (caught) {
       setEmailError(messageFor(caught, 'Could not update your email right now.'));
     } finally {
       setUpdatingEmail(false);
+    }
+  };
+
+  const submitEmailOtpVerification = async () => {
+    if (!activePendingEmail || emailOtp.length !== 6 || verifyingEmailOtp) return;
+    Keyboard.dismiss();
+    setEmailOtpError(null);
+    setVerifyingEmailOtp(true);
+    try {
+      await verifyAccountEmailChange({
+        email: activePendingEmail,
+        token: emailOtp,
+      });
+      confirmationHaptic();
+      setSentEmailTarget(null);
+      setEmailOtp('');
+      setEmailNotice(
+        hasLinkedEmail ? 'Email address updated.' : 'Email address added to your account.',
+      );
+    } catch (caught) {
+      setEmailOtpError(
+        messageFor(caught, 'That code didn’t work. Check the 6 digits or use the link in your inbox.'),
+      );
+    } finally {
+      setVerifyingEmailOtp(false);
     }
   };
 
@@ -401,12 +439,15 @@ export default function ProfileSettingsScreen() {
                 maxFontSizeMultiplier={1.05}
                 minimumFontScale={0.62}
                 numberOfLines={1}
-                style={[styles.emailValue, { color: colors.text }]}>
-                {currentEmail || 'Signed in'}
+                style={[
+                  styles.emailValue,
+                  { color: hasLinkedEmail ? colors.text : colors.textSecondary },
+                ]}>
+                {currentEmail || 'No email added'}
               </Text>
             </View>
             <Pressable
-              accessibilityLabel="Change email address"
+              accessibilityLabel={hasLinkedEmail ? 'Change email address' : 'Add email address'}
               accessibilityRole="button"
               onPress={() => {
                 if (editingEmail) {
@@ -426,10 +467,16 @@ export default function ProfileSettingsScreen() {
                 pressed && styles.pressed,
               ]}>
               <Text style={[styles.changeEmailBtnText, { color: colors.text }]}>
-                {editingEmail ? 'Close' : 'Change'}
+                {editingEmail ? 'Close' : hasLinkedEmail ? 'Change' : 'Add email'}
               </Text>
             </Pressable>
           </View>
+
+          {!hasLinkedEmail && !activePendingEmail && !editingEmail && !emailNotice ? (
+            <Text style={[styles.emailHint, { color: colors.textTertiary }]}>
+              Add an email to sign in on other devices or keep access if you sign out.
+            </Text>
+          ) : null}
 
           {pendingEmailAddress && !emailNotice ? (
             <Text style={[styles.emailHint, { color: colors.accent }]}>
@@ -444,11 +491,11 @@ export default function ProfileSettingsScreen() {
                 { backgroundColor: colors.elevated, borderColor: colors.border },
               ]}>
               <Text style={[styles.emailEditorLabel, { color: colors.textSecondary }]}>
-                New email address
+                {hasLinkedEmail ? 'New email address' : 'Email address'}
               </Text>
               <TextInput
                 ref={emailInputRef}
-                accessibilityLabel="New email address"
+                accessibilityLabel={hasLinkedEmail ? 'New email address' : 'Email address'}
                 autoCapitalize="none"
                 autoComplete="email"
                 autoCorrect={false}
@@ -479,7 +526,7 @@ export default function ProfileSettingsScreen() {
               <View style={styles.emailEditorActions}>
                 <Button
                   disabled={!canSubmitEmail}
-                  label="Send verification link"
+                  label="Send verification"
                   loading={updatingEmail}
                   onPress={() => void submitEmailChange()}
                   showArrow={false}
@@ -504,6 +551,56 @@ export default function ProfileSettingsScreen() {
             <Text accessibilityLiveRegion="polite" style={[styles.emailNotice, { color: '#4C8B68' }]}>
               {emailNotice}
             </Text>
+          ) : null}
+
+          {activePendingEmail && !editingEmail ? (
+            <View
+              style={[
+                styles.emailEditorCard,
+                { backgroundColor: colors.elevated, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.emailEditorLabel, { color: colors.textSecondary }]}>
+                6-digit verification code for {activePendingEmail}
+              </Text>
+              <TextInput
+                accessibilityLabel="Email verification code"
+                autoCapitalize="none"
+                autoComplete="one-time-code"
+                autoCorrect={false}
+                editable={!verifyingEmailOtp}
+                keyboardAppearance={isDark ? 'dark' : 'light'}
+                keyboardType="number-pad"
+                maxLength={6}
+                onChangeText={(value) => {
+                  setEmailOtp(value.replace(/\D/g, '').slice(0, 6));
+                  if (emailOtpError) setEmailOtpError(null);
+                }}
+                onSubmitEditing={() => void submitEmailOtpVerification()}
+                placeholder="000000"
+                placeholderTextColor={colors.textTertiary}
+                returnKeyType="done"
+                selectionColor={colors.text}
+                style={[
+                  styles.input,
+                  styles.emailOtpInput,
+                  { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text },
+                ]}
+                textContentType="oneTimeCode"
+                value={emailOtp}
+              />
+              {emailOtpError ? (
+                <Text accessibilityLiveRegion="polite" style={[styles.emailFeedback, { color: colors.danger }]}>
+                  {emailOtpError}
+                </Text>
+              ) : null}
+              <Button
+                disabled={emailOtp.length !== 6}
+                label="Verify code"
+                loading={verifyingEmailOtp}
+                onPress={() => void submitEmailOtpVerification()}
+                showArrow={false}
+              />
+            </View>
           ) : null}
 
           <View style={styles.dangerZone}>
@@ -708,6 +805,11 @@ const styles = StyleSheet.create({
     ...type.caption,
     marginTop: space.sm,
     lineHeight: 18,
+  },
+  emailOtpInput: {
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 6,
+    textAlign: 'center',
   },
   feedbackSlot: { minHeight: 34, justifyContent: 'center' },
   feedback: { ...type.caption, textAlign: 'center' },

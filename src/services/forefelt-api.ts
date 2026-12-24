@@ -193,6 +193,31 @@ export const forefeltApi = {
     });
   },
 
+  signUpWithoutEmail(input: {
+    firstName: string;
+    username: string;
+    age: number;
+    gender: 'male' | 'female' | 'prefer_not_to_say';
+  }) {
+    return forefeltRequest<{
+      accessToken: string;
+      refreshToken: string;
+      profile: {
+        userId: string;
+        displayName: string;
+        username: string | null;
+        avatarPath: string | null;
+        avatarVersion: number;
+        avatarUrl: string | null;
+        updatedAt: string;
+      };
+    }>('/v1/auth/signup-without-email', {
+      method: 'POST',
+      body: input,
+      timeoutMs: 15_000,
+    });
+  },
+
   async interpretSituation(text: string, options?: { signal?: AbortSignal }) {
     return protectedRequest<SituationInterpretationResponse>(
       '/v1/situations/interpret',

@@ -10,6 +10,7 @@ import { Screen } from '@/components/core/screen';
 import { SettingsRow } from '@/components/settings/settings-row';
 import { layout, opacity, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
+import { getLinkedAccountEmail } from '@/features/auth/auth-service';
 import { ProfileAvatar } from '@/features/auth/components/profile-avatar';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { useUserProfileState } from '@/features/auth/user-profile-provider';
@@ -26,10 +27,40 @@ export default function SettingsScreen() {
   const { status, user, migrationNotice, signOut } = useEntrySession();
   const { state: profileState } = useUserProfileState();
   const guest = status === 'guest';
+  const linkedEmail = getLinkedAccountEmail(user);
   const profileName = profileState.status === 'ready' ? profileState.displayName : null;
   const profile = profileState.status === 'ready' ? profileState.profile : null;
 
+  const performSignOut = () => {
+    setAccountError(null);
+    void signOut()
+      .then(() => router.replace('/'))
+      .catch(() => {
+        setAccountError('Forefelt couldn’t sign out. Try again.');
+      });
+  };
+
   const confirmSignOut = () => {
+    if (!linkedEmail) {
+      Alert.alert(
+        'Sign out without an email?',
+        'You haven’t added an email to this account yet. If you sign out now, you won’t be able to sign back in to it.',
+        [
+          {
+            text: 'Add email',
+            onPress: () => router.push('/settings/profile' as never),
+          },
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Sign out anyway',
+            style: 'destructive',
+            onPress: performSignOut,
+          },
+        ],
+      );
+      return;
+    }
+
     Alert.alert(
       'Sign out?',
       'Your on-device preferences will stay. Account data will be hidden.',
@@ -38,14 +69,7 @@ export default function SettingsScreen() {
         {
           text: 'Sign out',
           style: 'destructive',
-          onPress: () => {
-            setAccountError(null);
-            void signOut()
-              .then(() => router.replace('/'))
-              .catch(() => {
-                setAccountError('Forefelt couldn’t sign out. Try again.');
-              });
-          },
+          onPress: performSignOut,
         },
       ],
     );
@@ -89,7 +113,7 @@ export default function SettingsScreen() {
                   {profile?.username ? `@${profile.username}` : 'Choose a username'}
                 </Text>
                 <Text style={[styles.profileMeta, { color: colors.textTertiary }]}>
-                  {user?.email ?? 'Signed in'}
+                  {linkedEmail ?? 'No email added'}
                 </Text>
               </View>
               <ForefeltIcon color={colors.textTertiary} name={icons.chevronRight} size={14} />
