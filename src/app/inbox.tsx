@@ -26,6 +26,7 @@ import Animated, {
   FadeIn,
   FadeOut,
   cancelAnimation,
+  useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -289,7 +290,8 @@ export default function InboxScreen() {
   const [typingMembers, setTypingMembers] = useState<Record<string, string>>({});
   const [newMessageCount, setNewMessageCount] = useState(0);
   const [preserveReadingPosition, setPreserveReadingPosition] = useState(false);
-  const [composerHeight, setComposerHeight] = useState(74);
+  const [composerContentHeight, setComposerContentHeight] = useState(56);
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(184);
   const listRef = useRef<FlatList<TimelineRow>>(null);
   const focusedRef = useRef(false);
   const nearBottomRef = useRef(true);
@@ -320,8 +322,10 @@ export default function InboxScreen() {
   const keyboard = useReanimatedKeyboardAnimation();
   const baseFrameHeight = useSharedValue(0);
   const currentFrameHeight = useSharedValue(0);
+  const headerHeight = useSharedValue(184);
 
   const navigationClearance = Math.max(insets.bottom, space.xs);
+  const navDelta = Math.max(0, navigationClearance - space.xs);
 
   const defaultChannel = channels.find((channel) => channel.isDefault) ?? channels[0] ?? null;
   const selectedChannelId = channels.some((channel) => channel.id === preferredChannelId)
@@ -357,29 +361,67 @@ export default function InboxScreen() {
     const nextHeight = Math.round(event.nativeEvent.layout.height);
     if (nextHeight <= 0) return;
     currentFrameHeight.set(nextHeight);
-    if (Math.abs(keyboard.height.get()) < 8 && !Keyboard.isVisible()) {
+    if (
+      (Math.abs(keyboard.height.get()) < 8 && !Keyboard.isVisible())
+      || baseFrameHeight.get() === 0
+      || nextHeight > baseFrameHeight.get()
+    ) {
       baseFrameHeight.set(nextHeight);
     }
   }, [baseFrameHeight, currentFrameHeight, keyboard.height]);
 
+  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    if (nextHeight <= 0) return;
+    headerHeight.set(nextHeight);
+    setMeasuredHeaderHeight((current) => (Math.abs(nextHeight - current) <= 1 ? current : nextHeight));
+  }, [headerHeight]);
+
+  const headerCollapseStyle = useAnimatedStyle(() => {
+    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
+    const measured = headerHeight.value > 0 ? headerHeight.value : 184;
+    return {
+      opacity: 1 - progress,
+      transform: [{ translateY: -measured * progress }],
+    };
+  });
+
+  const headerAnimatedProps = useAnimatedProps<ViewProps>(() => ({
+    pointerEvents: keyboard.progress.value > 0.5 ? 'none' : 'auto',
+  }));
+
+  // Absorb nav-bar clearance reduction into the outer frame lift whenever
+  // Android edge-to-edge or iOS lifts the frame, falling back to shrinking
+  // composer bottom padding if Android adjustResize already shrank the window.
+  // Keeps the composer pill flush to the keyboard and messages 8px above the
+  // composer across gesture nav, 3-button nav, and iOS with zero JS re-renders.
   const keyboardInsetStyle = useAnimatedStyle(() => {
     const kbHeight = Math.max(0, -keyboard.height.value);
+    const progress = Math.max(0, Math.min(1, keyboard.progress.value));
     const nativeShrink =
       baseFrameHeight.value > 0 && currentFrameHeight.value > 0
         ? Math.max(0, baseFrameHeight.value - currentFrameHeight.value)
         : 0;
     const effectiveLift = Math.max(0, kbHeight - nativeShrink);
+    const navReduction = navDelta * progress;
     return {
-      paddingBottom: effectiveLift,
+      paddingBottom: Math.max(0, effectiveLift - navReduction),
     };
-  });
+  }, [navDelta]);
 
   const composerSafeBottomStyle = useAnimatedStyle(() => {
+    const kbHeight = Math.max(0, -keyboard.height.value);
     const progress = Math.max(0, Math.min(1, keyboard.progress.value));
+    const nativeShrink =
+      baseFrameHeight.value > 0 && currentFrameHeight.value > 0
+        ? Math.max(0, baseFrameHeight.value - currentFrameHeight.value)
+        : 0;
+    const effectiveLift = Math.max(0, kbHeight - nativeShrink);
+    const shortfall = Math.max(0, navDelta * progress - effectiveLift);
     return {
-      paddingBottom: space.xs + Math.max(0, navigationClearance - space.xs) * (1 - progress),
+      paddingBottom: Math.max(space.xs, navigationClearance - shortfall),
     };
-  }, [navigationClearance]);
+  }, [navDelta, navigationClearance]);
 
   const flushPendingLatestScroll = useCallback((laidOutNonce?: string) => {
     const pending = pendingLatestScrollRef.current;
@@ -993,6 +1035,7 @@ export default function InboxScreen() {
   }, [clearDeletedUiTargets, selectedChannelId]);
 
   const openMemberProfile = useCallback((member: CommunityProfile) => {
+    if (Keyboard.isVisible()) Keyboard.dismiss();
     setProfileOpen(true);
     setMemberProfileLoading(true);
     setMemberProfile(member);
@@ -1120,6 +1163,7 @@ export default function InboxScreen() {
       retryMessage(item);
       return;
     }
+    if (Keyboard.isVisible()) Keyboard.dismiss();
     pendingLatestScrollRef.current = null;
     latestScrollInFlightRef.current = false;
     selectionHaptic();
@@ -1128,6 +1172,7 @@ export default function InboxScreen() {
 
   const handleOpenMessageImage = useCallback((item: CommunityMessage) => {
     if (!item.attachment?.url || item.deletedAt) return;
+    if (Keyboard.isVisible()) Keyboard.dismiss();
     pendingLatestScrollRef.current = null;
     latestScrollInFlightRef.current = false;
     selectionHaptic();
@@ -1173,14 +1218,17 @@ export default function InboxScreen() {
   const handleComposerLayout = useCallback((event: LayoutChangeEvent) => {
     const nextHeight = Math.round(event.nativeEvent.layout.height);
     if (nextHeight <= 0) return;
-    setComposerHeight((prev) => (Math.abs(prev - nextHeight) >= 2 ? nextHeight : prev));
+    setComposerContentHeight((prev) => (Math.abs(prev - nextHeight) >= 2 ? nextHeight : prev));
   }, []);
 
   const listContentContainerStyle = useMemo(() => [
     styles.messageList,
-    { paddingTop: composerHeight + space.sm },
+    {
+      paddingTop: composerContentHeight + communityComposerTopInset + navigationClearance + space.xs,
+      paddingBottom: space.sm + measuredHeaderHeight,
+    },
     messages.length === 0 && styles.messageListEmpty,
-  ], [composerHeight, messages.length]);
+  ], [composerContentHeight, measuredHeaderHeight, messages.length, navigationClearance]);
 
   const listEmptyElement = useMemo(
     () => <CommunityEmpty channel={activeChannel} />,
@@ -1265,105 +1313,11 @@ export default function InboxScreen() {
       <Animated.View
         onLayout={handleFrameLayout}
         style={[styles.keyboardFrame, keyboardInsetStyle]}>
-        <View style={[styles.header, { backgroundColor: colors.canvas, borderBottomColor: colors.hairline }]}>
-          <View style={styles.titleRow}>
-            <View style={styles.inboxTitleCluster}>
-              <BackButton onPress={() => router.back()} />
-              <View>
-                <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>FOREFELT</Text>
-                <Text style={[styles.title, { color: colors.text }]}>Inbox</Text>
-              </View>
-            </View>
-            <Pressable
-              accessibilityLabel={`Community notifications${notificationUnread ? `, ${notificationUnread} unread` : ''}`}
-              accessibilityRole="button"
-              onPress={() => {
-                setNotificationsOpen(true);
-                void markNotificationsRead();
-              }}
-              style={({ pressed }) => [
-                styles.notificationButton,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-                pressed && styles.pressed,
-              ]}>
-              <ForefeltIcon color={colors.text} name={icons.bell} size={20} />
-              {notificationUnread > 0 ? (
-                <View style={[styles.notificationBadge, { backgroundColor: colors.inverse }]}>
-                  <Text style={[styles.notificationBadgeText, { color: colors.inverseText }]}>
-                    {notificationUnread > 9 ? '9+' : notificationUnread}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
-          </View>
-
-          <ScrollView
-            contentContainerStyle={styles.channelRail}
-            horizontal
-            showsHorizontalScrollIndicator={false}>
-            {channels.map((channel) => {
-              const selected = channel.id === selectedChannelId;
-              return (
-                <Pressable
-                  accessibilityLabel={`${channel.name}${channel.unreadCount ? `, ${channel.unreadCount} unread` : ''}`}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  key={channel.id}
-                  onPress={() => chooseChannel(channel)}
-                  style={({ pressed }) => [
-                    styles.channelChip,
-                    {
-                      backgroundColor: selected ? colors.inverse : colors.surface,
-                      borderColor: selected ? colors.inverse : colors.border,
-                    },
-                    pressed && styles.pressed,
-                  ]}>
-                  <Text style={[styles.hash, { color: selected ? colors.inverseText : colors.textTertiary }]}>#</Text>
-                  <Text style={[styles.channelChipLabel, { color: selected ? colors.inverseText : colors.text }]}>
-                    {channel.name.replace(' Chat', '')}
-                  </Text>
-                  {channel.unreadCount > 0 ? (
-                    <View style={[
-                      styles.unreadDot,
-                      { backgroundColor: selected ? colors.inverseText : colors.text },
-                    ]} />
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          {activeChannel ? (
-            <Pressable
-              accessibilityHint="Opens channel details and notification preferences"
-              accessibilityLabel={`${activeChannel.name} details`}
-              accessibilityRole="button"
-              onPress={() => setChannelInfoOpen(true)}
-              style={({ pressed }) => [styles.channelHeader, pressed && styles.headerPressed]}>
-              <View style={styles.channelCopy}>
-                <Text style={[styles.channelName, { color: colors.text }]}>{activeChannel.name}</Text>
-                <Text numberOfLines={1} style={[styles.channelDescription, { color: colors.textSecondary }]}>
-                  {activeChannel.description}
-                </Text>
-              </View>
-              <View style={styles.liveCount}>
-                <View style={[
-                  styles.liveDot,
-                  { backgroundColor: realtimeConnected ? '#71C497' : colors.textTertiary },
-                ]} />
-                <Text style={[styles.liveLabel, { color: colors.textTertiary }]}>
-                  {onlineCount > 0 ? `${onlineCount} online` : `${activeChannel.memberCount} members`}
-                </Text>
-              </View>
-            </Pressable>
-          ) : null}
-        </View>
-
         <View style={styles.timeline}>
           {loadingMessages ? (
-            <MessageSkeleton />
+            <MessageSkeleton topOffset={measuredHeaderHeight} />
           ) : messageError && messages.length === 0 ? (
-            <View style={styles.timelineState}>
+            <View style={[styles.timelineState, { paddingTop: measuredHeaderHeight }]}>
               <Text style={[styles.timelineStateTitle, { color: colors.text }]}>The room is quiet for a moment.</Text>
               <Text style={[styles.timelineStateBody, { color: colors.textSecondary }]}>{messageError}</Text>
               <Pressable
@@ -1404,7 +1358,9 @@ export default function InboxScreen() {
           )}
 
           {Platform.OS === 'android' && refreshing ? (
-            <View pointerEvents="none" style={styles.androidRefreshIndicator}>
+            <View
+              pointerEvents="none"
+              style={[styles.androidRefreshIndicator, { top: measuredHeaderHeight + space.sm }]}>
               <View style={[
                 styles.androidRefreshIndicatorSurface,
                 { backgroundColor: colors.elevated, borderColor: colors.border },
@@ -1414,70 +1370,171 @@ export default function InboxScreen() {
             </View>
           ) : null}
 
-          {newMessageCount > 0 ? (
-            <Animated.View
-              entering={FadeIn.duration(motion.duration.fast)}
-              exiting={FadeOut.duration(motion.duration.fast)}
-              style={[styles.newMessagePillWrap, { bottom: composerHeight + space.sm }]}>
-              <Pressable
-                accessibilityLabel={`${newMessageCount} new messages. Jump to latest.`}
-                accessibilityRole="button"
-                onPress={() => {
-                  requestLatestScroll({ animated: true, reason: 'manual' });
-                }}
-                style={({ pressed }) => [
-                  styles.newMessagePill,
-                  { backgroundColor: colors.inverse },
-                  pressed && styles.pressed,
-                ]}>
-                <Text style={[styles.newMessagePillText, { color: colors.inverseText }]}>New messages ↓</Text>
-              </Pressable>
-            </Animated.View>
-          ) : null}
-
           <Animated.View
-            onLayout={handleComposerLayout}
             pointerEvents="box-none"
             style={[
               styles.composerArea,
               composerSafeBottomStyle,
             ]}>
-            <TypingIndicator names={Object.values(typingMembers)} />
-            {messageError && messages.length > 0 ? (
-              <View
-                style={[
-                  styles.composerErrorPill,
-                  {
-                    backgroundColor: isDark ? 'rgba(20, 20, 19, 0.90)' : 'rgba(248, 246, 241, 0.94)',
-                    borderColor: colors.border,
-                  },
-                ]}>
-                <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
-                  {messageError}
-                </Text>
-              </View>
+            {newMessageCount > 0 ? (
+              <Animated.View
+                entering={FadeIn.duration(motion.duration.fast)}
+                exiting={FadeOut.duration(motion.duration.fast)}
+                style={styles.newMessagePillWrap}>
+                <Pressable
+                  accessibilityLabel={`${newMessageCount} new messages. Jump to latest.`}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    requestLatestScroll({ animated: true, reason: 'manual' });
+                  }}
+                  style={({ pressed }) => [
+                    styles.newMessagePill,
+                    { backgroundColor: colors.inverse },
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={[styles.newMessagePillText, { color: colors.inverseText }]}>New messages ↓</Text>
+                </Pressable>
+              </Animated.View>
             ) : null}
-            <CommunityComposer
-              channelName={activeChannel?.name ?? 'Community'}
-              editing={editing}
-              emojiOpen={emojiOpen}
-              mentionSuggestions={mentionSuggestions}
-              onBlur={handleComposerBlur}
-              onCancelMode={handleCancelComposerMode}
-              onChange={handleTextChange}
-              onChooseMention={chooseMention}
-              onEmoji={handleInsertEmoji}
-              onPhoto={handlePickPhotoPress}
-              onRemoveImage={handleRemovePendingImage}
-              onSubmit={handleSubmitPress}
-              onToggleEmoji={handleToggleEmoji}
-              pendingImage={pendingImage}
-              replyTo={replyTo}
-              sending={sending}
-              value={text}
-            />
+            <View onLayout={handleComposerLayout} pointerEvents="box-none">
+              <TypingIndicator names={Object.values(typingMembers)} />
+              {messageError && messages.length > 0 ? (
+                <View
+                  style={[
+                    styles.composerErrorPill,
+                    {
+                      backgroundColor: isDark ? 'rgba(20, 20, 19, 0.90)' : 'rgba(248, 246, 241, 0.94)',
+                      borderColor: colors.border,
+                    },
+                  ]}>
+                  <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.composerError, { color: colors.danger }]}>
+                    {messageError}
+                  </Text>
+                </View>
+              ) : null}
+              <CommunityComposer
+                channelName={activeChannel?.name ?? 'Community'}
+                editing={editing}
+                emojiOpen={emojiOpen}
+                mentionSuggestions={mentionSuggestions}
+                onBlur={handleComposerBlur}
+                onCancelMode={handleCancelComposerMode}
+                onChange={handleTextChange}
+                onChooseMention={chooseMention}
+                onEmoji={handleInsertEmoji}
+                onPhoto={handlePickPhotoPress}
+                onRemoveImage={handleRemovePendingImage}
+                onSubmit={handleSubmitPress}
+                onToggleEmoji={handleToggleEmoji}
+                pendingImage={pendingImage}
+                replyTo={replyTo}
+                sending={sending}
+                value={text}
+              />
+            </View>
           </Animated.View>
         </View>
+
+        <Animated.View
+          animatedProps={headerAnimatedProps}
+          renderToHardwareTextureAndroid
+          style={[styles.headerOverlay, { backgroundColor: colors.canvas }, headerCollapseStyle]}>
+          <View
+            onLayout={handleHeaderLayout}
+            style={[styles.header, { borderBottomColor: colors.hairline }]}>
+            <View style={styles.titleRow}>
+              <View style={styles.inboxTitleCluster}>
+                <BackButton onPress={() => router.back()} />
+                <View>
+                  <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>FOREFELT</Text>
+                  <Text style={[styles.title, { color: colors.text }]}>Inbox</Text>
+                </View>
+              </View>
+              <Pressable
+                accessibilityLabel={`Community notifications${notificationUnread ? `, ${notificationUnread} unread` : ''}`}
+                accessibilityRole="button"
+                onPress={() => {
+                  setNotificationsOpen(true);
+                  void markNotificationsRead();
+                }}
+                style={({ pressed }) => [
+                  styles.notificationButton,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  pressed && styles.pressed,
+                ]}>
+                <ForefeltIcon color={colors.text} name={icons.bell} size={20} />
+                {notificationUnread > 0 ? (
+                  <View style={[styles.notificationBadge, { backgroundColor: colors.inverse }]}>
+                    <Text style={[styles.notificationBadgeText, { color: colors.inverseText }]}>
+                      {notificationUnread > 9 ? '9+' : notificationUnread}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
+
+            <ScrollView
+              contentContainerStyle={styles.channelRail}
+              horizontal
+              showsHorizontalScrollIndicator={false}>
+              {channels.map((channel) => {
+                const selected = channel.id === selectedChannelId;
+                return (
+                  <Pressable
+                    accessibilityLabel={`${channel.name}${channel.unreadCount ? `, ${channel.unreadCount} unread` : ''}`}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    key={channel.id}
+                    onPress={() => chooseChannel(channel)}
+                    style={({ pressed }) => [
+                      styles.channelChip,
+                      {
+                        backgroundColor: selected ? colors.inverse : colors.surface,
+                        borderColor: selected ? colors.inverse : colors.border,
+                      },
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text style={[styles.hash, { color: selected ? colors.inverseText : colors.textTertiary }]}>#</Text>
+                    <Text style={[styles.channelChipLabel, { color: selected ? colors.inverseText : colors.text }]}>
+                      {channel.name.replace(' Chat', '')}
+                    </Text>
+                    {channel.unreadCount > 0 ? (
+                      <View style={[
+                        styles.unreadDot,
+                        { backgroundColor: selected ? colors.inverseText : colors.text },
+                      ]} />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {activeChannel ? (
+              <Pressable
+                accessibilityHint="Opens channel details and notification preferences"
+                accessibilityLabel={`${activeChannel.name} details`}
+                accessibilityRole="button"
+                onPress={() => setChannelInfoOpen(true)}
+                style={({ pressed }) => [styles.channelHeader, pressed && styles.headerPressed]}>
+                <View style={styles.channelCopy}>
+                  <Text style={[styles.channelName, { color: colors.text }]}>{activeChannel.name}</Text>
+                  <Text numberOfLines={1} style={[styles.channelDescription, { color: colors.textSecondary }]}>
+                    {activeChannel.description}
+                  </Text>
+                </View>
+                <View style={styles.liveCount}>
+                  <View style={[
+                    styles.liveDot,
+                    { backgroundColor: realtimeConnected ? '#71C497' : colors.textTertiary },
+                  ]} />
+                  <Text style={[styles.liveLabel, { color: colors.textTertiary }]}>
+                    {onlineCount > 0 ? `${onlineCount} online` : `${activeChannel.memberCount} members`}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
+          </View>
+        </Animated.View>
       </Animated.View>
 
       <CommunityImageViewer
@@ -2060,7 +2117,15 @@ function MemberProfileSheet({
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  keyboardFrame: { flex: 1 },
+  keyboardFrame: { flex: 1, overflow: 'hidden' },
+  headerOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 6,
+    overflow: 'hidden',
+  },
   header: { borderBottomWidth: StyleSheet.hairlineWidth, paddingTop: space.sm },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: layout.gutter },
   inboxTitleCluster: { flexDirection: 'row', alignItems: 'center', gap: space.xs, marginLeft: -space.sm },
@@ -2111,7 +2176,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     elevation: 3,
   },
-  newMessagePillWrap: { position: 'absolute', bottom: space.sm, alignSelf: 'center', zIndex: 4 },
+  newMessagePillWrap: { alignSelf: 'center', marginBottom: space.sm, zIndex: 4 },
   newMessagePill: { minHeight: 38, borderRadius: radius.pill, paddingHorizontal: space.lg, alignItems: 'center', justifyContent: 'center' },
   newMessagePillText: { ...type.caption, fontWeight: '700' },
   composerArea: {
