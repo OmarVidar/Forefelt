@@ -10,7 +10,7 @@ iOS & Android · obsidian aesthetic · zero corporate slop · built while losing
 
 <br />
 
-**[Download Android Beta 4.3](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.3-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
+**[Download Android Beta 4.4](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.4-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
 
 </div>
 
@@ -33,16 +33,16 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 ## Grab the APK
 
 > [!IMPORTANT]
-> **[Download Android Beta 4.3 (`v0.1.0-b4.3-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.3-dev)**
+> **[Download Android Beta 4.4 (`v0.1.0-b4.4-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.4-dev)**
 >
-> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Install straight over beta 4.2 (or let the built in updater pull it right inside the app) and keep all your stuff.
+> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Install straight over beta 4.3 (or let the built in updater pull it right inside the app) and keep all your stuff.
 
 | Spec | Details |
 | --- | --- |
-| Build | Android Beta 4.3 (`v0.1.0-b4.3-dev`, build 5, Dec 24, 2026) |
+| Build | Android Beta 4.4 (`v0.1.0-b4.4-dev`, build 6, Dec 24, 2026) |
 | Size | ~184 MiB |
 | Signing | Locked project preview keystore (pinned permanently across builds so Android never beefs with the cert again) |
-| SHA256 | `ceabe0f42857cce8c74fa3f044448de896b44ac4f0ef2a5af4542ad4ce7e3569` |
+| SHA256 | `6e5c39cae4344d740ec3fbdfd5fc4350768432302cbcc9f75bd63c47c274af0f` |
 | iOS | Compile from source as a native dev build. Apple tax and App Store review can wait. |
 
 ## The 5 Tabs
@@ -74,6 +74,7 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 | Dec 23, night | **Beta 4.1:** Nuked the AI rehearsal "Oh" and "Uh" opening stutter so it immediately locks in with a full sentence and your name, fixed Ask keyboard flashing and closing, cleaned Judge into one continuous blur with zero box seams or photo halos, glued Community comments flush to the keyboard, shipped the server controlled in app updater with native signature and downgrade checks (plus squashed the async file move race during verification), unlocked single photo voting in the feed, and tuned buttery list scrolling plus native Android and iOS audio stability. | Told the keyboard and the AI to stop acting shy. Still dropping patch notes from the porcelain throne while my legs go numb. |
 | Dec 24, late night | **Beta 4.2:** Killed Gemini rephrasing on Asks so posts go live word for word as typed or spoken, deleted the extra Ask confirmation screen completely, moved topics below the photos in a clean mature grid, rebuilt My Ask and Judge to look crisp and editorial, added real voter profile pic stacks on takes, made Community posts open straight into Judge on tap, replaced Android modal bottom gaps with flush portal sheets plus working drag down handles, restored the Practice frosted glass composer, fixed voice notes to load and play from the very first tap with local disk caching, lifted the Community header tone slightly, and added email change, account deletion, keyboard aware username editing, and single line auto fitting emails in Profile Settings. | 1am bathroom dev shift went nuclear. Even the little drag bar on comments finally pays rent now. |
 | Dec 24, 2am | **Beta 4.3:** Swapped the chunky black photo shadow slices for silky GPU linear gradients across Community, Judge, and My Ask, stopped My Ask photos from flashing on every 8 second poll with full persistent caching for feeds, chat history, chat images, and voice notes (plus strict per account isolation and instant purge whenever anything gets deleted server side), cured Community Chat floating keyboard drift after background resume, floated the glassy chat bar directly over the messages with zero black rectangle behind it, killed the bottom gap under channel detail and member profile sheets, unified Practice onto real obsidian glass with full screen focus blur that lifts both the writing box and Start practice clear of the keyboard, brought the exact same focus blur plus non tappable count badges to My Ask, and permanently locked the Android release keystore with hardened signature checks so in app updates stay verified forever. | 2am porcelain sprint where we literally ran out of laptop storage mid build and evicted Gradle onto an external T7 SSD. Zero flashing photos, zero keyboard levitation, floating chat pill directly on the timeline, and deleted messages get Thanos snapped out of cache immediately. |
+| Dec 24, 4am | **Beta 4.4:** Glued the Community and Judge comments sheet flush straight onto the top of the keyboard using GPU translateY with native shrink compensation so zero awkward gap appears while typing, fixed Judge external comment previews and My Ask so replies actually thread indented right under their parent instead of cosplaying as standalone takes, moved the Ask photo hold menu onto our edge to edge portal sheet with zero bottom gap and a working swipe bar, and turbocharged Ask camera launch, shutter snap, gallery picking, and photo previews into instant zero delay Territory (cached permissions, portal camera, fast CameraX JPEG capture, zero decode Android gallery copy, instant preview staging, and parallel uploads). | 4am unhinged speedrun where the camera now opens faster than your ex typing a dry "k". Zero bottom sheet gaps left alive anywhere in the app. |
 
 ## Under the hood
 
