@@ -1,7 +1,6 @@
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -9,16 +8,14 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
-  Easing,
   FadeIn,
   LinearTransition,
-  SlideInDown,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BottomSheetOverlay } from '@/components/core/bottom-sheet-overlay';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { ForefeltMaterial } from '@/components/core/forefelt-material';
 import { layout, motion, opacity, radius, space, type } from '@/design/tokens';
@@ -364,7 +361,13 @@ function ComparisonSurface({
             contentFit="cover"
             source={{ uri: source }}
             style={StyleSheet.absoluteFill}
-            transition={reducedMotion ? 0 : motion.duration.fast}
+            transition={
+              reducedMotion
+              || source.startsWith('file://')
+              || source.startsWith('content://')
+                ? 0
+                : motion.duration.fast
+            }
           />
         ) : null}
         <View pointerEvents="none" style={styles.imageVeil} />
@@ -409,97 +412,72 @@ function PhotoActionSheet({
   onRemove?: () => void;
 }) {
   const { colors } = useForefeltTheme();
-  const insets = useSafeAreaInsets();
-  const reducedMotion = useReducedMotion();
   const open = Boolean(item);
   const heading = item?.label ? `${item.label} PHOTO` : 'PHOTO';
 
   return (
-    <Modal
-      animationType="fade"
-      onRequestClose={onClose}
-      statusBarTranslucent
-      transparent
+    <BottomSheetOverlay
+      backdropOpacity={0.54}
+      backgroundColor={colors.elevated}
+      onClose={onClose}
+      portalName="ask-photo-actions"
+      sheetStyle={styles.sheet}
       visible={open}>
-      <View style={styles.sheetRoot}>
+      <View style={[styles.sheetHeader, { borderBottomColor: colors.hairline }]}>
+        {item?.source ? (
+          <Image
+            contentFit="cover"
+            source={{ uri: item.source }}
+            style={[styles.sheetThumb, { borderColor: colors.border }]}
+          />
+        ) : null}
+        <View style={styles.sheetHeaderCopy}>
+          <Text style={[styles.sheetEyebrow, { color: colors.textTertiary }]}>{heading}</Text>
+          <Text style={[styles.sheetTitle, { color: colors.text }]}>Adjust this shot</Text>
+        </View>
         <Pressable
-          accessibilityLabel="Close photo options"
+          accessibilityLabel="Close"
+          accessibilityRole="button"
+          hitSlop={8}
           onPress={onClose}
-          style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]}
-        />
-        <Animated.View
-          entering={
-            reducedMotion
-              ? FadeIn.duration(motion.duration.response)
-              : SlideInDown.duration(240).easing(Easing.out(Easing.cubic))
-          }
-          renderToHardwareTextureAndroid
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.elevated,
-              borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, space.lg) + space.md,
-            },
+          style={({ pressed }) => [
+            styles.sheetClose,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            pressed && styles.sheetPressed,
           ]}>
-          <View style={[styles.sheetGrabber, { backgroundColor: colors.border }]} />
-          <View style={[styles.sheetHeader, { borderBottomColor: colors.hairline }]}>
-            {item?.source ? (
-              <Image
-                contentFit="cover"
-                source={{ uri: item.source }}
-                style={[styles.sheetThumb, { borderColor: colors.border }]}
-              />
-            ) : null}
-            <View style={styles.sheetHeaderCopy}>
-              <Text style={[styles.sheetEyebrow, { color: colors.textTertiary }]}>{heading}</Text>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Adjust this shot</Text>
-            </View>
-            <Pressable
-              accessibilityLabel="Close"
-              accessibilityRole="button"
-              hitSlop={8}
-              onPress={onClose}
-              style={({ pressed }) => [
-                styles.sheetClose,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-                pressed && styles.sheetPressed,
-              ]}>
-              <ForefeltIcon color={colors.textSecondary} name={icons.close} size={16} />
-            </Pressable>
-          </View>
-
-          <View style={styles.sheetActions}>
-            {onRetake ? (
-              <PhotoSheetRow
-                description="Open camera for a fresh shot"
-                icon={icons.camera}
-                label="Retake photo"
-                onPress={onRetake}
-              />
-            ) : null}
-            {onReplace ? (
-              <PhotoSheetRow
-                description="Pick another from your library"
-                icon={icons.photo}
-                label="Choose from Photos"
-                onPress={onReplace}
-              />
-            ) : null}
-            {onRemove ? (
-              <PhotoSheetRow
-                destructive
-                description="Take this photo out of your ask"
-                icon={icons.delete}
-                isLast
-                label="Remove photo"
-                onPress={onRemove}
-              />
-            ) : null}
-          </View>
-        </Animated.View>
+          <ForefeltIcon color={colors.textSecondary} name={icons.close} size={16} />
+        </Pressable>
       </View>
-    </Modal>
+
+      <View style={styles.sheetActions}>
+        {onRetake ? (
+          <PhotoSheetRow
+            description="Open camera for a fresh shot"
+            icon={icons.camera}
+            label="Retake photo"
+            onPress={onRetake}
+          />
+        ) : null}
+        {onReplace ? (
+          <PhotoSheetRow
+            description="Pick another from your library"
+            icon={icons.photo}
+            label="Choose from Photos"
+            onPress={onReplace}
+          />
+        ) : null}
+        {onRemove ? (
+          <PhotoSheetRow
+            destructive
+            description="Take this photo out of your ask"
+            icon={icons.delete}
+            isLast
+            label="Remove photo"
+            onPress={onRemove}
+          />
+        ) : null}
+      </View>
+    </BottomSheetOverlay>
   );
 }
 
@@ -722,23 +700,8 @@ const styles = StyleSheet.create({
     ...type.caption,
     color: 'rgba(255,255,255,0.82)',
   },
-  sheetRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
   sheet: {
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: layout.gutter,
-    paddingTop: space.sm,
-  },
-  sheetGrabber: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: space.lg,
   },
   sheetHeader: {
     flexDirection: 'row',

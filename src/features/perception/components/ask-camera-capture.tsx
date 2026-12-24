@@ -1,11 +1,19 @@
 import { CameraView, type CameraCapturedPicture, type CameraType, type FlashMode } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
-import { useRef, useState } from 'react';
-import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  FadeIn,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
 import { opacity, radius, space, type } from '@/design/tokens';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { selectionHaptic } from '@/lib/haptics';
 
 type Props = {
@@ -16,32 +24,63 @@ type Props = {
 
 export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const camera = useRef<CameraView>(null);
+  const capturingRef = useRef(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState<FlashMode>('off');
   const [screenFlashActive, setScreenFlashActive] = useState(false);
+  const shutterBlink = useSharedValue(0);
 
   const flashEnabled = flash !== 'off';
   const torchEnabled = facing === 'back' && flashEnabled && cameraReady && !cameraError;
   const flashAvailable = cameraReady && !cameraError;
 
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onCancel();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onCancel]);
+
+  const shutterBlinkStyle = useAnimatedStyle(() => ({
+    opacity: shutterBlink.value,
+  }));
+
   const capture = async () => {
-    if (capturing || !cameraReady || cameraError) return;
+    if (capturingRef.current || !cameraReady || cameraError) return;
+    capturingRef.current = true;
     setCapturing(true);
+    selectionHaptic();
+
+    if (!reducedMotion) {
+      shutterBlink.set(
+        withSequence(
+          withTiming(0.28, { duration: 40 }),
+          withTiming(0, { duration: 90 }),
+        ),
+      );
+    }
+
     const useFrontScreenFlash = facing === 'front' && flashEnabled;
     try {
       if (useFrontScreenFlash) {
         setScreenFlashActive(true);
-        await new Promise((resolve) => setTimeout(resolve, 120));
+        await new Promise((resolve) => setTimeout(resolve, 75));
       }
+      // skipProcessing: true writes CameraX/AVCapture's hardware-encoded JPEG
+      // directly to cache (~15ms) instead of doing a multi-second CPU Bitmap
+      // decode + re-encode. EXIF orientation & downscaling are normalized off
+      // the UI path in media.ts while the preview displays instantaneously.
       const photo = await camera.current?.takePictureAsync({
-        quality: 0.92,
+        quality: 0.86,
         imageType: 'jpg',
         shutterSound: false,
-        skipProcessing: false,
+        skipProcessing: true,
       });
       if (photo) onCapture(photo);
     } catch {
@@ -50,6 +89,7 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
       if (useFrontScreenFlash) {
         setScreenFlashActive(false);
       }
+      capturingRef.current = false;
       setCapturing(false);
     }
   };
@@ -71,7 +111,9 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
   };
 
   return (
-    <View style={styles.root}>
+    <Animated.View
+      entering={reducedMotion ? undefined : FadeIn.duration(95)}
+      style={styles.root}>
       <StatusBar style="light" />
       <CameraView
         ref={camera}
@@ -90,6 +132,10 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
         style={StyleSheet.absoluteFill}
       />
       <View pointerEvents="none" style={styles.shade} />
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.shutterFlashOverlay, shutterBlinkStyle]}
+      />
       {screenFlashActive ? (
         <View pointerEvents="none" style={styles.screenFlashOverlay} />
       ) : null}
@@ -138,7 +184,7 @@ export function AskCameraCapture({ onCancel, onCapture, onPhotos }: Props) {
           <Text accessibilityLiveRegion="polite" style={styles.errorText}>{cameraError}</Text>
         </View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -192,6 +238,15 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: 'rgba(0,0,0,0.12)',
+  },
+  shutterFlashOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#FFFFFF',
+    zIndex: 14,
   },
   screenFlashOverlay: {
     position: 'absolute',

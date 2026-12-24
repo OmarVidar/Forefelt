@@ -5,7 +5,6 @@ import {
   Alert,
   Keyboard,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -31,12 +30,12 @@ import ForefeltSpeech from '../../../modules/forefelt-speech';
 import { FocusBlurBackdrop } from '@/components/core/focus-blur-backdrop';
 import { ForefeltHeader } from '@/components/core/forefelt-header';
 import { ForefeltIcon, icons } from '@/components/core/forefelt-icon';
+import { ForefeltPortal } from '@/components/core/forefelt-portal';
 import { Screen } from '@/components/core/screen';
-import { fonts, layout, motion, opacity, radius, space, type } from '@/design/tokens';
+import { fonts, layout, opacity, radius, space, type } from '@/design/tokens';
 import { useForefeltTheme } from '@/design/theme-provider';
 import { useEntrySession } from '@/features/auth/entry-session-provider';
 import { AskCameraCapture } from '@/features/perception/components/ask-camera-capture';
-import { ForefeltApertureTransition } from '@/features/perception/components/forefelt-aperture-transition';
 import {
   PerceptionComposer,
   type PerceptionComposerHandle,
@@ -44,7 +43,8 @@ import {
 import { PerceptionMediaGrid } from '@/features/perception/components/perception-media-grid';
 import {
   applyStableMediaOptions,
-  createLocalPerceptionMedia,
+  discardStagedPerceptionMedia,
+  stageLocalPerceptionMedia,
   type SourceImage,
 } from '@/features/perception/media';
 import type {
@@ -66,12 +66,6 @@ import { Reveal } from '@/motion/reveal';
 import { analytics } from '@/services/analytics';
 import { ForefeltApiError } from '@/services/forefelt-http';
 
-type ApertureIntent =
-  | { type: 'open-camera' }
-  | { type: 'capture'; photo: CameraCapturedPicture }
-  | { type: 'cancel-camera' }
-  | { type: 'open-photos'; replaceIndex: number | null };
-
 export default function HomeScreen() {
   const { colors, isDark } = useForefeltTheme();
   const { width, height } = useWindowDimensions();
@@ -86,7 +80,6 @@ export default function HomeScreen() {
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [asksSummary, setAsksSummary] = useState<MyAsksSummary | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [apertureActive, setApertureActive] = useState(false);
   const [replaceMediaIndex, setReplaceMediaIndex] = useState<number | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -98,7 +91,7 @@ export default function HomeScreen() {
   const seenLaunchCountRef = useRef(launchCount);
   const pickingPhotosRef = useRef(false);
   const cameraOpeningRef = useRef(false);
-  const apertureIntentRef = useRef<ApertureIntent | null>(null);
+  const cameraGrantedRef = useRef(false);
   const navigationPendingRef = useRef(false);
   const reducedMotion = useReducedMotion();
   const keyboard = useReanimatedKeyboardAnimation();
@@ -174,6 +167,12 @@ export default function HomeScreen() {
       setScreenActive(true);
       navigationPendingRef.current = false;
       setVoiceNote((current) => (current && !localVoiceNoteExists(current.uri) ? null : current));
+      // Pre-warm cached camera permission so tapping Show people opens synchronously on Frame 0.
+      void Camera.getCameraPermissionsAsync()
+        .then((perm) => {
+          if (active) cameraGrantedRef.current = perm.granted;
+        })
+        .catch(() => undefined);
       if (status === 'authenticated') {
         void fetchMyAsksSummary().then((summary) => {
           if (active && summary) setAsksSummary(summary);
@@ -273,49 +272,56 @@ export default function HomeScreen() {
     );
   };
 
-  const addPreparedMedia = async (source: SourceImage, replaceIndex: number | null) => {
-    try {
-      const nextItem = await createLocalPerceptionMedia(source);
-      setMedia((current) => {
-        const next = [...current];
-        if (replaceIndex !== null) {
-          next[replaceIndex] = nextItem;
-          return applyStableMediaOptions(next.slice(0, 2));
-        }
-        return applyStableMediaOptions([...next, nextItem].slice(0, 2));
-      });
-      transitionHaptic();
-      return true;
-    } catch {
-      Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
-      return false;
-    }
+  const stagePreparedPhotos = (sources: SourceImage[], replaceIndex: number | null) => {
+    if (sources.length === 0) return;
+    const stagedItems = sources.map((source) => stageLocalPerceptionMedia(source));
+    setMedia((current) => {
+      const next = [...current];
+      if (replaceIndex !== null) {
+        stagedItems.forEach((item, offset) => {
+          const slot = replaceIndex + offset;
+          if (slot >= 2) return;
+          const previous = next[slot];
+          if (previous) discardStagedPerceptionMedia(previous.localId);
+          next[slot] = item;
+        });
+        return applyStableMediaOptions(next.slice(0, 2));
+      }
+      return applyStableMediaOptions([...next, ...stagedItems].slice(0, 2));
+    });
+    transitionHaptic();
   };
 
   const openCamera = async (replaceIndex: number | null = null) => {
-    if (cameraOpeningRef.current || apertureActive) return;
+    if (cameraOpeningRef.current || cameraOpen) return;
     cameraOpeningRef.current = true;
-    Keyboard.dismiss();
+    if (Keyboard.isVisible()) Keyboard.dismiss();
     composerRef.current?.cancelActiveRecording();
     composerRef.current?.blur();
     void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
     handleComposerFocusChange(false);
     transitionHaptic();
+
+    // Fast path: permission already verified on focus -> open camera synchronously
+    // on the same frame with zero async permission bridge roundtrip.
+    if (cameraGrantedRef.current) {
+      setReplaceMediaIndex(replaceIndex);
+      setCameraOpen(true);
+      cameraOpeningRef.current = false;
+      return;
+    }
+
     try {
       const permission = await Camera.requestCameraPermissionsAsync();
+      cameraGrantedRef.current = permission.granted;
       if (!permission.granted) {
         cameraOpeningRef.current = false;
         showPermissionDenied('camera', permission.canAskAgain);
         return;
       }
       setReplaceMediaIndex(replaceIndex);
-      if (Platform.OS === 'android') {
-        setCameraOpen(true);
-        cameraOpeningRef.current = false;
-        return;
-      }
-      apertureIntentRef.current = { type: 'open-camera' };
-      setApertureActive(true);
+      setCameraOpen(true);
+      cameraOpeningRef.current = false;
     } catch {
       cameraOpeningRef.current = false;
       Alert.alert('Couldn’t open the camera', 'Try again or keep asking with text.');
@@ -324,23 +330,28 @@ export default function HomeScreen() {
 
   const pickPhotos = async (replaceIndex: number | null = null, fromCamera = false) => {
     if (pickingPhotosRef.current) return;
-    Keyboard.dismiss();
-    composerRef.current?.cancelActiveRecording();
-    composerRef.current?.blur();
-    void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
-    handleComposerFocusChange(false);
+    const remainingSlots = replaceIndex === null ? Math.max(0, 2 - media.length) : 1;
+    if (remainingSlots < 1) return;
+
     pickingPhotosRef.current = true;
     if (!fromCamera) transitionHaptic();
+    if (Keyboard.isVisible()) Keyboard.dismiss();
+    composerRef.current?.cancelActiveRecording();
+    composerRef.current?.blur();
+    handleComposerFocusChange(false);
+    void ForefeltSpeech.stopVoiceNotePlaybackAsync().catch(() => undefined);
+
     try {
-      const remainingSlots = replaceIndex === null ? Math.max(0, 2 - media.length) : 1;
-      if (remainingSlots < 1) return;
+      // quality: 1 enables Android's RawImageExporter fast-path (zero Bitmap
+      // decode/re-encode inside expo-image-picker). Resize + JPEG compression
+      // run immediately off the critical path via stageLocalPerceptionMedia.
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsMultipleSelection: remainingSlots > 1,
         selectionLimit: remainingSlots,
         preferredAssetRepresentationMode:
           ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-        quality: 0.92,
+        quality: 1,
       });
       if (result.canceled) return;
       const assets = Array.isArray(result.assets)
@@ -349,22 +360,15 @@ export default function HomeScreen() {
             .slice(0, remainingSlots)
         : [];
       if (assets.length === 0) return;
-      let preparedCount = 0;
-      for (const [offset, asset] of assets.entries()) {
-        if (!asset.uri) continue;
-        preparedCount += 1;
-        await addPreparedMedia(
-          {
-            uri: asset.uri,
-            width: Number.isFinite(asset.width) && asset.width > 0 ? asset.width : 1,
-            height: Number.isFinite(asset.height) && asset.height > 0 ? asset.height : 1,
-          },
-          replaceIndex === null ? null : replaceIndex + offset,
-        );
-      }
-      if (preparedCount === 0) {
-        Alert.alert('Couldn’t use that photo', 'Try another photo or keep asking with text.');
-      }
+
+      stagePreparedPhotos(
+        assets.map((asset) => ({
+          uri: asset.uri,
+          width: Number.isFinite(asset.width) && asset.width > 0 ? asset.width : 1,
+          height: Number.isFinite(asset.height) && asset.height > 0 ? asset.height : 1,
+        })),
+        replaceIndex,
+      );
     } catch {
       const permission = await ImagePicker.getMediaLibraryPermissionsAsync(false).catch(() => null);
       if (permission && !permission.granted && permission.accessPrivileges === 'none') {
@@ -378,64 +382,32 @@ export default function HomeScreen() {
   };
 
   const removeMedia = (index: number) => {
-    setMedia((current) =>
-      applyStableMediaOptions(current.filter((_, itemIndex) => itemIndex !== index)),
-    );
+    setMedia((current) => {
+      const removed = current[index];
+      if (removed) discardStagedPerceptionMedia(removed.localId);
+      return applyStableMediaOptions(current.filter((_, itemIndex) => itemIndex !== index));
+    });
   };
 
-  const beginAperture = (intent: ApertureIntent) => {
-    apertureIntentRef.current = intent;
-    setApertureActive(true);
-  };
-
-  const closeAndroidCamera = () => {
+  const closeCamera = () => {
     setCameraOpen(false);
     setReplaceMediaIndex(null);
     cameraOpeningRef.current = false;
   };
 
-  const captureAndroidPhoto = async (photo: CameraCapturedPicture) => {
+  const handleCameraCapture = (photo: CameraCapturedPicture) => {
     const index = replaceMediaIndex;
-    closeAndroidCamera();
-    await addPreparedMedia({ uri: photo.uri, width: photo.width, height: photo.height }, index);
+    closeCamera();
+    stagePreparedPhotos(
+      [{ uri: photo.uri, width: photo.width, height: photo.height }],
+      index,
+    );
   };
 
-  const openAndroidPhotos = async () => {
+  const handleCameraOpenPhotos = () => {
     const index = replaceMediaIndex;
-    closeAndroidCamera();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    await pickPhotos(index, true);
-  };
-
-  const handleApertureCovered = async () => {
-    const intent = apertureIntentRef.current;
-    apertureIntentRef.current = null;
-    if (!intent) {
-      setApertureActive(false);
-      return;
-    }
-
-    if (intent.type === 'open-camera') {
-      setCameraOpen(true);
-      cameraOpeningRef.current = false;
-      requestAnimationFrame(() => setApertureActive(false));
-      return;
-    }
-
-    const index = replaceMediaIndex;
-    setCameraOpen(false);
-    setReplaceMediaIndex(null);
-
-    if (intent.type === 'capture') {
-      await addPreparedMedia(
-        { uri: intent.photo.uri, width: intent.photo.width, height: intent.photo.height },
-        index,
-      );
-    } else if (intent.type === 'open-photos') {
-      await pickPhotos(intent.replaceIndex, true);
-    }
-
-    setApertureActive(false);
+    closeCamera();
+    void pickPhotos(index, true);
   };
 
   return (
@@ -502,7 +474,7 @@ export default function HomeScreen() {
 
               {mediaMode ? (
                 <Animated.View
-                  entering={reducedMotion ? undefined : FadeIn.duration(motion.duration.standard)}
+                  entering={reducedMotion ? undefined : FadeIn.duration(80)}
                   style={styles.mediaStage}>
                   <PerceptionMediaGrid
                     items={media.map((item) => ({
@@ -711,36 +683,14 @@ export default function HomeScreen() {
       </Animated.View>
 
       {cameraOpen ? (
-        Platform.OS === 'android' ? (
-          <Modal
-            animationType="fade"
-            hardwareAccelerated
-            navigationBarTranslucent
-            onRequestClose={closeAndroidCamera}
-            presentationStyle="fullScreen"
-            statusBarTranslucent
-            visible>
-            <View style={styles.cameraModal}>
-              <AskCameraCapture
-                onCancel={closeAndroidCamera}
-                onCapture={(photo) => void captureAndroidPhoto(photo)}
-                onPhotos={() => void openAndroidPhotos()}
-              />
-            </View>
-          </Modal>
-        ) : (
+        <ForefeltPortal name="ask-camera">
           <AskCameraCapture
-            onCancel={() => beginAperture({ type: 'cancel-camera' })}
-            onCapture={(photo) => beginAperture({ type: 'capture', photo })}
-            onPhotos={() => beginAperture({ type: 'open-photos', replaceIndex: replaceMediaIndex })}
+            onCancel={closeCamera}
+            onCapture={handleCameraCapture}
+            onPhotos={handleCameraOpenPhotos}
           />
-        )
+        </ForefeltPortal>
       ) : null}
-
-      <ForefeltApertureTransition
-        active={apertureActive}
-        onCovered={() => void handleApertureCovered()}
-      />
     </View>
   );
 }
@@ -748,7 +698,6 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   background: { flex: 1 },
-  cameraModal: { flex: 1, backgroundColor: '#000000' },
   homeContent: { flex: 1 },
   scrollContent: {
     flexGrow: 1,
