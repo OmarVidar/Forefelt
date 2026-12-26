@@ -4,13 +4,15 @@
 
 # Forefelt
 
-**stop fumbling your life in the notes app. let strangers judge you first and let an AI cook you on a fake phone call.**
+**Decide with real people. Show up ready.**
 
-iOS & Android · obsidian aesthetic · zero corporate slop · built while losing sleep
+stop fumbling your life in the notes app. let strangers judge you first, lock in private quantum safe DMs, and let an AI cook you on a fake phone call.
+
+iOS & Android · obsidian aesthetic · post quantum encrypted DMs · zero corporate slop · built while losing sleep
 
 <br />
 
-**[Download Android Beta 4.5](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.5-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
+**[Download Android Beta 5](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b5-dev)** &nbsp;·&nbsp; **[What even is this](#what-even-is-this)** &nbsp;·&nbsp; **[The 5 Tabs](#the-5-tabs)** &nbsp;·&nbsp; **[The Lore](#the-lore)** &nbsp;·&nbsp; **[Run It Locally](#run-it-locally)**
 
 </div>
 
@@ -25,36 +27,37 @@ your group chat is either asleep, lying to protect your feelings, or typing `lma
 **Forefelt** fixes that.
 
 1. **Drop the receipts** on real humans and get brutally honest photo takes and voice notes before you actually send the text, wear the fit, or ruin your weekend.
-2. **Call the AI** and practice the hard convo out loud like a real phone call where it actually speaks first, says your name, and tests your composure before you step into the real thing.
-3. **Come back after** and log whether you cooked or got folded.
+2. **Slide into Inbox & Encrypted DMs** to talk in `#General` or start private one to one conversations shielded by real Rust OpenMLS post quantum cryptography, encrypted photos, Telegram style hold and slide up to lock voice notes, both sides screenshot blocking, and delete for both sides.
+3. **Call the AI** and practice the hard convo out loud like a real phone call where it actually speaks first, says your name, and tests your composure before you step into the real thing.
+4. **Come back after** and log whether you cooked or got folded.
 
-No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real photos, human voices, and mild emotional damage prevention.
+No weird productivity graphs. No LinkedIn hustle quotes. No ad trackers. Just dark mode, real photos, human voices, quantum proof private chats, and mild emotional damage prevention.
 
 ## Grab the APK
 
 > [!IMPORTANT]
-> **[Download Android Beta 4.5 (`v0.1.0-b4.5-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b4.5-dev)**
+> **[Download Android Beta 5 (`v0.1.0-b5-dev`)](https://github.com/OmarVidar/Forefelt/releases/tag/v0.1.0-b5-dev)**
 >
-> Standalone signed APK with the whole JS bundle stuffed inside. Runs on Android 7.0 (API 24) and newer. Moving off the old debug preview key onto Forefelt's dedicated 4096 bit release key: uninstall any older beta once before installing Beta 4.5, and after that built in updates install automatically forever on this key.
+> Standalone R8 shrunk signed APK with the whole JS bundle, native Rust OpenMLS cryptography, 3,793 offline Apple emoji glyphs, and live Firebase Cloud Messaging baked right inside. Runs on Android 7.0 (API 24) and newer. Signed on Forefelt's permanent 4096 bit release key so Beta 4.5 and Beta 4.6 installs upgrade directly inside the app (or via the GitHub button in the updater) with zero reinstalls.
 
 | Spec | Details |
 | --- | --- |
-| Build | Android Beta 4.5 (`v0.1.0-b4.5-dev`, build 8, Dec 24, 2026) |
-| Size | ~184 MiB |
-| Signing | Dedicated 4096 bit Forefelt release keystore (`CN=Forefelt`, v2 and v3 signed, HTTPS only, zero debug key or unused overlay permissions) |
+| Build | Android Beta 5 (`v0.1.0-b5-dev`, build 10, Dec 26, 2026) |
+| Size | ~191 MiB |
+| Signing | Dedicated 4096 bit Forefelt release keystore (`CN=Forefelt`, v2 and v3 signed, R8 minified, 16 KB aligned, backups off, HTTPS only, zero debug key or unused permissions) |
 | Cert SHA256 | `ec9fb265a8593db507ab2409eedf23734d29a2b3c59882563a04b68a82cb0904` |
-| SHA256 | `43d0c03a256194005d93c711698a86131d22986fd4c232089341a7a0afdec509` |
-| iOS | Compile from source as a native dev build. Apple tax and App Store review can wait. |
+| SHA256 | `ca2b369844e7ed03f4f7ad2644c671bc5f454fce5d552e53dff5b1d5029949bb` |
+| iOS | Compile from source as a native dev build (includes full OpenMLS `.xcframework` and APNs push wiring). Apple tax and App Store review can wait. |
 
 ## The 5 Tabs
 
 | Tab | Position | What happens in here |
 | --- | --- | --- |
-| **Community** | 1 | Your new doomscroll home. Flip between **For you** and **Following**, browse image led **Topic cards**, stalk real posts with photos and voice notes, drop likes, argue politely in written or voice comments, and pop into **Inbox** whenever you want the live chat lounge and notifications. |
+| **Community** | 1 | Your new doomscroll home. Swipe smoothly left and right between **For you** and **Following**, browse image led **Topic cards**, stalk real posts with photos and voice notes, drop likes, swipe down anywhere on the comments sheet to close it, and hop straight into **Inbox** (front and center in the header) for `#General` and **post quantum encrypted DMs** with username search, encrypted photos, Telegram style voice notes, screenshot locks, reactions, swipe to reply, and WhatsApp style focus menus. |
 | **Judge** | 2 | Zero corny poll buttons. You literally just tap the photo that hits harder, watch clean translucent percentages slide onto the pics, and leave a text or voice take telling the author the truth their friends were too scared to say. |
-| **Ask** | Center (`+`) | Giant warm ivory plus button sitting right in the middle like a main character. Type your dilemma, fire off silent camera shots with real working flash or jump straight into Compare mode, drop a native voice note with live waveforms, set your topic and privacy, and inspect, pause, resume, or nuke your own Asks whenever you panic. |
+| **Ask** | Center (`+`) | Giant warm ivory plus button sitting right in the middle like a main character. Type your dilemma, fire off instant silent camera shots with working flash or jump straight into Compare mode, drop a native voice note with live waveforms, set your topic and privacy, and inspect, pause, resume, or nuke your own Asks whenever you panic. |
 | **Practice** | 4 | Your private panic room (locked private by default, never leaks to the feed). Type or speak what you are walking into, start a live AI voice call where it locks in first using your actual name (speaker on by default, cellphone audio crunch, screen sleeps on your ear, and popout background mode so you can keep talking while leaving the screen), prep your game plan, and debrief afterward. Visual rehearsal is currently iOS only. |
-| **You** | 5 | Actual social profile instead of a boring settings drawer. Avatar, display name, unique handle, asks, takes, followers, following, and your credit stash (fresh signups spawn with **1,000 free credits** immediately), plus public user profiles and a clean **Settings** screen for account, look, and privacy. |
+| **You** | 5 | Actual social profile instead of a boring settings drawer. Avatar, display name, unique handle, asks, takes, swipeable followers and following tabs, direct **Message** button on other profiles, and your credit stash (fresh signups spawn with **1,000 free credits** immediately), plus a clean **Settings** screen for account, look, and privacy. |
 
 ## The Lore
 
@@ -77,30 +80,34 @@ No weird productivity graphs. No LinkedIn hustle quotes. Just dark mode, real ph
 | Dec 24, 2am | **Beta 4.3:** Swapped the chunky black photo shadow slices for silky GPU linear gradients across Community, Judge, and My Ask, stopped My Ask photos from flashing on every 8 second poll with full persistent caching for feeds, chat history, chat images, and voice notes (plus strict per account isolation and instant purge whenever anything gets deleted server side), cured Community Chat floating keyboard drift after background resume, floated the glassy chat bar directly over the messages with zero black rectangle behind it, killed the bottom gap under channel detail and member profile sheets, unified Practice onto real obsidian glass with full screen focus blur that lifts both the writing box and Start practice clear of the keyboard, brought the exact same focus blur plus non tappable count badges to My Ask, and permanently locked the Android release keystore with hardened signature checks so in app updates stay verified forever. | 2am porcelain sprint where we literally ran out of laptop storage mid build and evicted Gradle onto an external T7 SSD. Zero flashing photos, zero keyboard levitation, floating chat pill directly on the timeline, and deleted messages get Thanos snapped out of cache immediately. |
 | Dec 24, morning | **Beta 4.4:** Glued the Community and Judge comments sheet flush straight onto the top of the keyboard using GPU translateY with native shrink compensation so zero awkward gap appears while typing, fixed Judge external comment previews and My Ask so replies actually thread indented right under their parent instead of cosplaying as standalone takes, moved the Ask photo hold menu onto our edge to edge portal sheet with zero bottom gap and a working swipe bar, turbocharged Ask camera launch, shutter snap, gallery picking, and photo previews into instant zero delay territory (plus killed Expo Camera's native Android white flashbang that stuck the screen pure white on the second shot), and brought back the exact GPU accelerated Community Chat header slide up animation when typing with zero blur lag, zero JS rerender spam, and zero keyboard drift. | 11am sanity check after our 4am unhinged speedrun where the camera now opens faster than your ex typing a dry "k", never flashbangs your retinas white on shot two, and the chat header glides out of the way on pure GPU grease. |
 | Dec 24, afternoon | **Beta 4.5:** Shipped optional email skipping during account signup so new people can tap Skip for now on the email step and instantly get a full Forefelt account with their unique handle, 1,000 starter credits, and access to every tab without waiting for inbox codes, backed by a rate limited Worker boundary that strips bootstrap credentials so auth stays clean, plus an Add email flow with inline 6 digit verification in Profile Settings, a protective sign out heads up so nobody accidentally locks themselves out, and a full security upgrade onto a dedicated 4096 bit Forefelt release keystore (v2 and v3 signed, HTTPS only, with unused overlay and external write permissions stripped from release builds). | Afternoon porcelain shift because making strangers dig through Gmail just to try an app in 2026 is a crime against humanity, plus we evicted the old Android Debug cert so VirusTotal stops throwing tantrums. Tap Skip for now and walk straight into the chaos. |
+| Dec 26, 2am | **Beta 4.6:** Evicted guest mode across onboarding, deep links, and backend APIs while safely migrating drafts and practice history for older guest installs on sign in, locked every sensitive action behind durable server quotas, duplicate protection, incident pause switches, instant account bans with GoTrue session revocation, channel scoped update enforcement, and audit logs, turned on R8 shrinking and resource optimization (shedding 20 MiB off the APK) with disabled backups, cleartext blocked, fail closed updater signature checks, and Google Play Integrity monitoring, moved Add email onto its own zero flash 6 digit screen matching signup with a real Cancel pending verification control, squashed a portal rerender loop on bottom sheets, and armored permanent account deletion with full Storage cleanup. | 2am security bunker arc on the porcelain throne. Guest freeloaders got bounced at the door, the APK went on a 20 MiB cut with R8, Add email stopped jumping around like it drank four Monsters, and Delete account actually vaporizes everything cleanly now. |
+| Dec 26, afternoon | **Beta 5:** Simplified Inbox down to `#General` plus real **post quantum encrypted private DMs** powered by a native Rust OpenMLS engine (`ML-KEM 768` + `X25519` hybrid key exchange, `ML-DSA 44` identity signatures, `ChaCha20 Poly1305`, Android Keystore & iOS Keychain vaults, and reversible safety code verification), added username search for new DMs, AES 256 GCM encrypted DM photos, **Telegram style hold and slide up to lock encrypted voice notes** (with pause to listen review and keyboard staying glued open while recording), **both sides screenshot blocking** via a dedicated Eye toggle (only the person who enabled it can disable it, with a small centered in chat notice on both devices), **delete for both sides** with instant cloud and local cache scrubbing, DM emoji reactions, WhatsApp style focus menus with scaled uncropped image previews, swipe right to reply (without dragging day dividers and reopening the keyboard every single time), a native offline **Signal style Apple emoji codepoint trie** rendering all 3,793 Apple emojis across every Android Text and TextInput, live **FCM + APNs cloud push notifications** with the Forefelt icon and sender profile pics, swipeable Community & Follow tabs, fixed back navigation and profile routing, a GitHub download option right inside the in app updater, device level rate limits and bans, unified moderation reports routed to `omarvidar@pm.me`, and a refreshed Privacy Policy and tagline (`Decide with real people. Show up ready.`). | Full blown 14 hour cryptographic bathroom fever dream. We literally compiled post quantum Rust into Android and iOS, evicted Samsung's goofy emojis off the premises forever, built Telegram voice recording and WhatsApp long press menus from scratch, and still remembered to keep the keyboard open when you tap the mic. |
 
 ## Under the hood
 
 | Piece | What is actually holding it together |
 | --- | --- |
-| Mobile app | Expo SDK 57, React Native, Expo Router, TypeScript, Inter Tight |
-| Native UI & audio | Reanimated, custom 5 tab bar, native Android & iOS speech module, live voice note metering, cellphone call DSP, Android foreground call service |
-| Auth & social | Supabase Auth, Postgres, Realtime, Storage |
+| Mobile app | Expo SDK 57, React Native 0.86 (Fabric + Hermes), Expo Router, TypeScript, Inter Tight |
+| Post quantum E2EE | Custom native Rust `forefelt-e2ee` module (`OpenMLS` with `ML-KEM 768` + `X25519`, `ML-DSA 44`, `ChaCha20 Poly1305`), AES 256 GCM encrypted media blobs, Android Keystore & iOS Keychain local vaults, native screenshot blocking |
+| Native UI, emoji & audio | Reanimated, RNGH swipe and voice gestures, custom native Android Apple Emoji codepoint trie (3,793 offline WebP glyphs), custom 5 tab bar, native Android & iOS speech module, live voice note metering, cellphone call DSP, Android foreground call service |
+| Push & safety | Custom native `forefelt-notifications` module (FCM data pushes + APNs, Forefelt monochrome icon + circular sender avatars), device level rate limits and bans, Play Integrity verification, unified moderation report emails via Resend |
+| Auth & social | Supabase Auth, Postgres (strict RLS), Private Realtime channels, Private encrypted media Storage |
 | Trusted API | Cloudflare Workers, Zod, Gemini Live, AI orchestration |
 | Visual rehearsal | LiveKit, Beyond Presence |
 
 ## Run It Locally
 
-You will need **Node.js 22.19+**, Android Studio / SDK with a matching JDK for Android, or Xcode + CocoaPods on macOS for iOS. Both native `android/` and `ios/` folders live right here in the repo.
+You will need **Node.js 22.19+**, Android Studio / SDK with a matching JDK for Android, or Xcode + CocoaPods on macOS for iOS. Both native `android/` and `ios/` folders live right here in the repo, and prebuilt Rust OpenMLS binaries are bundled in `modules/forefelt-e2ee/` so you can compile immediately without installing a Rust toolchain (or rebuild them from source with `modules/forefelt-e2ee/scripts/build-native.sh`).
 
 ```sh
 npm ci
 cp .env.example .env.local
 ```
 
-Stuff your own public client config into `.env.local`. Extra login providers stay hidden until wired up. Add `forefelt://auth/callback` as your Supabase redirect and flip on whichever `EXPO_PUBLIC_AUTH_*_ENABLED` flags you actually want. Email auth runs verification codes out of the box.
+Stuff your own public client config into `.env.local`. Extra login providers stay hidden until wired up. Add `forefelt://auth/callback` as your Supabase redirect and flip on whichever `EXPO_PUBLIC_AUTH_*_ENABLED` flags you actually want. Email auth runs verification codes out of the box, and users can also skip adding an email during signup and bind one later in Settings.
 
 > [!NOTE]
-> Keep install scripts enabled when running `npm ci` because they patch a tiny Expo Router 57 query string quirk automatically. On Android, set `FOREFELT_ANDROID_NATIVE_STAGING` to offload build artifacts onto an external drive (if your T7 drive layout is already mounted, Gradle detects it automatically).
+> Keep install scripts enabled when running `npm ci` because they patch a tiny Expo Router 57 query string quirk automatically. On Android, set `FOREFELT_ANDROID_NATIVE_STAGING` to offload build artifacts onto an external drive (if your T7 drive layout is already mounted, Gradle detects it automatically). To enable Firebase Cloud Messaging on Android builds, place your Firebase `google-services.json` at `android/app/google-services.json` (gitignored).
 
 ```sh
 # boot Android dev client
@@ -130,13 +137,15 @@ npx supabase link --project-ref YOUR_PROJECT_REF
 npx supabase db push
 ```
 
-This creates accounts, decision flows, the social feed, likes, follows, comments, voice note storage, Ask management RPCs, Community realtime rooms, unique handles, signup credits, and avatar storage. Community rooms use private authenticated Realtime topics, and avatars live in a public bucket with owner only write locks.
+This creates accounts, decision flows, the social feed, likes, follows, comments, voice note storage, Ask management RPCs, `#General` realtime room, post quantum encrypted DM tables and opaque `.enc` media bucket, push token registration, device bans and rate limits, moderation reports, unique handles, signup credits, and avatar storage.
 
 </details>
 
 ## Privacy & Security (don't be weird)
 
-The mobile app only touches public client keys. Every sensitive move runs through server side checks, while permanent AI keys, privileged database creds, and session signing secrets stay locked inside the trusted backend. Local env files, signing keys, crash logs, and APK binaries stay ignored by Git.
+The mobile app only touches public client keys. Every sensitive move runs through server side checks, while permanent AI keys, privileged database creds, push service accounts, and session signing secrets stay locked inside the trusted backend. Local env files, Firebase client configs, signing keys, crash logs, and APK binaries stay ignored by Git.
+
+Private DMs are post quantum end to end encrypted on your device using OpenMLS (`ML-KEM 768` + `X25519` + `ML-DSA 44`) and AES 256 GCM encrypted media blobs. Plaintext messages, photos, voice notes, reactions, replies, and private keys never touch Supabase, Realtime broadcasts, push notifications, or moderation report emails. Forefelt runs zero third party ad or analytics SDKs.
 
 Read [SECURITY.md](SECURITY.md) for responsible disclosure and beta rules. Reading the source does not give you a license to clone the app, steal the brand, or resell bundled assets. Third party packages keep their own licenses. The name frequency seed comes from the US Social Security Administration (only the 1980 to 2025 raw name dataset and generated seed CSV are tracked; the Cloudflare Worker stays decoupled with its own manifest and zero mobile SDK baggage).
 
