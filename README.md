@@ -46,7 +46,7 @@ No weird productivity graphs. No LinkedIn hustle quotes. No ad trackers. Just da
 | Size | ~191 MiB |
 | Signing | Dedicated 4096 bit Forefelt release keystore (`CN=Forefelt`, v2 and v3 signed, R8 minified, 16 KB aligned, backups off, HTTPS only, zero debug key or unused permissions) |
 | Cert SHA256 | `ec9fb265a8593db507ab2409eedf23734d29a2b3c59882563a04b68a82cb0904` |
-| SHA256 | `60bd81ea615bc51f8d615fe48858f4af23c53f0bc8c7f603ab454f0312b41ccf` |
+| SHA256 | `f92725057efbaa9a48a5f9d442af15e477a6ec61b6d7d643e1b327361e6ee75d` |
 | iOS | Compile from source as a native dev build (includes full OpenMLS `.xcframework` and APNs push wiring). Apple tax and App Store review can wait. |
 
 ## The 5 Tabs
